@@ -683,15 +683,16 @@ proc recordToJson*(r: Record, showHidden = false): JsonNode =
     else:
       visible = not f.hidden
 
-    if c.isAuth() and f.name in [FieldNamePassword, FieldNameTokenKey]:
-      # never exported unless explicitly unhidden via custom visibility
-      visible = r.customVisibility.hasKey(f.name) and r.customVisibility[f.name]
-
-    if c.isAuth() and f.name == FieldNameEmail:
-      if not r.ignoreEmailVisibility and not getBool(r, FieldNameEmailVisibility):
-        visible = false
-
     if not visible: continue
+
+    if f of PasswordField:
+      # PocketBase's PublicExport uses record.Get(fieldName) which for
+      # password fields returns the plain component of the value (empty
+      # after a successful save or a DB load); the bcrypt hash itself is
+      # never serialized.
+      result[f.name] = newJString(r.plainPassword)
+      continue
+
     result[f.name] = cloneNode(get(r, f.name))
 
   if r.customData != nil and r.customData.kind == JObject:
@@ -702,6 +703,15 @@ proc recordToJson*(r: Record, showHidden = false): JsonNode =
       if r.customVisibility.hasKey(k) and not r.customVisibility[k]:
         continue
       result[k] = cloneNode(v)
+
+  if c.isAuth():
+    # always hide the password and tokenKey fields, even when explicitly
+    # unhid via custom visibility (PocketBase deletes them unconditionally)
+    if result.hasKey(FieldNamePassword): result.delete(FieldNamePassword)
+    if result.hasKey(FieldNameTokenKey): result.delete(FieldNameTokenKey)
+
+    if not r.ignoreEmailVisibility and not getBool(r, FieldNameEmailVisibility):
+      if result.hasKey(FieldNameEmail): result.delete(FieldNameEmail)
 
   if r.expand != nil and r.expand.kind == JObject and r.expand.fields.len > 0:
     var expandVisible = true
@@ -814,6 +824,12 @@ proc performSaveExecute(app: App, rec: Record, isCreate: bool,
     raise newException(ValueError, "invalid record")
   let c = rec.collection
   ensureData(rec)
+
+  # "always mark superusers as verified" - PocketBase registers this as a
+  # core-level hook (registerSuperuserHooks -> pbSuperusersRecordSaveExec)
+  # so it applies to every _superusers save, including CLI-created accounts.
+  if c.isSuperusers() and not c.getField(FieldNameVerified).isNil:
+    rec.data[FieldNameVerified] = newJBool(true)
 
   # Autodate (and any other onRecordSave hooks on fields)
   for f in c.fields:

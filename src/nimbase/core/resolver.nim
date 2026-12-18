@@ -280,7 +280,12 @@ proc buildAuthPublicExport(auth: Record): JsonNode =
     if f.isNil:
       continue
     if not auth.data.isNil and auth.data.kind == JObject and auth.data.hasKey(f.name):
-      result[f.name] = auth.data[f.name].copy()
+      if f of PasswordField:
+        # PocketBase's PublicExport exports record.Get(name) which for
+        # password fields is the plain component (the hash is never exposed).
+        result[f.name] = newJString(auth.plainPassword)
+      else:
+        result[f.name] = auth.data[f.name].copy()
     else:
       result[f.name] = newJNull()
   if c.isAuth():

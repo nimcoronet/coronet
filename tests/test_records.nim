@@ -300,8 +300,10 @@ suite "records: serialization":
     r.customVisibility["tokenKey"] = true
     let jCustom = recordToJson(r)
     check jCustom["secret"].getStr == "top"
-    check jCustom.hasKey("password")
-    check jCustom.hasKey("tokenKey")
+    # PocketBase always hides the auth password/tokenKey fields from the
+    # public export, even when explicitly unhid via custom visibility.
+    check not jCustom.hasKey("password")
+    check not jCustom.hasKey("tokenKey")
 
     r.expand = newJObject()
     check not recordToJson(r).hasKey("expand")

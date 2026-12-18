@@ -13,13 +13,27 @@ proc setHeader*(e: RequestEvent, key, value: string) =
 
 proc queryParam*(e: RequestEvent, name: string): string
 
+proc isSearchResult(data: JsonNode): bool =
+  ## The JSON shape of a paginated search result (records, collections, logs
+  ## lists). PocketBase detects these by Go type (search.Result).
+  if data.kind != JObject or data.len != 5: return false
+  for k in ["page", "perPage", "totalItems", "totalPages"]:
+    if not data.hasKey(k) or data[k].kind != JInt: return false
+  data.hasKey("items") and data["items"].kind == JArray
+
 proc json*(e: RequestEvent, status: int, data: JsonNode) =
   ## Writes a JSON response. Like PocketBase, a `?fields=` query param picks
   ## the returned fields of every successful (2xx) JSON response.
   var data = data
   let rawFields = e.queryParam("fields")
   if rawFields.len > 0 and status >= 200 and status <= 299 and not data.isNil:
-    data = pickFields(data, rawFields)
+    if isSearchResult(data):
+      # like PocketBase: paginated results keep their envelope, only the
+      # items are picked
+      data = data.copy
+      data["items"] = pickFields(data["items"], rawFields)
+    else:
+      data = pickFields(data, rawFields)
   e.response.status = status
   e.response.headers["Content-Type"] = "application/json"
   e.response.body = if data.isNil: "null" else: $data

@@ -848,6 +848,8 @@ proc timingDelayMs(softMax = 500): int =
 proc checkForSuperuserOnlyRuleFields(info: RequestInfo) =
   if info.isNil or info.query.isNil or info.query.kind != JObject:
     return
+  if hasSuperuserAuth(info):
+    return # superusers can filter by any rule field
   for param in ["filter", "sort"]:
     if not info.query.hasKey(param): continue
     let v = castString(info.query[param])
