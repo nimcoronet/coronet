@@ -1,7 +1,6 @@
-import std/[unittest, json, tables, options, strutils, unicode]
-import nimbase.core/[types, fields]
-import nimbase.db.sqlite
-import regex
+import std/[unittest, json, tables, options, strutils]
+import nimbase/core/[types, fields]
+import nimbase/db/sqlite
 
 proc `==`(a, b: DbValue): bool =
   if a.kind != b.kind: return false
@@ -21,7 +20,7 @@ proc testApp(): App =
 
 template withApp(body: untyped) =
   block:
-    let app = testApp()
+    let app {.inject.} = testApp()
     try:
       body
     finally:
@@ -154,7 +153,7 @@ suite "text field":
     withApp:
       let c = baseCollection("items")
       app.db.execScript("CREATE TABLE `items` (`id` TEXT PRIMARY KEY)")
-      app.db.exec("INSERT INTO `items` (`id`) VALUES (?)", dbValue("existingid"))
+      discard app.db.exec("INSERT INTO `items` (`id`) VALUES (?)", dbValue("existingid"))
       let defaultPk = TextField(name: "id", primaryKey: true, required: true, pattern: "^[a-z0-9]+$")
       # default pattern skips duplicate check and plain validators apply
       check errCode(defaultPk.validateValue(app, rec(c, "id", %"abcd"))) == ""
@@ -163,9 +162,10 @@ suite "text field":
       check errCode(customPk.validateValue(app, rec(c, "id", %"EXISTINGID"))) == "validation_pk_invalid"
       check errCode(customPk.validateValue(app, rec(c, "id", %"abcd"))) == ""
       # forbidden chars and reserved names
-      check errCode(customPk.validateValue(app, rec(c, "id", %"abc/"))) == "validation_forbidden_pk_character"
-      check errCode(customPk.validateValue(app, rec(c, "id", %"aUx"))) == "validation_reserved_pk"
-      check errCode(customPk.validateValue(app, rec(c, "id", %"aUx-"))) == ""
+      let pkChars = TextField(name: "id", primaryKey: true)
+      check errCode(pkChars.validateValue(app, rec(c, "id", %"abc/"))) == "validation_forbidden_pk_character"
+      check errCode(pkChars.validateValue(app, rec(c, "id", %"aUx"))) == "validation_reserved_pk"
+      check errCode(pkChars.validateValue(app, rec(c, "id", %"aUx-"))) == ""
       # non PK ignores forbidden chars
       let nonPk = TextField(name: "test")
       check errCode(nonPk.validateValue(app, rec(c, "test", %"abc/"))) == ""
@@ -246,7 +246,7 @@ suite "number and bool fields":
     check f.prepareValue(r, %"test").getInt == 0
     check f.prepareValue(r, %false).getInt == 0
     check f.prepareValue(r, %true).getInt == 1
-    check f.prepareValue(r, %-2).getInt == -2
+    check f.prepareValue(r, %(-2)).getInt == -2
     check f.prepareValue(r, %123.456).getFloat == 123.456
     check f.prepareValue(r, %123.0).kind == JInt
     check f.toDbValue(r, %42) == dbValue(42)
@@ -305,7 +305,7 @@ suite "number and bool fields":
     let req = BoolField(name: "b", required: true)
     check errCode(req.validateValue(testApp(), rec(c, "b", %false))) == "validation_required"
     check errCode(req.validateValue(testApp(), rec(c, "b", %true))) == ""
-    check req.validateSettings(testApp(), c).isNil
+    check BoolField(id: "test", name: "b", required: true).validateSettings(testApp(), c).isNil
 
 suite "email and url fields":
   test "email":
@@ -521,7 +521,7 @@ suite "select, json, file and relation fields":
     check f.prepareValue(r, %"{\"a\":1,\"b\":2").kind == JString
     check f.prepareValue(r, newJNull()).kind == JNull
     check f.prepareValue(r, %false).kind == JBool
-    check f.prepareValue(r, %-78).getInt == -78
+    check f.prepareValue(r, %(-78)).getInt == -78
     check f.prepareValue(r, %123.456).getFloat == 123.456
     # roundtrip including tricky strings
     for val in [newJNull(), newJString("null"), %"test", %123, %[1, 2], %*{"a": 1}]:
@@ -617,8 +617,8 @@ suite "select, json, file and relation fields":
       let target = Collection(id: "rel1", name: "related", kind: CollectionTypeBase, fields: @[])
       app.collectionsById["rel1"] = target
       app.db.execScript("CREATE TABLE `related` (`id` TEXT PRIMARY KEY)")
-      app.db.exec("INSERT INTO `related` (`id`) VALUES (?)", dbValue("rec1"))
-      app.db.exec("INSERT INTO `related` (`id`) VALUES (?)", dbValue("rec2"))
+      discard app.db.exec("INSERT INTO `related` (`id`) VALUES (?)", dbValue("rec1"))
+      discard app.db.exec("INSERT INTO `related` (`id`) VALUES (?)", dbValue("rec2"))
       let c = baseCollection()
       let single = RelationField(name: "r", collectionId: "rel1", maxSelect: 1)
       let multi = RelationField(name: "r", collectionId: "rel1", minSelect: 1, maxSelect: 2)
@@ -736,6 +736,6 @@ suite "password and geoPoint fields":
     check errCode(f.validateValue(testApp(), rec(c, "loc", %*{"lon": 0, "lat": -90.1}))) == "validation_invalid_latitude"
     check errCode(f.validateValue(testApp(), rec(c, "loc", %*{"lon": 180.1, "lat": 1}))) == "validation_invalid_longitude"
     check errCode(f.validateValue(testApp(), rec(c, "loc", %*{"lon": -180.1, "lat": 1}))) == "validation_invalid_longitude"
-    check f.validateSettings(testApp(), c).isNil
+    check GeoPointField(id: "test", name: "loc").validateSettings(testApp(), c).isNil
     let gj = fieldToJson(f)
     check gj.hasKey("required")

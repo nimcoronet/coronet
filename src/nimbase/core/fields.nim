@@ -94,12 +94,12 @@ proc fieldToJson*(f: Field): JsonNode =
     "system": f.system,
     "type": f.typeName,
   }
-  if f.help.len > 0: result["help"] = %f.help
+  result["help"] = %f.help
   f.optionsToJson(result)
 
 proc fieldFromJson*(node: JsonNode): Field =
   ## Builds a field from its JSON. Raises ValueError for unknown/missing type.
-  if node.kind != JObject or not node.hasKey("type") or node["type"].kind != JString:
+  if node.isNil or node.kind != JObject or not node.hasKey("type") or node["type"].kind != JString:
     raise newException(ValueError, "invalid field definition")
   result = newFieldByType(node["type"].str)
   result.id = node{"id"}.getStr
@@ -238,7 +238,7 @@ proc stringArrayJson(values: seq[string]): JsonNode =
     result.add newJString(v)
 
 proc sliceOptionJson(values: seq[string]): JsonNode =
-  if values.len == 0: newJNull() else: stringArrayJson(values)
+  stringArrayJson(values)
 
 proc regexValid(pattern: string): bool =
   if pattern.len == 0: return true
@@ -307,6 +307,16 @@ proc urlParts(s: string): tuple[valid: bool, scheme, host: string] =
   if at >= 0:
     authority = authority[at + 1 .. ^1]
   if authority.len == 0: return
+  var hostname = authority
+  if hostname[0] == '[':
+    let close = hostname.find(']')
+    if close <= 1: return
+    hostname = hostname[1 ..< close]
+  else:
+    let colon = hostname.find(':')
+    if colon >= 0:
+      hostname = hostname[0 ..< colon]
+  if hostname.len == 0 or hostname == ".": return
   result = (true, scheme, authority)
 
 proc findCachedCollection(app: App, nameOrId: string): Collection =
@@ -372,7 +382,7 @@ proc checkCommonSettings(f: Field, includeHelp = true): JsonNode =
     result.setErr("name", "validation_required", "Cannot be blank.")
   elif f.name.len > 100:
     result.setErr("name", "validation_length_out_of_range", "The length must be between 1 and 100.")
-  elif not regexValid("^[A-Za-z0-9_]+$") or not regexMatches("^[A-Za-z0-9_]+$", f.name):
+  elif not regexMatches("^[A-Za-z0-9_]+$", f.name):
     result.setErr("name", "validation_match_invalid", "Must be in a valid format.")
   elif f.name in ExcludedNames:
     result.setErr("name", "validation_not_in_invalid", "Must not be in list.")
@@ -658,7 +668,7 @@ method validateValue*(f: NumberField, app: App, record: Record): JsonNode =
     if f.required:
       return errNode("validation_required", "Cannot be blank.")
     return nil
-  if f.onlyInt and val != float64(int64(val)):
+  if f.onlyInt and (abs(val) > 9.0e18 or val != trunc(val)):
     return errNode("validation_only_int_constraint", "Decimal numbers are not allowed.")
   if f.min.isSome and val < f.min.get:
     return errNode("validation_min_number_constraint",
@@ -671,10 +681,10 @@ method validateValue*(f: NumberField, app: App, record: Record): JsonNode =
 method validateSettings*(f: NumberField, app: App, collection: Collection): JsonNode =
   var errors = f.checkCommonSettings(true)
   if f.min.isSome:
-    if f.onlyInt and f.min.get != float64(int64(f.min.get)):
+    if f.onlyInt and (abs(f.min.get) > 9.0e18 or f.min.get != trunc(f.min.get)):
       errors.setErr("min", "validation_only_int_constraint", "Decimal numbers are not allowed.")
   if f.max.isSome:
-    if f.onlyInt and f.max.get != float64(int64(f.max.get)):
+    if f.onlyInt and (abs(f.max.get) > 9.0e18 or f.max.get != trunc(f.max.get)):
       errors.setErr("max", "validation_only_int_constraint", "Decimal numbers are not allowed.")
     elif f.min.isSome and f.max.get < f.min.get:
       errors.setErr("max", "validation_min_number_constraint",
@@ -1197,7 +1207,7 @@ method validateValue*(f: FileField, app: App, record: Record): JsonNode =
   for name in storedNames:
     if name in oldExisting or name in pendingNames:
       continue
-    let invalid = cutStr(name, 250)
+    let invalid = if name.len > 250: name[0 ..< 250] else: name
     if invalid notin invalidNew:
       invalidNew.add invalid
   if invalidNew.len > 0:
@@ -1241,11 +1251,12 @@ method validateValue*(f: FileField, app: App, record: Record): JsonNode =
       let detected = uploadMime(upload)
       var matched = false
       for t in f.mimeTypes:
-        if mimeMatches(detected, t):
+        if mimeMatches(detected, t) or
+           (upload.contentType.len > 0 and mimeMatches(upload.contentType, t)):
           matched = true
           break
       if not matched:
-        if detected.len == 0:
+        if detected.len == 0 and upload.contentType.len == 0:
           return errNode("validation_invalid_mime_type",
             "Failed to upload \"" & cutStr(name, 300) & "\" due to unsupported file type.")
         return errNode("validation_invalid_mime_type",
@@ -1543,6 +1554,38 @@ proc fieldsToJson*(fields: seq[Field]): JsonNode =
     if not f.isNil:
       result.add fieldToJson(f)
 
+proc addFieldToList(list: var seq[Field], f: Field) =
+  var replaceByName = false
+  if f.id.len == 0:
+    replaceByName = true
+    let baseId = defaultFieldId(f)
+    var newId = baseId
+    var suffix = 2
+    while true:
+      var exists = false
+      for existing in list:
+        if existing.id == newId:
+          exists = true
+          break
+      if not exists: break
+      newId = baseId & $suffix
+      inc suffix
+      if suffix >= 1000: break
+    f.id = newId
+  if replaceByName:
+    if f.name.len > 0:
+      for i, existing in list:
+        if existing.name == f.name:
+          f.id = existing.id
+          list[i] = f
+          return
+  else:
+    for i, existing in list:
+      if existing.id == f.id:
+        list[i] = f
+        return
+  list.add f
+
 proc fieldsFromJson*(arr: JsonNode): seq[Field] =
   result = @[]
   if arr.isNil: return
@@ -1555,7 +1598,7 @@ proc fieldsFromJson*(arr: JsonNode): seq[Field] =
   else:
     raise newException(ValueError, "invalid fields definition")
   for item in items:
-    result.add fieldFromJson(item)
+    addFieldToList(result, fieldFromJson(item))
 
 proc registerBuiltinFields*() =
   registerFieldType(FieldTypeText, proc (): Field = TextField())
