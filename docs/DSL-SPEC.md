@@ -22,7 +22,7 @@ collection posts, base:                       # collection name, type (base | au
   slug:      text
   views:     number(min = 0)
   published: bool
-  tags:      select(["news", "tech"], maxSelect = 3)
+  tags:      select(["news", "tech", "life"], maxSelect = 2)
   author:    relation(users, maxSelect = 1)
   cover:     file(maxSelect = 1, thumbs = ["100x100"])
   created:   autodate(onCreate = true)
