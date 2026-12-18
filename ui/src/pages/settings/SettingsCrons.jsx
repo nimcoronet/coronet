@@ -46,7 +46,7 @@ export default function SettingsCrons() {
   return (
     <SettingsPage
       title="Crons"
-      description="Registered app cron jobs. Jobs are registered programmatically via Go or JS hooks."
+      description="Registered app cron jobs. Jobs are registered programmatically from Nim code with app.cron.add."
     >
       <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
         <h2 className="h5 mb-0">Registered app cron jobs</h2>

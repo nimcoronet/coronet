@@ -32,7 +32,7 @@ Sections top to bottom:
 - **Application name** (`meta.appName`, text, required).
 - **Application URL** (`meta.appURL`, text, required; help "The public URL used for links in emails and OAuth2 redirects.").
 - **Accent color** (`meta.accentColor`): color picker, hex text input, and 12 preset color swatches (`#1055c9`, `#0d6efd`, `#0a58ca`, `#6610f2`, `#6f42c1`, `#b02a37`, `#dc3545`, `#c2410c`, `#198754`, `#146c43`, `#212529`, `#343a40`). Invalid hex shows "Invalid - must be a hex color like #1055c9"; colors with YIQ brightness ≥ 128 show "Invalid - color is too light". While editing, valid colors update the CSS variable `--accentColor` after a 100 ms debounce; leaving the page restores the saved color (or removes the override). Saving is blocked with toast "Invalid accent color - the selected color is too light for white text." unless the color is valid and dark enough.
-- **Hide/Lock collection and record controls** toggle (`meta.hideControls`) with help claiming collection create/update controls and record editing are hidden or locked. In the current UI source, only the SQL console consults `settings.meta.hideControls` (first execution shows a confirmation); the collections/records screens do not hide or lock controls, and the server does not enforce it.
+- **Hide/Lock collection and record controls** toggle (`meta.hideControls`), help "When enabled, collection create/update controls and record editing are hidden or locked in the admin UI." When enabled, `AppLayout` gets the `hide-controls` class and `hideControls.css` hides the **Edit collection** button (`.btn-collection-settings`), the "New collection" controls (`.sidebar-content.new-collection` / `.new-collection`) and the Settings **Sync** sidebar group (`.settings-sidebar [data-group="Sync"]`). Existing records open locked in the record editor with an **Unlock to save** button (new records and duplicates are unlocked); see [Records](records.md). The SQL console also requires a confirmation on its first query per page mount. `useSettingsForm` calls `loadSettings()` after saving, so the `hide-controls` class and locked state react immediately to the saved setting.
 
 On mount and whenever the saved trusted proxy headers change, the page calls `pb.health.check({ requestKey: 'loadProxyInfo' })` and extracts `data.realIP` and `data.possibleProxyHeader` for the IP proxy headers and superuser IPs sections.
 
@@ -122,7 +122,7 @@ Loaded sections: `meta`, `smtp`. Normalized SMTP defaults: `enabled:false`, `por
 
 ## File storage (`#/settings/storage`)
 
-Loaded section: `s3`. Shows a blue info alert describing the default local filesystem in `<data dir>/storage` (the UI text literally says `pb_data/storage`) and optional S3-compatible storage. If the S3 enabled flag differs from baseline, a yellow alert warns that switching between local and S3 does not move existing files and suggests migrating with rclone or s5cmd.
+Loaded section: `s3`. Shows a blue info alert describing the default local filesystem in `data/storage` (relative to the data directory, configurable with `--dir`) and optional S3-compatible storage. If the S3 enabled flag differs from baseline, a yellow alert warns that switching between local and S3 does not move existing files and suggests migrating with rclone or s5cmd.
 
 Card contains `S3ConfigFields` with `pathPrefix="s3"`, toggle label "Use S3 storage", `testFilesystem="storage"`:
 
@@ -182,7 +182,7 @@ Backups list:
 
 ## Crons (`#/settings/crons`)
 
-Page description in the UI reads "Registered app cron jobs. Jobs are registered programmatically via Go or JS hooks." (NimBase library code registers jobs with `app.cron.add`; there is no JS hooks VM). Loads `pb.crons.getFullList({ requestKey: 'settingsCrons.list' })`, with a **Refresh** button and skeleton loading state. Empty state "No registered crons found." Table columns: **Cron job** (monospace id truncated with tooltip), **Expression** (monospace expression), **Action** with a **Run** button (spinner and disabled per job while its request is running). Clicking Run calls `pb.crons.run(job.id, { requestKey: 'settingsCrons.run.' + id })`; success toast `Successfully triggered "<id>".`; errors use `handleApiError` with fallback `Failed to trigger "<id>".`
+Page description in the UI reads "Registered app cron jobs. Jobs are registered programmatically from Nim code with app.cron.add." Loads `pb.crons.getFullList({ requestKey: 'settingsCrons.list' })`, with a **Refresh** button and skeleton loading state. Empty state "No registered crons found." Table columns: **Cron job** (monospace id truncated with tooltip), **Expression** (monospace expression), **Action** with a **Run** button (spinner and disabled per job while its request is running). Clicking Run calls `pb.crons.run(job.id, { requestKey: 'settingsCrons.run.' + id })`; success toast `Successfully triggered "<id>".`; errors use `handleApiError` with fallback `Failed to trigger "<id>".`
 
 ## Export collections (`#/settings/export-collections`)
 

@@ -16,8 +16,9 @@ function initialsOf(value) {
 }
 
 export default function AppLayout() {
-  const { superuser, colorScheme, resolvedColorScheme, setColorScheme } = useApp()
+  const { superuser, settings, colorScheme, resolvedColorScheme, setColorScheme } = useApp()
   const navigate = useNavigate()
+  const hideControls = !!settings?.meta?.hideControls
 
   if (!superuser) {
     return <Navigate to="/login" replace />
@@ -47,7 +48,7 @@ export default function AppLayout() {
   ]
 
   return (
-    <div className="nb-app d-flex flex-column">
+    <div className={`nb-app app d-flex flex-column${hideControls ? ' hide-controls' : ''}`}>
       <nav className="navbar navbar-expand border-bottom sticky-top bg-body nb-navbar py-2">
         <div className="container-fluid px-3 gap-2">
           <Link

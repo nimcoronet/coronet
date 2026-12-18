@@ -1,12 +1,12 @@
 # Admin dashboard overview
 
-Source: `ui/src/main.jsx`, `ui/src/App.jsx`, `ui/src/pb.js`, `ui/src/store/AppContext.jsx`, `ui/src/layout/AppLayout.jsx`, `ui/src/layout/GuestLayout.jsx`, `ui/src/components/`, `ui/src/pages/auth/Login.jsx`, `ui/src/pages/auth/Installer.jsx`, `ui/src/pages/auth/RequestPasswordReset.jsx`, `ui/src/pages/auth/ConfirmPasswordReset.jsx`, `ui/src/pages/Placeholder.jsx`
+Source: `ui/src/main.jsx`, `ui/src/App.jsx`, `ui/src/pb.js`, `ui/src/store/AppContext.jsx`, `ui/src/hideControls.css`, `ui/src/layout/AppLayout.jsx`, `ui/src/layout/GuestLayout.jsx`, `ui/src/components/`, `ui/src/pages/auth/Login.jsx`, `ui/src/pages/auth/Installer.jsx`, `ui/src/pages/auth/RequestPasswordReset.jsx`, `ui/src/pages/auth/ConfirmPasswordReset.jsx`, `ui/src/pages/auth/ConfirmVerification.jsx`, `ui/src/pages/auth/ConfirmEmailChange.jsx`, `ui/src/pages/Placeholder.jsx`
 
 The NimBase administration dashboard is a React single-page application served by the NimBase binary at `/_/`. It talks to the server exclusively through the official `pocketbase` JavaScript SDK. This page describes its shell, routing, authentication, shared UI primitives and client-side conventions. The individual screens are covered in [Collections](collections.md), [Records](records.md), [Settings](settings.md) and [Logs](logs.md).
 
 ## Bootstrap and navigation
 
-`main.jsx` imports Bootstrap 5.3 CSS and JS, `bootstrap-icons` CSS and `styles.css`, then renders `<App/>` in React `StrictMode`.
+`main.jsx` imports Bootstrap 5.3 CSS and JS, `bootstrap-icons` CSS, `styles.css` and `hideControls.css`, then renders `<App/>` in React `StrictMode`.
 
 `App.jsx` wraps the application in `ToastProvider`, `ConfirmProvider`, `AppProvider` and a `react-router-dom` `HashRouter`. All application URLs are hash routes below `/_/`, for example `/_/#/collections?collection=posts`.
 
@@ -20,6 +20,10 @@ Routes registered in `App.jsx`:
 | `/request-password-reset` | `GuestLayout` | Request a superuser password reset email |
 | `/confirm-password-reset/:token` | `GuestLayout redirectIfAuth={false}` | Set a new password |
 | `/auth/confirm-password-reset/:token` | `GuestLayout redirectIfAuth={false}` | Same component as above (alias for default email template links) |
+| `/confirm-verification/:token` | `GuestLayout redirectIfAuth={false}` | Confirm an auth record email address |
+| `/auth/confirm-verification/:token` | `GuestLayout redirectIfAuth={false}` | Same component as above (default verification email link) |
+| `/confirm-email-change/:token` | `GuestLayout redirectIfAuth={false}` | Confirm a new auth record email address |
+| `/auth/confirm-email-change/:token` | `GuestLayout redirectIfAuth={false}` | Same component as above (default email-change email link) |
 | `/collections` | `AppLayout` | Collections and records screen |
 | `/logs` | `AppLayout` | Logs screen |
 | `/settings` | `AppLayout` → `SettingsLayout` | Application settings |
@@ -32,9 +36,11 @@ Routes registered in `App.jsx`:
 | `/settings/sql` | `AppLayout` → `SettingsLayout` | SQL console |
 | `*` | none | Redirects to `/` |
 
-There are no UI routes for `confirm-verification` or `confirm-email-change`, even though the default verification and email-change templates link to `/_/#/auth/confirm-verification/{TOKEN}` and `/_/#/auth/confirm-email-change/{TOKEN}`; those hashes hit the catch-all redirect.
+The default verification and email-change templates link to `/_/#/auth/confirm-verification/{TOKEN}` and `/_/#/auth/confirm-email-change/{TOKEN}`; those routes (and the short `/confirm-verification/:token` / `/confirm-email-change/:token` aliases) are handled by the dedicated public pages below. They use `redirectIfAuth={false}` and their own standalone SDK client, so they work whether or not a superuser is logged in.
 
-`AppLayout` requires a superuser (the context checks `pb.authStore.isValid` and that the auth record's `collectionName`, if present, is `_superusers`); otherwise it renders a redirect to `/login`. Its top navbar contains:
+`AppLayout` requires a superuser (the context checks `pb.authStore.isValid` and that the auth record's `collectionName`, if present, is `_superusers`); otherwise it renders a redirect to `/login`. Both layouts add the `app` class and toggle `hide-controls` from `settings.meta.hideControls`; `hideControls.css` hides the collection settings button (`.btn-collection-settings`), the "New collection" controls (`.sidebar-content.new-collection` / `.new-collection`) and the Settings **Sync** sidebar group (`.settings-sidebar [data-group="Sync"]`). See [Collections](collections.md), [Records](records.md) and [Settings](settings.md).
+
+`AppLayout`'s top navbar contains:
 
 - The NimBase brand link to `/collections`.
 - Links Collections (`/collections`), Logs (`/logs`) and Settings (`/settings`), with active styling. Collections and Logs use exact path matching; Settings stays active on its child routes.
@@ -70,7 +76,7 @@ Helpers in `pb.js`:
 | State / function | Behavior |
 |---|---|
 | `superuser` | Auth record from `pb.authStore` when the store is valid and either has no `collectionName` or has `collectionName === '_superusers'`. Updated on `authStore.onChange`. |
-| `settings`, `collections`, `scaffolds`, `oauth2Providers` | Loaded when `superuser` becomes truthy, cleared on logout. Settings via `pb.settings.getAll({ requestKey: 'appStore.loadSettings' })`; collections via parallel `pb.collections.getScaffolds({ requestKey: 'appStore.loadScaffolds' })` and `pb.collections.getFullList({ requestKey: 'appStore.loadCollections' })`; OAuth2 providers via `pb.collections.getAllOAuth2Providers({ requestKey: 'appStore.oauth2Providers' })`. |
+| `settings`, `collections`, `scaffolds`, `oauth2Providers` | Loaded when `superuser` becomes truthy, cleared on logout. Settings via `pb.settings.getAll({ requestKey: 'appStore.loadSettings' })`; collections via parallel `pb.collections.getScaffolds({ requestKey: 'appStore.loadScaffolds' })` and `pb.collections.getFullList({ requestKey: 'appStore.loadCollections' })`; OAuth2 providers via `pb.collections.getAllOAuth2Providers({ requestKey: 'appStore.oauth2Providers' })`. Settings pages call `loadSettings()` after saving, so `settings.meta.hideControls` (and the app `hide-controls` class) update immediately. |
 | `sortCollections` | Sorts by type (`auth` 0, `base` 1, `view` 2), then non-system before system (`system` flag or name starting with `_`), then `name.localeCompare`. |
 | `loadCollections(activeIdOrName)` | Fetches scaffolds and collections, stores them; sets active collection to the given key or keeps the current one if it still exists, else picks the first collection's id/name. |
 | `reloadCollections()` | Fetches only `getFullList({ requestKey: 'appStore.reloadCollections' })`. |
@@ -142,6 +148,14 @@ Email form (required, autofocus) calling `pb.collection('_superusers').requestPa
 ### Confirm password reset (`#/confirm-password-reset/:token` and `#/auth/confirm-password-reset/:token`)
 
 The token must decode to a payload with `email` and `collectionId`; otherwise toast `Invalid or expired password reset token.` and redirect to `/`. A separate `new PocketBase(import.meta.env.VITE_BACKEND_URL || '../')` client (without the superuser auth store) is created. The form contains "New password" and "Confirm password" inputs with show/hide buttons and a "Set new password" button. Submit calls `confirmPasswordReset(token, password, passwordConfirm, { requestKey: null })` on the collection named by `payload.collectionId`. Success replaces the form with a green alert "The password was successfully changed." / "You can go back to sign in with your new password."
+
+### Confirm verification (`#/confirm-verification/:token` and `#/auth/confirm-verification/:token`)
+
+The token must decode to a payload with `email` and `collectionId`; otherwise toast `Invalid or expired verification token.` and redirect to `/`. A separate standalone `PocketBase` client is used. On mount the page calls `collection(collectionId).confirmVerification(token, { requestKey: null })` automatically and shows a "Please wait..." spinner while the request is in flight. On success it shows a green alert `Successfully verified <email>.`. On failure it shows a red alert `Invalid or expired verification token.` and a **Resend** button that calls `collection(collectionId).requestVerification(email, { requestKey: null })`; success replaces the page with a green alert `Please check your email for the new verification link.`, while errors go through `handleApiError`.
+
+### Confirm email change (`#/confirm-email-change/:token` and `#/auth/confirm-email-change/:token`)
+
+The token must decode to a payload with `newEmail` and `collectionId`; otherwise toast `Invalid or expired email change token.` and redirect to `/`. A separate standalone `PocketBase` client is used. The form explains "Type your password to confirm changing your email address to `<newEmail>`:" and contains a required password input (show/hide button, autofocus) and a **Confirm new email** button. Submit calls `collection(collectionId).confirmEmailChange(token, password, { requestKey: null })`. API errors are shown as field errors (for example an invalid password) and a toast via `handleApiError`. Success replaces the form with a green alert "The email was successfully changed." / "You can go back and sign in with your new email address."
 
 ## Client-side storage keys
 

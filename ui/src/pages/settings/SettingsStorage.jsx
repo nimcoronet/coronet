@@ -65,8 +65,9 @@ export default function SettingsStorage() {
     >
       <div className="alert alert-info small">
         <p className="mb-1">
-          By default files are stored on the local filesystem in <code>pb_data/storage</code>.
-          This is recommended for most setups and is simpler to back up and serve.
+          By default files are stored on the local filesystem in <code>data/storage</code>{' '}
+          (relative to the data directory, configurable with <code>--dir</code>). This is
+          recommended for most setups and is simpler to back up and serve.
         </p>
         <p className="mb-0">
           You can optionally use an S3-compatible object storage service. S3 storage requires a

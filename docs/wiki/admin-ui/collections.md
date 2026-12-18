@@ -30,7 +30,7 @@ Changing collection via the sidebar updates `collection` to the collection name,
 - Each collection item has a type icon (`bi-people` auth, `bi-table` view, `bi-folder2` base), name, and a warning icon when an auth collection has `oauth2.enabled` but an empty `oauth2.providers` array (title "OAuth2 is enabled but no providers are configured"). A pin button toggles the id in `localStorage.pbPinnedCollections` (JSON array of ids); pinned items show `bi-pin-angle-fill`.
 - Clicking an item selects it. Middle-clicking (`button === 1`) opens `#/collections?collection=<encoded name>` in a new tab.
 - The active item is scrolled into view (`scrollIntoView({block: 'nearest'})`). When 12 or more collections are visible the list gets the `.compact` class (smaller row padding/font).
-- The bottom "New collection" button calls the new-collection action.
+- The bottom "New collection" button calls the new-collection action. Its wrapper has the classes `sidebar-content new-collection`, so `hideControls.css` hides it when `meta.hideControls` is enabled.
 - CSS: on viewports `≤ 1000px` the sidebar becomes a fixed off-canvas panel (top 57px) toggled by the hamburger button in the page header; it closes when selecting a collection.
 
 ## Page header and records integration
@@ -39,11 +39,13 @@ The header shows "Collections" (with `/ <active name>` when a collection is sele
 
 - Sidebar toggle button (`aria-label="Toggle collections sidebar"`).
 - When a collection is selected: **Refresh records** button (`bi-arrow-clockwise`, title "Refresh records").
-- **Edit collection** button with gear icon; disabled when no collection is resolved.
+- **Edit collection** button with gear icon and class `btn-collection-settings`; disabled when no collection is resolved. Hidden by `hideControls.css` when `meta.hideControls` is on.
 - **New record** primary button; hidden for view collections.
 - When a collection is selected: the records search bar (history dropdown, search input, submit/clear controls) documented in [Records](records.md).
 
-Loading collections with none loaded shows a full-page "Loading collections..." loader. If no collection exists, the body shows "No collections found." with a "New collection" button. Otherwise it renders `RecordsList` keyed by collection id.
+Loading collections with none loaded shows a full-page "Loading collections..." loader. If no collection exists, the body shows "No collections found." with a "New collection" button (class `new-collection`, hidden when `meta.hideControls` is on). Otherwise it renders `RecordsList` keyed by collection id.
+
+When `meta.hideControls` is enabled the app shell gets the `hide-controls` class (see [Overview](overview.md)); `hideControls.css` hides the **Edit collection** and "New collection" buttons so collections cannot be created or updated from the dashboard UI. The server does not enforce `meta.hideControls` itself (it is a UI safety option, matching PocketBase).
 
 ## Collection editor offcanvas
 

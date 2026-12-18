@@ -1,0 +1,6 @@
+.app.hide-controls .btn-collection-settings,
+.app.hide-controls .sidebar-content.new-collection,
+.app.hide-controls .new-collection,
+.app.hide-controls .settings-sidebar [data-group="Sync"] {
+  display: none !important;
+}

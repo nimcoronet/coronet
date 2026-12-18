@@ -340,7 +340,7 @@ export default function CollectionsPage() {
             )}
             <button
               type="button"
-              className="btn btn-sm btn-outline-secondary"
+              className="btn btn-sm btn-outline-secondary btn-collection-settings"
               onClick={() => openCollectionEditor(resolved)}
               disabled={!resolved}
             >
@@ -377,7 +377,7 @@ export default function CollectionsPage() {
             >
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-primary new-collection"
                 onClick={() => openCollectionEditor(null)}
               >
                 <i className="bi bi-plus-lg me-1" aria-hidden="true" />

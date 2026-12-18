@@ -52,22 +52,17 @@ The dashboard is a re-implementation of PocketBase's UI:
 
 | Difference | Details |
 |---|---|
-| **No verification/email-change confirmation pages** | `App.jsx` registers only login, installer, request-password-reset and confirm-password-reset routes; default email links to `/_/#/auth/confirm-verification/{TOKEN}` and `confirm-email-change/{TOKEN}` hit the catch-all and redirect to `/`. |
-| **`meta.hideControls` not enforced for collections/records** | The Application toggle/help text claims collection and record controls are hidden/locked, but only the SQL console reads it (`SettingsSql.jsx`, first-query confirmation); no collections/records component checks it and the server does not enforce it. |
 | **No SQL backend route** | See gaps table; the SQL console page receives 404 on a stock server. |
 | **No API preview modal** | `docs/UI-SPEC.md` lists `apiPreview/` as nice-to-have; absent from `ui/src`. |
 | **No auth-providers tab/unlink UI** | Record editor has no tabs or `_externalAuths` management UI (`ui/src/pages/collections/RecordEditor.jsx`). |
 | **Impersonation SDK tabs** | Only a JS SDK snippet (`RecordImpersonateModal.jsx`), no Dart tab. |
-| **Crons page copy** | Says jobs are registered via "Go or JS hooks" (`SettingsCrons.jsx`); NimBase uses `app.cron.add` and has no JS VM. |
-| **Storage info copy** | Refers to `pb_data/storage` (`SettingsStorage.jsx`); the data directory is configurable (`--dir`, default `./data`) so it is `<data dir>/storage`. |
 | **Dev proxy default** | `UI-SPEC.md` mentions port `8091`; `ui/vite.config.js` proxies `/api` to `http://127.0.0.1:8090`, and `pb.js` uses `VITE_BACKEND_URL || '../'`. |
 | **Storage keys** | UI uses `nbColorScheme`, `pbLastActiveCollection`, `pbPinnedCollections`, `pbColumns_<collectionId>`, `pbRecordsSearchHistory_<collectionId>`, `draft_<collectionId>_<recordId>`, `pbLogSuperuserRequests`, `pbLastTestEmail`, `pbSQLConsoleHistory` and SDK `pocketbase_auth`; not `pbSettings` or PocketBase's auth key. |
 
 ## Documentation inconsistencies found
 
 - `docs/API-SPEC.md` lists `POST /api/settings/apple/generate-client-secret`, not registered in `src/nimbase/apis/settings.nim`.
-- `ui/src/pages/settings/SettingsApplication.jsx` describes `meta.hideControls` as hiding/locking collection and record controls, not implemented there.
-- `docs/UI-SPEC.md` describes components absent from `ui/src` (confirmation routes, API preview, auth-provider tab, `VITE_BACKEND_URL` port example).
+- `docs/UI-SPEC.md` describes components absent from `ui/src` (API preview, auth-provider tab, `VITE_BACKEND_URL` port example).
 
 ## See also
 

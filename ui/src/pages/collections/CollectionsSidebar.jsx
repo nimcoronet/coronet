@@ -224,7 +224,7 @@ export default function CollectionsSidebar({
         )}
       </div>
 
-      <div className="p-2 border-top">
+      <div className="p-2 border-top sidebar-content new-collection">
         <button type="button" className="btn btn-outline-primary btn-sm w-100" onClick={onNew}>
           <i className="bi bi-plus-lg me-1" aria-hidden="true" />
           New collection

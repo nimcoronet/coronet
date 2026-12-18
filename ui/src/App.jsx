@@ -11,6 +11,8 @@ import Login from './pages/auth/Login.jsx'
 import Installer from './pages/auth/Installer.jsx'
 import RequestPasswordReset from './pages/auth/RequestPasswordReset.jsx'
 import ConfirmPasswordReset from './pages/auth/ConfirmPasswordReset.jsx'
+import ConfirmVerification from './pages/auth/ConfirmVerification.jsx'
+import ConfirmEmailChange from './pages/auth/ConfirmEmailChange.jsx'
 
 import CollectionsPage from './pages/collections/CollectionsPage.jsx'
 import LogsPage from './pages/logs/LogsPage.jsx'
@@ -50,6 +52,16 @@ export default function App() {
                 <Route
                   path="/auth/confirm-password-reset/:token"
                   element={<ConfirmPasswordReset />}
+                />
+                <Route path="/confirm-verification/:token" element={<ConfirmVerification />} />
+                <Route
+                  path="/auth/confirm-verification/:token"
+                  element={<ConfirmVerification />}
+                />
+                <Route path="/confirm-email-change/:token" element={<ConfirmEmailChange />} />
+                <Route
+                  path="/auth/confirm-email-change/:token"
+                  element={<ConfirmEmailChange />}
                 />
               </Route>
 

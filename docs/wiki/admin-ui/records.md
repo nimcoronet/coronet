@@ -48,12 +48,23 @@ Selecting one or more loaded records shows a bar: "Selected **N** record(s)", **
 
 `RecordEditor` is an end-placed offcanvas (`width={720}`). It opens for a new record (`record == null` or no id) or loads an existing record with `getOne(id, { requestKey: null })` and title `Create <collection> record` / `Edit <collection> record`.
 
+### Locked state (`meta.hideControls`)
+
+When the application setting `meta.hideControls` is enabled, opening an existing record starts the editor locked (`locked = true`); new records start unlocked. While locked:
+
+- The footer shows **Close** and an **Unlock to save** button (`bi-unlock`) instead of the Create/Save changes button and save-options dropdown.
+- Saving, including via `Ctrl/Cmd+S` or the save dropdown, is blocked; `canSave` is false while locked.
+- Fields remain editable, and the header **More options** actions (auth actions, Copy JSON, Duplicate, Delete) remain available. **Duplicate** switches to a new-record draft and unlocks it.
+- Clicking **Unlock to save** unlocks the editor for that open record session and restores the normal save controls.
+
+The locked state reacts when the setting changes (`settings.meta.hideControls`) while the editor is open.
+
 ### Loading and form preparation
 
 - Existing records: `prepareLoadedRecord` strips meta keys `collectionId`, `collectionName`, `expand` and any `@@*` keys, and strips `tokenKey`, `password`, `passwordConfirm` from the editable form. The loaded object is stored as both `original` and `form`. Loading errors toast `Failed to load record.` and close the editor.
 - New records: the passed object (often `{}`) is prepared the same way; `original` is `{}`; `isNew = true`.
 - `sourceRecord` keeps the original object including `expand`, so relation fields can display expanded labels while editing.
-- `hasChanges` is computed by `recordSignature`, which ignores autodate fields, password fields, `tokenKey`, `password` and `passwordConfirm` from collection fields (but explicitly tracks `form.password` and `form.passwordConfirm`), normalizes file values (stored strings as `s:name`, File-like objects by name/size/lastModified), geoPoints as `{lon,lat}`, and undefined as null. `canSave = (isNew || hasChanges) && !loading && !saving`.
+- `hasChanges` is computed by `recordSignature`, which ignores autodate fields, password fields, `tokenKey`, `password` and `passwordConfirm` from collection fields (but explicitly tracks `form.password` and `form.passwordConfirm`), normalizes file values (stored strings as `s:name`, File-like objects by name/size/lastModified), geoPoints as `{lon,lat}`, and undefined as null. `canSave = (isNew || hasChanges) && !loading && !saving && !locked`.
 
 ### Header and More options
 
@@ -130,11 +141,11 @@ Closing the editor (`Close`, header X, backdrop, Escape):
 
 ### Saving
 
-The **Save** button shows `Create` or `Save changes` with a spinner while saving; disabled when `!canSave`. It calls `save(false)`; the split dropdown contains **Save and continue (Ctrl+S)** (`save(true)`) and **Reset form** (disabled while saving or when no changes and not new; resets form to original with empty passwords, clears errors/json validity, removes draft, info toast "Form reset."). Footer **Close** is disabled while loading/saving.
+The **Save** button shows `Create` or `Save changes` with a spinner while saving; disabled when `!canSave` (including while the editor is locked by `meta.hideControls`). It calls `save(false)`; the split dropdown contains **Save and continue (Ctrl+S)** (`save(true)`) and **Reset form** (disabled while saving or when no changes and not new; resets form to original with empty passwords, clears errors/json validity, removes draft, info toast "Form reset."). Footer **Close** is disabled while loading/saving.
 
 `save(keepOpen)`:
 
-1. Refuses while saving/loading or when editing without changes.
+1. Refuses while locked, saving/loading, or when editing without changes.
 2. Blocks if any JSON field is currently invalid: sets errors `{<field>: {message: "Invalid JSON: <msg>"}}` and toasts `Invalid JSON data.`
 3. Blocks mismatched auth passwords as described above.
 4. Builds the payload with `buildSavePayload`: skips autodate fields, fields of type password, `tokenKey`, `password`, `passwordConfirm`; skips the primary key when updating; skips fields absent from the form; for files normalizes entries and omits empty file fields when creating; undefined values become `null` (JSON fields explicitly `null`); primary key omitted on create when empty. If either `password` or `passwordConfirm` is non-empty, sends both.

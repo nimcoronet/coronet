@@ -2,14 +2,19 @@ import { Navigate, Outlet } from 'react-router-dom'
 import { useApp } from '../store/AppContext.jsx'
 
 export default function GuestLayout({ redirectIfAuth = true }) {
-  const { superuser } = useApp()
+  const { superuser, settings } = useApp()
+  const hideControls = !!settings?.meta?.hideControls
 
   if (redirectIfAuth && superuser) {
     return <Navigate to="/" replace />
   }
 
   return (
-    <div className="nb-guest min-vh-100 d-flex align-items-center justify-content-center p-3">
+    <div
+      className={`nb-guest app min-vh-100 d-flex align-items-center justify-content-center p-3${
+        hideControls ? ' hide-controls' : ''
+      }`}
+    >
       <div className="card shadow-sm nb-guest-card w-100">
         <div className="card-body p-4 p-sm-5">
           <div className="text-center mb-4">

@@ -38,9 +38,12 @@ const settingsNavGroups = [
 export default function SettingsLayout() {
   return (
     <div className="d-flex flex-grow-1 flex-column flex-md-row min-h-0">
-      <aside className="nb-settings-sidebar border-end bg-body-tertiary p-3" aria-label="Settings navigation">
+      <aside
+        className="nb-settings-sidebar settings-sidebar border-end bg-body-tertiary p-3"
+        aria-label="Settings navigation"
+      >
         {settingsNavGroups.map((group) => (
-          <details key={group.name} open className="mb-2">
+          <details key={group.name} open data-group={group.name} className="mb-2">
             <summary className="text-uppercase small text-body-secondary fw-semibold px-2 py-1">
               {group.name}
             </summary>

@@ -4,6 +4,7 @@ import Loader from '../../components/Loader.jsx'
 import Dropdown from '../../components/Dropdown.jsx'
 import { useToast } from '../../components/Toasts.jsx'
 import { useConfirm } from '../../components/Confirm.jsx'
+import { useApp } from '../../store/AppContext.jsx'
 import { getApiErrorData, handleApiError, isAbort, pb } from '../../pb.js'
 import { copyTextToClipboard, randomString } from '../../fields/utils.js'
 import RecordFormFields from './RecordFormFields.jsx'
@@ -31,11 +32,14 @@ export default function RecordEditor({
 }) {
   const toast = useToast()
   const confirm = useConfirm()
+  const { settings } = useApp()
+  const hideControls = !!settings?.meta?.hideControls
   const bodyRef = useRef(null)
   const loadSeqRef = useRef(0)
 
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [locked, setLocked] = useState(false)
   const [errors, setErrors] = useState({})
   const [original, setOriginal] = useState({})
   const [form, setForm] = useState({})
@@ -65,6 +69,12 @@ export default function RecordEditor({
     setDraftInfo(null)
     setDraftChecked(true)
   }
+
+  useEffect(() => {
+    if (!show) return
+    setLocked(!!(record?.id && hideControls))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [show, editorKey, hideControls])
 
   useEffect(() => {
     if (!show || !collection) return undefined
@@ -121,7 +131,7 @@ export default function RecordEditor({
     [original, collection],
   )
   const hasChanges = formSig !== originalSig
-  const canSave = (isNew || hasChanges) && !loading && !saving
+  const canSave = (isNew || hasChanges) && !loading && !saving && !locked
 
   useEffect(() => {
     if (!show || !collection || loading || !draftChecked || draftInfo) return undefined
@@ -208,7 +218,7 @@ export default function RecordEditor({
 
   const save = useCallback(
     async (keepOpen = false) => {
-      if (!collection || saving || loading) return
+      if (!collection || saving || loading || locked) return
       if (!isNew && !hasChanges) return
       const invalidEntries = Object.entries(jsonValidity).filter(([, item]) => item && item.ok === false)
       if (invalidEntries.length) {
@@ -263,7 +273,7 @@ export default function RecordEditor({
         setSaving(false)
       }
     },
-    [collection, saving, loading, isNew, hasChanges, jsonValidity, form, targetId, toast, onSaved, onHide],
+    [collection, saving, loading, locked, isNew, hasChanges, jsonValidity, form, targetId, toast, onSaved, onHide],
   )
 
   useEffect(() => {
@@ -299,6 +309,7 @@ export default function RecordEditor({
     setForm(clone)
     setIsNew(true)
     setSourceRecord(null)
+    setLocked(false)
     setErrors({})
     setJsonValidity({})
     setDraftInfo(null)
@@ -465,51 +476,63 @@ export default function RecordEditor({
             >
               Close
             </button>
-            <div className="btn-group">
+            {locked ? (
               <button
                 type="button"
-                className="btn btn-primary"
-                onClick={() => save(false)}
-                disabled={!canSave}
+                className="btn btn-outline-secondary"
+                onClick={() => setLocked(false)}
+                disabled={loading || saving}
               >
-                {saving && (
-                  <span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />
-                )}
-                {isNew ? 'Create' : 'Save changes'}
+                <i className="bi bi-unlock me-1" aria-hidden="true" />
+                Unlock to save
               </button>
-              <button
-                type="button"
-                className="btn btn-primary dropdown-toggle dropdown-toggle-split"
-                data-bs-toggle="dropdown"
-                aria-expanded="false"
-                disabled={saving || loading}
-                aria-label="Save options"
-              >
-                <span className="visually-hidden">Save options</span>
-              </button>
-              <ul className="dropdown-menu dropdown-menu-end">
-                <li>
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => save(true)}
-                    disabled={!canSave}
-                  >
-                    Save and continue (Ctrl+S)
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={resetForm}
-                    disabled={saving || loading || (!hasChanges && !isNew)}
-                  >
-                    Reset form
-                  </button>
-                </li>
-              </ul>
-            </div>
+            ) : (
+              <div className="btn-group">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => save(false)}
+                  disabled={!canSave}
+                >
+                  {saving && (
+                    <span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />
+                  )}
+                  {isNew ? 'Create' : 'Save changes'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary dropdown-toggle dropdown-toggle-split"
+                  data-bs-toggle="dropdown"
+                  aria-expanded="false"
+                  disabled={saving || loading}
+                  aria-label="Save options"
+                >
+                  <span className="visually-hidden">Save options</span>
+                </button>
+                <ul className="dropdown-menu dropdown-menu-end">
+                  <li>
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      onClick={() => save(true)}
+                      disabled={!canSave}
+                    >
+                      Save and continue (Ctrl+S)
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      onClick={resetForm}
+                      disabled={saving || loading || (!hasChanges && !isNew)}
+                    >
+                      Reset form
+                    </button>
+                  </li>
+                </ul>
+              </div>
+            )}
           </>
         }
       >
