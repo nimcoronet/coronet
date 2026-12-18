@@ -808,12 +808,7 @@ proc skipSuccessActivityLogMw(): Middleware[RequestEvent] =
 
 proc addFieldErr(errs: JsonNode, field, code, message: string,
                  params: JsonNode = nil) =
-  var e = newJObject()
-  e["code"] = newJString(code)
-  e["message"] = newJString(message)
-  if not params.isNil:
-    e["params"] = params
-  errs[field] = e
+  errs[field] = fieldError(code, message, params)
 
 proc requiredField(errs: JsonNode, field, value: string): bool =
   if value.len == 0:
@@ -1517,7 +1512,7 @@ proc recordAuthImpersonate(e: RequestEvent) =
   if duration < 0:
     var errs = newJObject()
     addFieldErr(errs, "duration", "validation_min_greater_equal_than_required",
-                "Must be no less than 0.")
+                "Must be no less than 0.", %*{"threshold": 0})
     raise badRequestError("An error occurred while validating the submitted data.", errs)
   var token = ""
   try:

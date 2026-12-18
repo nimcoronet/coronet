@@ -484,9 +484,15 @@ proc internalError*(message = "Something went wrong while processing your reques
 proc newValidationError*(errors: JsonNode): ref ValidationError =
   result = newException(ValidationError, "Failed to validate.")
   result.errors = errors
-proc newValidationError*(field, code, message: string): ref ValidationError =
-  newValidationError(%*{field: {"code": code, "message": message}})
-proc fieldError*(code, message: string): JsonNode = %*{"code": code, "message": message}
+proc fieldError*(code, message: string, params: JsonNode = nil): JsonNode =
+  result = %*{"code": code, "message": message}
+  if not params.isNil:
+    result["params"] = params
+proc newValidationError*(field, code, message: string,
+                         params: JsonNode = nil): ref ValidationError =
+  var errs = newJObject()
+  errs[field] = fieldError(code, message, params)
+  newValidationError(errs)
 
 # ---------------------------------------------------------------- small accessors
 

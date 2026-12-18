@@ -59,8 +59,9 @@ proc intVal(n: JsonNode, default: int64 = 0): int64 =
   of JFloat: int64(n.getFloat())
   else: default
 
-proc putError(obj: JsonNode, key: string, code, message: string) =
-  obj[key] = fieldError(code, message)
+proc putError(obj: JsonNode, key: string, code, message: string,
+              params: JsonNode = nil) =
+  obj[key] = fieldError(code, message, params)
 
 # ---------------------------------------------------------------------------
 # Defaults
@@ -311,22 +312,23 @@ proc validateLength(s: string, mn, mx: int, errors: JsonNode, key: string): bool
     bad = true
   if not bad:
     return true
+  let lengthParams = %*{"min": mn, "max": mx}
   if mn == 0 and mx > 0:
     putError(errors, key, "validation_length_too_long",
-      "The length must be no more than " & $mx & ".")
+      "The length must be no more than " & $mx & ".", lengthParams)
   elif mn > 0 and mx == 0:
     putError(errors, key, "validation_length_too_short",
-      "The length must be no less than " & $mn & ".")
+      "The length must be no less than " & $mn & ".", lengthParams)
   elif mn > 0 and mx > 0:
     if mn == mx:
       putError(errors, key, "validation_length_invalid",
-        "The length must be exactly " & $mn & ".")
+        "The length must be exactly " & $mn & ".", lengthParams)
     else:
       putError(errors, key, "validation_length_out_of_range",
-        "The length must be between " & $mn & " and " & $mx & ".")
+        "The length must be between " & $mn & " and " & $mx & ".", lengthParams)
   else:
     putError(errors, key, "validation_length_empty_required",
-      "The value must be empty.")
+      "The value must be empty.", lengthParams)
   false
 
 proc checkMin(v: int64, threshold: int64, errors: JsonNode, key: string): bool =
@@ -334,7 +336,7 @@ proc checkMin(v: int64, threshold: int64, errors: JsonNode, key: string): bool =
     return true
   if v < threshold:
     putError(errors, key, "validation_min_greater_equal_than_required",
-      "Must be no less than " & $threshold & ".")
+      "Must be no less than " & $threshold & ".", %*{"threshold": threshold})
     return false
   true
 
@@ -343,7 +345,7 @@ proc checkMax(v: int64, threshold: int64, errors: JsonNode, key: string): bool =
     return true
   if v > threshold:
     putError(errors, key, "validation_max_less_equal_than_required",
-      "Must be no greater than " & $threshold & ".")
+      "Must be no greater than " & $threshold & ".", %*{"threshold": threshold})
     return false
   true
 
@@ -573,7 +575,8 @@ proc validateRateLimits(cfg: JsonNode, errors: JsonNode) =
         let labelErr = newJObject()
         labelErr["label"] = fieldError("validation_conflicting_rate_limit_rule",
           "Rate limit rule configuration with label " & label &
-          " already exists or conflicts with another rule.")
+          " already exists or conflicts with another rule.",
+          %*{"label": label})
         conflictErr[$i] = labelErr
         break
       existing.add(fullKey)

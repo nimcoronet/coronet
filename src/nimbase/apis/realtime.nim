@@ -697,17 +697,17 @@ proc validateSubscribeForm(e: RequestEvent,
     errs["clientId"] = fieldError("validation_required", "Cannot be blank.")
   elif clientId.len > 255:
     errs["clientId"] = fieldError("validation_length_out_of_range",
-      "The length must be between 1 and 255.")
+      "The length must be between 1 and 255.", %*{"min": 1, "max": 255})
 
   if subs.len > 1000:
     errs["subscriptions"] = fieldError("validation_length_too_long",
-      "The length must be no more than 1000.")
+      "The length must be no more than 1000.", %*{"min": 0, "max": 1000})
   else:
     var subErrs = newJObject()
     for i, s in subs:
       if s.len > 2500:
         subErrs[$i] = fieldError("validation_length_too_long",
-          "The length must be no more than 2500.")
+          "The length must be no more than 2500.", %*{"min": 0, "max": 2500})
     if subErrs.len > 0:
       errs["subscriptions"] = subErrs
 

@@ -4,7 +4,7 @@
 ## overrides the methods below. See docs/CORE-SPEC.md "fields.nim" and
 ## docs/pocketbase-ref/03-collections-fields.md for the exact PocketBase behaviour.
 
-import std/[json, tables, options, strutils, unicode, math]
+import std/[json, tables, options, strutils, unicode, math, times]
 import regex
 import types
 import ../tools/[datetime, randomregex, mime]
@@ -124,12 +124,13 @@ const
   BcryptMinCostConst = 4
   BcryptMaxCostConst = 31
 
-proc errNode(code, message: string): JsonNode =
-  fieldError(code, message)
+proc errNode(code, message: string, params: JsonNode = nil): JsonNode =
+  fieldError(code, message, params)
 
-proc setErr(errors: JsonNode, key, code, message: string) =
+proc setErr(errors: JsonNode, key, code, message: string,
+            params: JsonNode = nil) =
   if not errors.hasKey(key):
-    errors[key] = fieldError(code, message)
+    errors[key] = fieldError(code, message, params)
 
 proc finishErrors(errors: JsonNode): JsonNode =
   if errors.isNil or errors.fields.len == 0: nil else: errors
@@ -148,6 +149,36 @@ proc numberJson(f: float): JsonNode =
   if f == trunc(f) and abs(f) < 1.0e15:
     return newJInt(BiggestInt(int64(f)))
   newJFloat(f)
+
+proc numParam(key: string, v: float): JsonNode =
+  result = newJObject()
+  result[key] = numberJson(v)
+
+proc goTimeJson(d: PbDateTime): string =
+  ## Go time.Time JSON marshaling (RFC3339Nano in UTC).
+  if not d.isSet:
+    return "0001-01-01T00:00:00Z"
+  result = format(d.t, "yyyy-MM-dd'T'HH:mm:ss", utc())
+  let ns = d.t.nanosecond.int
+  if ns != 0:
+    var frac = align($ns, 9, '0')
+    while frac.len > 0 and frac[^1] == '0':
+      frac.setLen(frac.len - 1)
+    result.add("." & frac)
+  result.add("Z")
+
+proc goTimeString(d: PbDateTime): string =
+  ## Go time.Time.String() in UTC (used by PB's validation error templates).
+  if not d.isSet:
+    return "0001-01-01 00:00:00 +0000 UTC"
+  result = format(d.t, "yyyy-MM-dd HH:mm:ss", utc())
+  let ns = d.t.nanosecond.int
+  if ns != 0:
+    var frac = align($ns, 9, '0')
+    while frac.len > 0 and frac[^1] == '0':
+      frac.setLen(frac.len - 1)
+    result.add("." & frac)
+  result.add(" +0000 UTC")
 
 proc jsonToString(raw: JsonNode): string =
   if raw.isNil: return ""
@@ -375,13 +406,15 @@ proc checkCommonSettings(f: Field, includeHelp = true): JsonNode =
   if f.id.len == 0:
     result.setErr("id", "validation_required", "Cannot be blank.")
   elif f.id.len > 100:
-    result.setErr("id", "validation_length_out_of_range", "The length must be between 1 and 100.")
+    result.setErr("id", "validation_length_out_of_range",
+      "The length must be between 1 and 100.", %*{"min": 1, "max": 100})
 
   # name: Required, Length(1,100), Match(^\w+$), NotIn(...), checkForVia
   if f.name.len == 0:
     result.setErr("name", "validation_required", "Cannot be blank.")
   elif f.name.len > 100:
-    result.setErr("name", "validation_length_out_of_range", "The length must be between 1 and 100.")
+    result.setErr("name", "validation_length_out_of_range",
+      "The length must be between 1 and 100.", %*{"min": 1, "max": 100})
   elif not regexMatches("^[A-Za-z0-9_]+$", f.name):
     result.setErr("name", "validation_match_invalid", "Must be in a valid format.")
   elif f.name in ExcludedNames:
@@ -390,23 +423,28 @@ proc checkCommonSettings(f: Field, includeHelp = true): JsonNode =
     result.setErr("name", "validation_found_via", "The value cannot contain \"_via_\".")
 
   if includeHelp and f.help.len > 300:
-    result.setErr("help", "validation_length_out_of_range", "The length must be between 1 and 300.")
+    result.setErr("help", "validation_length_out_of_range",
+      "The length must be between 1 and 300.", %*{"min": 1, "max": 300})
 
 proc thresholdMinErr(threshold: int): JsonNode =
   errNode("validation_min_greater_equal_than_required",
-          "Must be no less than " & $threshold & ".")
+          "Must be no less than " & $threshold & ".",
+          %*{"threshold": threshold})
 
 proc thresholdMaxErr(threshold: int): JsonNode =
   errNode("validation_max_less_equal_than_required",
-          "Must be no greater than " & $threshold & ".")
+          "Must be no greater than " & $threshold & ".",
+          %*{"threshold": threshold})
 
 proc thresholdMinErrF(threshold: float): JsonNode =
   errNode("validation_min_greater_equal_than_required",
-          "Must be no less than " & formatNum(threshold) & ".")
+          "Must be no less than " & formatNum(threshold) & ".",
+          numParam("threshold", threshold))
 
 proc thresholdMaxErrF(threshold: float): JsonNode =
   errNode("validation_max_less_equal_than_required",
-          "Must be no greater than " & formatNum(threshold) & ".")
+          "Must be no greater than " & formatNum(threshold) & ".",
+          numParam("threshold", threshold))
 
 proc setArrayOption(node: JsonNode, key: string, values: seq[string]) =
   node[key] = sliceOptionJson(values)
@@ -486,12 +524,14 @@ proc textValidatePlainValue(f: TextField, value: string): JsonNode =
   let length = runeLen(value)
   if f.min > 0 and length < f.min:
     return errNode("validation_min_text_constraint",
-      "Must be at least " & $f.min & " character(s).")
+      "Must be at least " & $f.min & " character(s).",
+      %*{"min": f.min})
   var maxLen = f.max
   if maxLen == 0: maxLen = DefaultTextMax
   if maxLen > 0 and length > maxLen:
     return errNode("validation_max_text_constraint",
-      "Must be no more than " & $maxLen & " character(s).")
+      "Must be no more than " & $maxLen & " character(s).",
+      %*{"max": maxLen})
   if f.pattern.len > 0:
     if not regexSearch(f.pattern, value):
       return errNode("validation_invalid_format", "Invalid value format.")
@@ -501,7 +541,8 @@ proc textValidatePlainValue(f: TextField, value: string): JsonNode =
     for ch in forbidden:
       if ch in value:
         return errNode("validation_forbidden_pk_character",
-          "'" & ch & "' is not a valid primary key character.")
+          "'" & ch & "' is not a valid primary key character.",
+          %*{"ch": $ch})
     const reservedPKs = ["CON", "PRN", "AUX", "NUL",
       "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
       "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"]
@@ -509,7 +550,8 @@ proc textValidatePlainValue(f: TextField, value: string): JsonNode =
       for rsv in reservedPKs:
         if value.toUpperAscii == rsv:
           return errNode("validation_reserved_pk",
-            "The primary key '" & rsv & "' is reserved and cannot be used.")
+            "The primary key '" & rsv & "' is reserved and cannot be used.",
+            %*{"reserved": rsv})
   nil
 
 method validateValue*(f: TextField, app: App, record: Record): JsonNode =
@@ -555,20 +597,23 @@ method validateSettings*(f: TextField, app: App, collection: Collection): JsonNo
           break
 
   if f.min < 0:
-    errors.setErr("min", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+    errors.setErr("min", "validation_min_greater_equal_than_required", "Must be no less than 0.",
+      %*{"threshold": 0})
   elif f.min > MaxSafeJSONInt:
     errors.setErr("min", "validation_max_less_equal_than_required",
-      "Must be no greater than " & $MaxSafeJSONInt & ".")
+      "Must be no greater than " & $MaxSafeJSONInt & ".",
+      %*{"threshold": MaxSafeJSONInt})
 
   if f.max != 0 and f.max < f.min:
     errors.setErr("max", "validation_min_greater_equal_than_required",
-      "Must be no less than " & $f.min & ".")
+      "Must be no less than " & $f.min & ".", %*{"threshold": f.min})
   elif f.max > MaxSafeJSONInt:
     errors.setErr("max", "validation_max_less_equal_than_required",
-      "Must be no greater than " & $MaxSafeJSONInt & ".")
+      "Must be no greater than " & $MaxSafeJSONInt & ".",
+      %*{"threshold": MaxSafeJSONInt})
   elif f.max < 0:
     errors.setErr("max", "validation_min_greater_equal_than_required",
-      "Must be no less than " & $f.min & ".")
+      "Must be no less than " & $f.min & ".", %*{"threshold": f.min})
 
   if f.pattern.len == 0:
     if f.primaryKey:
@@ -672,10 +717,12 @@ method validateValue*(f: NumberField, app: App, record: Record): JsonNode =
     return errNode("validation_only_int_constraint", "Decimal numbers are not allowed.")
   if f.min.isSome and val < f.min.get:
     return errNode("validation_min_number_constraint",
-      "Must be greater or equal than " & formatNum(f.min.get) & ".")
+      "Must be greater or equal than " & formatNum(f.min.get) & ".",
+      numParam("min", f.min.get))
   if f.max.isSome and val > f.max.get:
     return errNode("validation_max_number_constraint",
-      "Must be less or equal than " & formatNum(f.max.get) & ".")
+      "Must be less or equal than " & formatNum(f.max.get) & ".",
+      numParam("max", f.max.get))
   nil
 
 method validateSettings*(f: NumberField, app: App, collection: Collection): JsonNode =
@@ -688,7 +735,8 @@ method validateSettings*(f: NumberField, app: App, collection: Collection): Json
       errors.setErr("max", "validation_only_int_constraint", "Decimal numbers are not allowed.")
     elif f.min.isSome and f.max.get < f.min.get:
       errors.setErr("max", "validation_min_number_constraint",
-        "Must be greater or equal than " & formatNum(f.min.get) & ".")
+        "Must be greater or equal than " & formatNum(f.min.get) & ".",
+        numParam("min", f.min.get))
   finishErrors(errors)
 
 method optionsToJson*(f: NumberField, node: JsonNode) =
@@ -866,15 +914,18 @@ method validateValue*(f: EditorField, app: App, record: Record): JsonNode =
   let maxSize = if f.maxSize > 0: f.maxSize else: DefaultEditorMaxSize
   if val.len > maxSize:
     return errNode("validation_content_size_limit",
-      "The maximum allowed content size is " & $maxSize & " bytes.")
+      "The maximum allowed content size is " & $maxSize & " bytes.",
+      %*{"maxSize": maxSize})
   nil
 method validateSettings*(f: EditorField, app: App, collection: Collection): JsonNode =
   var errors = f.checkCommonSettings(true)
   if f.maxSize < 0:
-    errors.setErr("maxSize", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+    errors.setErr("maxSize", "validation_min_greater_equal_than_required", "Must be no less than 0.",
+      %*{"threshold": 0})
   elif f.maxSize > MaxSafeJSONInt:
     errors.setErr("maxSize", "validation_max_less_equal_than_required",
-      "Must be no greater than " & $MaxSafeJSONInt & ".")
+      "Must be no greater than " & $MaxSafeJSONInt & ".",
+      %*{"threshold": MaxSafeJSONInt})
   finishErrors(errors)
 method optionsToJson*(f: EditorField, node: JsonNode) =
   node["maxSize"] = newJInt(BiggestInt(f.maxSize))
@@ -911,12 +962,14 @@ method validateValue*(f: DateField, app: App, record: Record): JsonNode =
     let minD = parseDateSafe(f.min)
     if minD.isSet and val < minD:
       return errNode("validation_min_greater_equal_than_required",
-        "Must be no less than " & $minD & ".")
+        "Must be no less than " & goTimeString(minD) & ".",
+        %*{"threshold": goTimeJson(minD)})
   if f.max.len > 0:
     let maxD = parseDateSafe(f.max)
     if maxD.isSet and maxD < val:
       return errNode("validation_max_less_equal_than_required",
-        "Must be no greater than " & $maxD & ".")
+        "Must be no greater than " & goTimeString(maxD) & ".",
+        %*{"threshold": goTimeJson(maxD)})
   nil
 method validateSettings*(f: DateField, app: App, collection: Collection): JsonNode =
   var errors = f.checkCommonSettings(true)
@@ -1029,10 +1082,12 @@ method validateValue*(f: SelectField, app: App, record: Record): JsonNode =
     return nil
   let maxSelect = if f.maxSelect > 1: f.maxSelect else: 1
   if vals.len > maxSelect:
-    return errNode("validation_too_many_values", "Select no more than " & $maxSelect & ".")
+    return errNode("validation_too_many_values", "Select no more than " & $maxSelect & ".",
+      %*{"maxSelect": maxSelect})
   for v in vals:
     if v notin f.values:
-      return errNode("validation_invalid_value", "Invalid value " & v & ".")
+      return errNode("validation_invalid_value", "Invalid value " & v & ".",
+        %*{"value": v})
   nil
 method validateSettings*(f: SelectField, app: App, collection: Collection): JsonNode =
   var errors = f.checkCommonSettings(true)
@@ -1041,10 +1096,12 @@ method validateSettings*(f: SelectField, app: App, collection: Collection): Json
   var maxAllowed = f.values.len
   if maxAllowed == 0: maxAllowed = 1
   if f.maxSelect < 0:
-    errors.setErr("maxSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+    errors.setErr("maxSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.",
+      %*{"threshold": 0})
   elif f.maxSelect > maxAllowed:
     errors.setErr("maxSelect", "validation_max_less_equal_than_required",
-      "Must be no greater than " & $maxAllowed & ".")
+      "Must be no greater than " & $maxAllowed & ".",
+      %*{"threshold": maxAllowed})
   finishErrors(errors)
 method optionsToJson*(f: SelectField, node: JsonNode) =
   node["values"] = sliceOptionJson(f.values)
@@ -1091,7 +1148,8 @@ method validateValue*(f: JsonField, app: App, record: Record): JsonNode =
   let serialized = $raw
   if serialized.len > maxSize:
     return errNode("validation_json_size_limit",
-      "The maximum allowed JSON size is " & $maxSize & " bytes.")
+      "The maximum allowed JSON size is " & $maxSize & " bytes.",
+      %*{"maxSize": maxSize})
   if f.required:
     var isEmpty = false
     case raw.kind
@@ -1106,10 +1164,12 @@ method validateValue*(f: JsonField, app: App, record: Record): JsonNode =
 method validateSettings*(f: JsonField, app: App, collection: Collection): JsonNode =
   var errors = f.checkCommonSettings(true)
   if f.maxSize < 0:
-    errors.setErr("maxSize", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+    errors.setErr("maxSize", "validation_min_greater_equal_than_required", "Must be no less than 0.",
+      %*{"threshold": 0})
   elif f.maxSize > MaxSafeJSONInt:
     errors.setErr("maxSize", "validation_max_less_equal_than_required",
-      "Must be no greater than " & $MaxSafeJSONInt & ".")
+      "Must be no greater than " & $MaxSafeJSONInt & ".",
+      %*{"threshold": MaxSafeJSONInt})
   finishErrors(errors)
 method optionsToJson*(f: JsonField, node: JsonNode) =
   node["maxSize"] = newJInt(BiggestInt(f.maxSize))
@@ -1211,8 +1271,13 @@ method validateValue*(f: FileField, app: App, record: Record): JsonNode =
     if invalid notin invalidNew:
       invalidNew.add invalid
   if invalidNew.len > 0:
+    var arr = newJArray()
+    for s in invalidNew: arr.add(newJString(s))
+    var params = newJObject()
+    params["invalidFiles"] = arr
     return errNode("validation_invalid_file",
-      "Invalid new files: [" & invalidNew.join(" ") & "].")
+      "Invalid new files: [" & invalidNew.join(" ") & "].",
+      params)
 
   var allNames: seq[string]
   for name in storedNames:
@@ -1226,7 +1291,8 @@ method validateValue*(f: FileField, app: App, record: Record): JsonNode =
   let maxSel = if f.maxSelect > 1: f.maxSelect else: 1
   if allNames.len > maxSel:
     return errNode("validation_too_many_files",
-      "The maximum allowed files is " & $maxSel & ".")
+      "The maximum allowed files is " & $maxSel & ".",
+      %*{"maxSelect": maxSel})
   if allNames.len == 0:
     if f.required:
       return errNode("validation_required", "Cannot be blank.")
@@ -1238,7 +1304,7 @@ method validateValue*(f: FileField, app: App, record: Record): JsonNode =
     let nameLen = name.len
     if nameLen < 1 or nameLen > 150:
       return errNode("validation_length_out_of_range",
-        "The length must be between 1 and 150.")
+        "The length must be between 1 and 150.", %*{"min": 1, "max": 150})
     if not regexSearch(LooseFilenamePattern, name) or
        not (name.len > 0 and name[0] notin {'.', '/', '\\'} and '/' notin name and '\\' notin name):
       return errNode("validation_match_invalid", "Must be in a valid format.")
@@ -1246,7 +1312,8 @@ method validateValue*(f: FileField, app: App, record: Record): JsonNode =
       let original = cutStr(name, 300)
       return errNode("validation_file_size_limit",
         "Failed to upload " & original & " - the maximum allowed file size is " &
-        $maxSize & " bytes.")
+        $maxSize & " bytes.",
+        %*{"file": original, "maxSize": maxSize})
     if f.mimeTypes.len > 0:
       let detected = uploadMime(upload)
       var matched = false
@@ -1265,15 +1332,19 @@ method validateValue*(f: FileField, app: App, record: Record): JsonNode =
 method validateSettings*(f: FileField, app: App, collection: Collection): JsonNode =
   var errors = f.checkCommonSettings(true)
   if f.maxSelect < 0:
-    errors.setErr("maxSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+    errors.setErr("maxSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.",
+      %*{"threshold": 0})
   elif f.maxSelect > MaxSafeJSONInt:
     errors.setErr("maxSelect", "validation_max_less_equal_than_required",
-      "Must be no greater than " & $MaxSafeJSONInt & ".")
+      "Must be no greater than " & $MaxSafeJSONInt & ".",
+      %*{"threshold": MaxSafeJSONInt})
   if f.maxSize < 0:
-    errors.setErr("maxSize", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+    errors.setErr("maxSize", "validation_min_greater_equal_than_required", "Must be no less than 0.",
+      %*{"threshold": 0})
   elif f.maxSize > MaxSafeJSONInt:
     errors.setErr("maxSize", "validation_max_less_equal_than_required",
-      "Must be no greater than " & $MaxSafeJSONInt & ".")
+      "Must be no greater than " & $MaxSafeJSONInt & ".",
+      %*{"threshold": MaxSafeJSONInt})
   for t in f.thumbs:
     if t in ["0x0", "0x0t", "0x0b", "0x0f"]:
       errors.setErr("thumbs", "validation_not_in_invalid", "Must not be in list.")
@@ -1326,10 +1397,12 @@ method validateValue*(f: RelationField, app: App, record: Record): JsonNode =
     if f.required: return errNode("validation_required", "Cannot be blank.")
     return nil
   if f.minSelect > 0 and ids.len < f.minSelect:
-    return errNode("validation_not_enough_values", "Select at least " & $f.minSelect & ".")
+    return errNode("validation_not_enough_values", "Select at least " & $f.minSelect & ".",
+      %*{"minSelect": f.minSelect})
   let maxSelect = if f.maxSelect > 1: f.maxSelect else: 1
   if ids.len > maxSelect:
-    return errNode("validation_too_many_values", "Select no more than " & $maxSelect & ".")
+    return errNode("validation_too_many_values", "Select no more than " & $maxSelect & ".",
+      %*{"maxSelect": maxSelect})
   let relCollection = findCachedCollection(app, f.collectionId)
   if relCollection.isNil:
     return errNode("validation_missing_rel_collection",
@@ -1385,14 +1458,17 @@ method validateSettings*(f: RelationField, app: App, collection: Collection): Js
   if not colErr.isNil:
     errors["collectionId"] = colErr
   if f.minSelect < 0:
-    errors.setErr("minSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+    errors.setErr("minSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.",
+      %*{"threshold": 0})
   if f.minSelect > 0 and f.maxSelect == 0:
     errors.setErr("maxSelect", "validation_required", "Cannot be blank.")
   elif f.maxSelect != 0 and f.maxSelect < f.minSelect:
     errors.setErr("maxSelect", "validation_min_greater_equal_than_required",
-      "Must be no less than " & $f.minSelect & ".")
+      "Must be no less than " & $f.minSelect & ".",
+      %*{"threshold": f.minSelect})
   elif f.minSelect == 0 and f.maxSelect < 0:
-    errors.setErr("maxSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+    errors.setErr("maxSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.",
+      %*{"threshold": 0})
   finishErrors(errors)
 method optionsToJson*(f: RelationField, node: JsonNode) =
   node["collectionId"] = newJString(f.collectionId)
@@ -1447,22 +1523,27 @@ method validateSettings*(f: PasswordField, app: App, collection: Collection): Js
   var errors = f.checkCommonSettings(true)
   if f.min != 0:
     if f.min < 1:
-      errors.setErr("min", "validation_min_greater_equal_than_required", "Must be no less than 1.")
+      errors.setErr("min", "validation_min_greater_equal_than_required", "Must be no less than 1.",
+        %*{"threshold": 1})
     elif f.min > 71:
-      errors.setErr("min", "validation_max_less_equal_than_required", "Must be no greater than 71.")
+      errors.setErr("min", "validation_max_less_equal_than_required", "Must be no greater than 71.",
+        %*{"threshold": 71})
   if f.max != 0:
     if f.max < f.min:
       errors.setErr("max", "validation_min_greater_equal_than_required",
-        "Must be no less than " & $f.min & ".")
+        "Must be no less than " & $f.min & ".", %*{"threshold": f.min})
     elif f.max > 71:
-      errors.setErr("max", "validation_max_less_equal_than_required", "Must be no greater than 71.")
+      errors.setErr("max", "validation_max_less_equal_than_required", "Must be no greater than 71.",
+        %*{"threshold": 71})
   if f.cost != 0:
     if f.cost < BcryptMinCostConst:
       errors.setErr("cost", "validation_min_greater_equal_than_required",
-        "Must be no less than " & $BcryptMinCostConst & ".")
+        "Must be no less than " & $BcryptMinCostConst & ".",
+        %*{"threshold": BcryptMinCostConst})
     elif f.cost > BcryptMaxCostConst:
       errors.setErr("cost", "validation_max_less_equal_than_required",
-        "Must be no greater than " & $BcryptMaxCostConst & ".")
+        "Must be no greater than " & $BcryptMaxCostConst & ".",
+        %*{"threshold": BcryptMaxCostConst})
   if f.pattern.len > 0 and not regexValid(f.pattern):
     errors.setErr("pattern", "validation_invalid_regex", "Invalid regular expression.")
   finishErrors(errors)
