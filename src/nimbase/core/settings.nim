@@ -121,6 +121,10 @@ proc defaultSettings*(): JsonNode =
       "headers": [],
       "useLeftmostIP": false
     },
+    "llms": {
+      # NimBase extension (not in PocketBase): serve /llm.txt
+      "enabled": true
+    },
     "batch": {
       "enabled": false,
       "maxRequests": 50,

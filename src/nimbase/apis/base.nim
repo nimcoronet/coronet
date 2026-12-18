@@ -5,7 +5,7 @@ when defined(posix):
   import std/posix
 import ../core/[types, app, request, records, tokens, logs, collections_db]
 import ../tools/[security, mime, cron]
-import server, admin_ui, middlewares, health, collections, settings, logs as logsApi,
+import server, admin_ui, llms, middlewares, health, collections, settings, logs as logsApi,
        crons, records_crud, records_auth, realtime, files, batch, backups
 
 export server
@@ -78,6 +78,7 @@ proc registerApiRoutes*(app: App, cfg = defaultServeConfig()) =
   bindBatchApi(app, api)
   bindBackupsApi(app, api)
   bindAdminUi(app)
+  bindLlmText(app)
   if cfg.publicDir.len > 0 and dirExists(cfg.publicDir):
     discard r.get("/{path...}", servePublicDir(cfg.publicDir, cfg.indexFallback))
   else:

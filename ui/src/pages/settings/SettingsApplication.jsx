@@ -29,6 +29,7 @@ const APPLICATION_SECTIONS = [
   'superuserIPs',
   'meta',
   'batch',
+  'llms',
   'trustedProxy',
   'rateLimits',
   'logs',
@@ -136,6 +137,7 @@ function normalizeApplicationSettings(server) {
       maxBodySize: 0,
       ...(s.batch || {}),
     },
+    llms: { enabled: s.llms?.enabled !== false },
     trustedProxy: {
       headers: joinList(s.trustedProxy?.headers || []),
       useLeftmostIP: !!s.trustedProxy?.useLeftmostIP,
@@ -310,7 +312,7 @@ export default function SettingsApplication() {
     return <SettingsLoader title="Application settings" />
   }
 
-  const { meta, batch, trustedProxy, rateLimits, logs } = form
+  const { meta, batch, llms, trustedProxy, rateLimits, logs } = form
 
   return (
     <SettingsPage
@@ -524,6 +526,30 @@ export default function SettingsApplication() {
               />
             </Field>
           </div>
+        </div>
+      </ApplicationSection>
+
+      <ApplicationSection
+        title="LLM documentation (/llm.txt)"
+        icon="bi-robot"
+        summary={llms.enabled ? 'Enabled' : 'Disabled'}
+        error={hasErrorsAt(errors, 'llms')}
+      >
+        <Field name="llms.enabled" errors={errors} className="mb-0">
+          <Toggle
+            id="llms-enabled"
+            label="Serve the documentation at /llm.txt"
+            checked={!!llms.enabled}
+            onChange={(checked) => setField('llms.enabled', checked)}
+            disabled={saving}
+          />
+        </Field>
+        <div className="form-text">
+          When enabled, anyone who can reach this server can read the full NimBase documentation
+          as one text file at <code>/llm.txt</code> (also <code>/llms.txt</code> and{' '}
+          <code>/llms-full.txt</code>), for LLM tools and coding agents. It contains no data from
+          your app, only the documentation built into this binary. When disabled, those paths
+          answer 404 like any unknown path.
         </div>
       </ApplicationSection>
 

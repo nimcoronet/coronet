@@ -260,7 +260,11 @@ function makeNormalizer() {
     if (Array.isArray(value)) return value.map((item) => walk(item, key));
     if (value && typeof value === 'object') {
       const out = {};
+      // `llms` is a NimBase-only settings key (the /llm.txt switch); PocketBase
+      // has no counterpart, so it is left out of settings comparisons.
+      const isSettings = 'smtp' in value && 'meta' in value && 'batch' in value;
       for (const k of Object.keys(value)) {
+        if (isSettings && k === 'llms') continue;
         if (k === 'execTime' && typeof value[k] === 'number') {
           out[k] = 0;
         } else {

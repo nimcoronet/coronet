@@ -138,6 +138,15 @@ gets a new hash, so the new migration runs once; a field with a different type r
 See [`docs/DSL-SPEC.md`](docs/DSL-SPEC.md) for the full syntax, field options and limits
 (base/auth collections only; view collections stay untyped).
 
+## Documentation for LLMs (`/llm.txt`)
+
+Every server serves the complete documentation (the wiki plus the specs) as one nested Markdown
+document at `/llm.txt` (also `/llms.txt` and `/llms-full.txt`), so coding agents can learn the
+API from the running instance. It is built into the binary at compile time and contains no app
+data. Turn it off or on at runtime in the admin UI under Settings > Application > "LLM
+documentation" (the `llms.enabled` setting, on by default); when off, the paths answer 404.
+Build with `-d:nimbaseNoDocs` to leave the docs out of the binary entirely.
+
 ## Development
 
 ```sh
