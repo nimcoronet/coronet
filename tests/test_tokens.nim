@@ -1,5 +1,5 @@
 import std/[unittest, json, tables, times]
-import nimbase/core/[types, tokens]
+import nimbase/core/[types, tokens, fields]
 import nimbase/tools/security
 
 proc testTokenOptions(): JsonNode =
@@ -14,6 +14,8 @@ proc testTokenOptions(): JsonNode =
 proc addCollection(app: App, id, name, kind: string, options: JsonNode = nil) =
   let c = Collection(id: id, name: name, kind: kind,
                      authOptions: if options.isNil: newJObject() else: options)
+  c.fields = @[Field(newTextFieldId()), Field(TextField(name: "tokenKey", hidden: true)),
+               Field(EmailField(name: "email")), Field(TextField(name: "name"))]
   app.collectionsById[id] = c
 
 proc findCollection(app: App, id: string): Collection =

@@ -5,7 +5,7 @@
 ## from `core/record_query.go`.
 
 import std/[json, tables, options]
-import types
+import types, records
 import ../tools/security
 
 # ---------------------------------------------------------------------------
@@ -93,20 +93,10 @@ proc newFileToken*(app: App, r: Record): string =
 # Token lookup / verification
 
 proc loadRecordRaw(app: App, c: Collection, id: string): Record =
-  ## Minimal raw record loader used by `findRecordByToken`.
-  ##
-  ## NOTE: this is intentionally a simple `SELECT *` query so tokens.nim can
-  ## work without importing core/records.nim; it can be swapped with the richer
-  ## record loader once records.nim is wired in.
+  ## Loads the record (normalised through the collection fields).
   if app.isNil or app.db.isNil or c.isNil:
     return nil
-  let row = app.db.queryOne(
-    "SELECT * FROM " & quoteIdent(c.name) & " WHERE " & quoteIdent("id") & " = :id",
-    @[("id", dbValue(id))])
-  if row.isNone:
-    return nil
-  let data = row.get.toJsonObject()
-  result = Record(collection: c, data: data, original: data.copy(), isNew: false)
+  findRecordById(app, c.id, id)
 
 proc findRecordByToken*(app: App, token: string, tokenTypes: varargs[string]): Record =
   ## Finds and verifies the auth record associated with the provided JWT.
