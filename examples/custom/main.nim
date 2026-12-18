@@ -1,7 +1,17 @@
-## Example: NimBase used as a library, with a custom route, a record hook,
-## a cron job and a migration. Build:  nim c -r examples/custom/main.nim serve
+## Example: NimBase used as a library, with a typed-collections DSL
+## declaration, a custom route, a record hook, a cron job and a migration.
+## Build:  nim c -r examples/custom/main.nim serve
 import std/[json, strutils]
-import nimbase
+import nimbase, nimbase/dsl
+
+# Declared once in Nim: creates/migrates the collection and generates the
+# typed Post record plus find/save/delete helpers.
+collection posts, base:
+  title:     text(required = true, max = 200)
+  slug:      text
+  published: bool
+  listRule = ""
+  viewRule = ""
 
 let app = newApp(AppConfig(dataDir: "tmp/example_data"))
 
@@ -11,7 +21,8 @@ app.onServe.bindFn(proc (e: ServeEvent) =
     r.json(200, %*{"message": "Hello " & r.pathParam("name")}))
   e.next())
 
-# Fill a "slug" field from "title" before any "posts" record is created.
+# Untyped record hook: fill a "slug" field from "title" before any "posts"
+# record is created.
 app.onRecordCreate.tagged("posts").bindFn(proc (e: RecordEvent) =
   if e.record.getString("slug").len == 0:
     e.record.set("slug", %e.record.getString("title").toLowerAscii.replace(" ", "-"))

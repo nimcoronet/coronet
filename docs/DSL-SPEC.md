@@ -64,6 +64,10 @@ Every kind also accepts `required`, `hidden`, `presentable` (bool) and `help` (s
 | `password` | | `min`, `max`, `cost` (int), `pattern` (string) | `string` (write-only, see below) |
 | `geoPoint` | | | `GeoPoint` (`lon`, `lat: float`) |
 
+Omitted options get the admin UI's defaults for a new field of that kind (`FIELD_DEFAULTS` in
+`ui/src/pages/collections/editor/utils.js`): e.g. `select`/`relation`/`file` default to
+`maxSelect = 1`, and a bare `autodate` is `onCreate = true`.
+
 Option values must be literals: int, float, bool, string, or array literals of strings.
 
 The relation target is written one of two ways:

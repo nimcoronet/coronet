@@ -88,6 +88,56 @@ and can change the event or raise an `ApiError` to stop it. Record hooks run in 
 `...Error`). Inside a transaction, the after-success hooks run only once the outermost
 transaction commits.
 
+## Typed collections (DSL)
+
+The optional `nimbase/dsl` module lets library code declare collections in Nim and gets typed
+records and helpers, with the same validation, hooks and normalization as untyped records:
+
+```nim
+import nimbase, nimbase/dsl
+
+collection posts, base:
+  title:     text(required = true, max = 200)
+  tags:      select(["news", "tech", "life"], maxSelect = 2)
+  author:    relation(users, maxSelect = 1)
+  cover:     file(maxSelect = 1, thumbs = ["100x100"])
+  published: bool
+  created:   autodate(onCreate = true)
+  listRule = ""
+  viewRule = ""
+
+var post = Post(title: "Hello", tags: @["news"], published: true)
+app.save(post)
+let found = app.findPost(post.id)                 # Option[Post]
+let latest = app.findPosts(filter = "published = true", sort = "-created", limit = 10)
+app.delete(post)
+```
+
+The declaration generates:
+- the object type `Post` with one typed field per declared field (`id`, plus auth fields and
+  `created`/`updated` where applicable);
+- `toPost(r: Record): Post`, `apply(r, p)`, `toRecord(p, app): Record`;
+- `findPost(app, id): Option[Post]` (returns `none` when missing),
+  `findPosts(app, filter = "", sort = "", limit = 0, offset = 0, params = nil): seq[Post]`,
+  `save(app, p: var Post, uploads = ...)`, `delete(app, p)`;
+- `postsCollection: DslCollection`, the declaration as data.
+
+Autodate fields are read-only; passwords are write-only (empty means unchanged); file fields
+hold stored file names and `save(..., uploads = {"cover": @[UploadedFile(...)]})` uploads new
+files. Validation failures raise the normal `ValidationError`. Untyped `Record` access keeps
+working for DSL collections too. Compile with `-d:nimbaseDslDebug` to print the generated code
+for every declaration.
+
+Each declaration registers a user migration `0000000000_dsl_<NNN>_<name>_<hash>` that calls
+`syncDslCollection(app, postsCollection)` when the app bootstraps. If the collection does not
+exist it is created like a new collection in the admin UI; if it exists, missing declared fields
+are added while existing fields, rules and indexes are left untouched. A changed declaration
+gets a new hash, so the new migration runs once; a field with a different type raises a
+`ValueError`. Migrations never drop fields or data and have no down step.
+
+See [`docs/DSL-SPEC.md`](docs/DSL-SPEC.md) for the full syntax, field options and limits
+(base/auth collections only; view collections stay untyped).
+
 ## Development
 
 ```sh

@@ -195,9 +195,24 @@ proc syncDslCollection*(app: App, spec: DslCollection) =
     dslSaveCollection(app, spec, c)
     if selfRelations.len > 0:
       let saved = copyCollection(app.findCollection(spec.name))
-      # keep the declared position: insert before the trailing autodate fields
       for f in selfRelations:
         saved.addField(fieldFromJson(dslFieldJson(app, spec, f, saved.id)))
+      # move each self-relation to its declared position: right after the
+      # declared field that precedes it (or after `id` when it comes first)
+      for f in selfRelations:
+        var prev = "id"
+        for d in spec.fields:
+          if d.name == f.name: break
+          prev = d.name
+        var moved: Field
+        var rest: seq[Field]
+        for x in saved.fields:
+          if x.name == f.name: moved = x else: rest.add x
+        var reordered: seq[Field]
+        for x in rest:
+          reordered.add x
+          if x.name == prev: reordered.add moved
+        saved.fields = reordered
       dslSaveCollection(app, spec, saved)
     return
 
@@ -245,6 +260,21 @@ const
     "json": @[("maxSize", "int")],
     "password": @[("min", "int"), ("max", "int"), ("cost", "int"), ("pattern", "string")],
     "geoPoint": @[]}
+  UiFieldDefaults = {
+    # FIELD_DEFAULTS in ui/src/pages/collections/editor/utils.js (what a field
+    # added in the admin UI starts with); declared options are applied on top
+    "text": """{"min":0,"max":0,"pattern":"","autogeneratePattern":"","primaryKey":false}""",
+    "editor": """{"maxSize":0,"convertURLs":false}""",
+    "number": """{"min":null,"max":null,"onlyInt":false}""",
+    "email": """{"exceptDomains":[],"onlyDomains":[]}""",
+    "url": """{"exceptDomains":[],"onlyDomains":[]}""",
+    "date": """{"min":"","max":""}""",
+    "autodate": """{"onCreate":true,"onUpdate":false}""",
+    "file": """{"maxSelect":1,"maxSize":0,"mimeTypes":[],"thumbs":[],"protected":false}""",
+    "relation": """{"cascadeDelete":false,"minSelect":0,"maxSelect":1}""",
+    "select": """{"values":[],"maxSelect":1}""",
+    "json": """{"maxSize":0}""",
+    "password": """{"min":0,"max":0,"cost":0,"pattern":""}"""}
   RuleOptions = ["listRule", "viewRule", "createRule", "updateRule", "deleteRule"]
   AuthRuleOptions = ["authRule", "manageRule"]
 
@@ -382,6 +412,14 @@ proc parseField(coll: string, line: NimNode): FieldDecl =
   else:
     if positional.len > 0:
       error(where & ": unexpected positional argument for a " & result.kind & " field", positional[0])
+  var withDefaults = newJObject()
+  for (k, d) in UiFieldDefaults:
+    if k == result.kind: withDefaults = parseJson(d)
+  if result.kind != "autodate":
+    withDefaults["required"] = %false      # createFieldDraft adds these two
+    withDefaults["help"] = %""
+  for k, v in result.opts: withDefaults[k] = v
+  result.opts = withDefaults
   result.maxSelect = int(result.opts{"maxSelect"}.getInt(0))
 
 proc nimTypeOf(f: FieldDecl): NimNode =
@@ -508,7 +546,8 @@ proc genCollection(nameNode, kindNode, typeNode, body: NimNode): NimNode =
     let name = pbName
     let getStmt = quote do:
       `dst` = dslGet(`r`, `name`, `ft`)
-    getBody.add getStmt
+    if fkind != "password":        # write-only: reads always give ""
+      getBody.add getStmt
     case fkind
     of "autodate":
       discard                                     # managed by the record layer
