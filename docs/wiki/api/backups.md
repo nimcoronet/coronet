@@ -1,6 +1,6 @@
 # Backups
 
-Source: `src/nimbase/apis/backups.nim`, `src/nimbase/core/app.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/tools/zip.nim`, `src/nimbase/apis/server.nim`
+Source: `src/nimbase/apis/backups.nim`, `src/nimbase/core/app.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/tools/zip.nim`, `src/nimbase/tools/inflate.nim`, `src/nimbase/apis/server.nim`
 
 The Backups API lists, creates, uploads, downloads, deletes and restores data
 directory backups. Backups are stored in the local filesystem at
@@ -22,10 +22,13 @@ Zip implementation notes:
 
 - Archives are written with the **stored** (uncompressed, method 0) zip entry
   format; zip64 is not supported.
-- The reader (`tools/zip`) supports **only stored entries**. Restoring an
-  archive whose entries use deflate (for example a standard compressed zip or a
-  PocketBase-created backup) fails with `zip entry uses the deflate compression
-  method which is not supported: <name>`. This is a NimBase limitation.
+- The reader (`tools/zip`) supports **stored (0) and deflated (8) entries**.
+  Deflate is decoded with a pure-Nim RFC 1951 decoder (`tools/inflate.nim`,
+  supporting stored, fixed-Huffman and dynamic-Huffman blocks), so backups
+  created by PocketBase or Python/other zip tools can be restored. Unsupported
+  methods and corrupt streams raise `ZipError`.
+- Both entry size and CRC-32 are verified. Each entry is limited to
+  `MaxZipEntrySize` = 1 GiB uncompressed (decompression-bomb guard).
 - Extraction rejects absolute paths, drive-letter paths, NUL bytes and `..`
   components (zip-slip protection).
 
@@ -49,6 +52,13 @@ Global notes:
 - Active backup marker: app store key `"@activeBackup"` (`ActiveBackupStoreKey`).
   It is set while `createBackup`/`restoreBackup` run; `canBackup` in health and
   the delete/create/restore guards consult it.
+- Automatic backups: when `settings.backups.cron` is non-empty, bootstrap and
+  every settings reload register the `__pbAutoBackup__` cron job (removed when
+  `cron` is cleared). Each run creates a backup via `createBackup` named
+  `@auto_pb_backup_<snakecase(appName≤50)>_<UTC yyyyMMddHHmmss>.zip` and prunes
+  older `@auto_pb_backup_*` files to the newest `settings.backups.cronMaxKeep`
+  by modification time. Auto names are not accepted by the create endpoint's
+  `^[a-z0-9_-]+\.zip$` validation.
 - **Hooks:** NimBase has no backup hooks (no `onBackupCreate` /
   `onBackupRestore`). None of the backup endpoints fire hooks other than the
   activity logger writing request logs.
@@ -130,10 +140,10 @@ If an active backup/restore is in progress, returns `400` (before parsing the
 body):
 
 ```
-Try again later - another backup/restore process has already been started
+Try again later - another backup/restore process has already been started.
 ```
 
-(no trailing period, unlike the restore endpoint's copy of this message).
+(the trailing period is added by PocketBase-style error Sentenize, as on the restore endpoint).
 
 ### Response
 
@@ -153,7 +163,7 @@ Content-Length: 0
 
 | Status | Message | When |
 |---|---|---|
-| 400 | `Try again later - another backup/restore process has already been started` | Another create/restore holds `@activeBackup` (`data: {}`). |
+| 400 | `Try again later - another backup/restore process has already been started.` | Another create/restore holds `@activeBackup` (`data: {}`). |
 | 400 | `An error occurred while loading the submitted data.` | Invalid body/JSON or wrong `name` type (`data: {}`). |
 | 400 | `An error occurred while validating the submitted data.` | `name` length/format/duplicate validation (`data.name` error). |
 | 400 | `Failed to create backup.` | Archive creation/upload failed (`data: {}`; raw error not exposed). |
@@ -370,8 +380,8 @@ Superuser required.
 ### Behaviour and response
 
 1. If an active backup/restore marker exists → `400 Try again later - another
-   backup/restore process has already been started.` (with trailing period;
-   note create's message has no period).
+   backup/restore process has already been started.` (trailing period added by
+   error Sentenize on both create and restore).
 2. Check the backup exists in the backups filesystem; missing/invalid (or
    filesystem error) → `400 Missing or invalid backup file.`.
 3. Compose `204 No Content` with an empty body.
@@ -381,7 +391,8 @@ Superuser required.
    `[nimbase] failed to restore backup "<key>": <msg>`; the client still
    receives `204`.
 5. On success:
-   - extract the zip with zip-slip checks; require extracted `data.db` (else
+   - extract the zip (stored or deflated entries, 1 GiB per-entry bomb guard,
+     CRC-32 verified, zip-slip checks); require extracted `data.db` (else
      error `data.db file is missing or invalid`);
    - move current data dir contents (excluding `backups`,
      `.pb_temp_to_delete`, `.autocert_cache`, `lost+found`) to a temp old-data
@@ -442,11 +453,12 @@ If `meta.appName` is empty the name contains a double underscore
 
 ## Not implemented / divergences
 
-- `settings.backups.cron` and `backups.cronMaxKeep` are validated and stored,
-  but NimBase does **not** register an auto-backup cron job
-  (`__pbAutoBackup__`) or retention cleanup.
-- NimBase stores backup zips uncompressed (method 0) and can only restore
-  stored entries; deflated backups cannot be restored.
+- `settings.backups.cron` / `backups.cronMaxKeep` are wired to the
+  `__pbAutoBackup__` job (see above); unlike PocketBase, auto-backup failure
+  alerts are only written to the app log (no system alert email to
+  superusers).
+- NimBase writes backup zips uncompressed (stored method 0) but restores both
+  stored and deflated entries; each entry is capped at 1 GiB uncompressed.
 - Restore is synchronous inline within the request rather than a delayed
   goroutine; the CLI waits 500 ms then `execv`s itself. There is no
   `OnBackupCreate` / `OnBackupRestore` hook.

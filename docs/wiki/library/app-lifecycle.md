@@ -10,7 +10,7 @@ allocates these objects; opening databases and creating schema happens in
 
 | Field | Type | Meaning |
 |---|---|---|
-| `config` | `AppConfig` | Data directory, `isDev`, `encryptionEnv` (see [Embedding NimBase](embedding.md)) |
+| `config` | `AppConfig` | Data directory, `isDev`, `encryptionEnv`, `queryTimeoutMs` (normalized to default 30000 ms when `<= 0`; see [Embedding NimBase](embedding.md)) |
 | `db` | `DbConn` | `data.db` connection; `nil` until bootstrap/close |
 | `auxDb` | `DbConn` | `auxiliary.db` connection (logs); `nil` until bootstrap/close |
 | `settings` | `JsonNode` | Full settings object in PocketBase shape; `newApp` sets `defaultSettings()` |
@@ -35,13 +35,18 @@ is not the temporary installer address `"__pbinstaller@example.com"`.
 proc newApp*(config = AppConfig(dataDir: "data")): App
 ```
 
-- Forces an empty `config.dataDir` to `"data"`.
+- Forces an empty `config.dataDir` to `"data"` and a `queryTimeoutMs <= 0`
+  to `DefaultQueryTimeoutMs` = 30000 ms (PocketBase's default).
 - Creates `router = newRouter[RequestEvent]()`, `cron = newCron()` and
   `settings = defaultSettings()`.
 - Allocates a fresh `Hook[...]` for every hook field on `App`.
-- Binds one internal `onSettingsReload` handler (`id = "__nimbaseFilesystemRefresh__"`,
-  `priority = 1_000_000`) that calls `e.next()` and then, if `e.app.db != nil`,
-  replaces `app.filesystem` with `newFilesystem(app)`.
+- Binds two internal `onSettingsReload` handlers (both priority `1_000_000`,
+  calling `e.next()` first):
+  - `id = "__nimbaseFilesystemRefresh__"`: if `e.app.db != nil`, replaces
+    `app.filesystem` with `newFilesystem(app)`.
+  - `id = "__nimbaseAutoBackupCron__"`: calls `loadAutoBackupJob(app)`, which
+    registers/replaces the `__pbAutoBackup__` cron job from
+    `settings.backups.cron` (or removes it when empty).
 - Performs no file or database I/O.
 
 ## `bootstrap`
@@ -56,8 +61,9 @@ performs, in this order:
 
 1. `createDir(app.config.dataDir)`.
 2. Open `dataDir/data.db` as `app.db` and `dataDir/auxiliary.db` as `app.auxDb`
-   (`openDb`, default pragmas: WAL, synchronous NORMAL, foreign keys on, busy timeout
-   10 s, cache 32 MB, temp store memory).
+   (`openDb` with the app's `config.queryTimeoutMs`, default pragmas: WAL,
+   synchronous NORMAL, foreign keys on, busy timeout 10 s, cache 32 MB, temp
+   store memory).
 3. `runSystemMigrations(app)`:
    - Creates `_logs` in `auxiliary.db` and its indexes, creates `_migrations` in
      `auxiliary.db` and marks `1640988000_aux_init.go` applied.
@@ -83,6 +89,13 @@ performs, in this order:
    - `__pbLogsCleanup__` — `0 */6 * * *`, calls `logsCleanup()`.
    - `__pbDBOptimize__` — `0 0 * * *`, runs `PRAGMA wal_checkpoint(TRUNCATE); PRAGMA
      optimize;` on both databases.
+   - `loadAutoBackupJob(app)` — registers `__pbAutoBackup__` with
+     `settings.backups.cron` when non-empty (removes it when empty). The job
+     creates `@auto_pb_backup_<snakecase(appName≤50)>_<UTC timestamp>.zip`
+     through `createBackup` (local or S3); failures are logged with
+     `logError`. If `settings.backups.cronMaxKeep > 0`, it lists
+     `@auto_pb_backup_*`, sorts by modification time descending, keeps the
+     newest `cronMaxKeep`, and deletes the rest.
 8. `runMigrations(app)`: applies registered user migrations not yet in `_migrations`.
 9. Sets `app.bootstrapped = true`.
 
@@ -121,9 +134,12 @@ unique indexes on `tokenKey` and on non-empty `email`.
 | `loadSettings*(app: App)` | Loads/merges settings as described in bootstrap step 4; fires `onSettingsReload` |
 
 Empty S3 secrets are omitted from the stored JSON. A change saved via `saveSettings`
-(including through the settings API) triggers the internal filesystem refresh hook, so
-switching local/S3 storage takes effect without restarting; `app.newBackupsFilesystem()`
-is built on demand from current settings.
+(including through the settings API) triggers the internal filesystem refresh hook and
+the auto-backup cron reload hook, so switching local/S3 storage or changing
+`backups.cron` / `backups.cronMaxKeep` takes effect without restarting;
+`app.newBackupsFilesystem()` is built on demand from current settings. The auto-backup
+job uses the same `createBackup(app, name)` implementation (now in `core/app.nim`) as
+the backups API.
 
 ## Logging
 
@@ -136,7 +152,9 @@ is built on demand from current settings.
 - `logDebug`, `logInfo`, `logWarn`, `logError` call `log` with the corresponding level.
 - `flushLogs(app)` writes buffered entries to `_logs` in one transaction on `auxDb`
   (using the stored `__created` timestamp) and clears the buffer; errors are printed to
-  stderr.
+  stderr. Before writing, messages are cut to 8000 bytes and `data` is limited to
+  `settings.logs.maxDataSize` (default 16384 when 0): oversized data is reduced to the
+  complete top-level JSON members that fit plus `"__pb_truncated__": true`.
 - `logsCleanup(app)` flushes, then deletes logs older than `settings.logs.maxDays`
   (all logs when `maxDays <= 0`).
 - `serve` starts a background async loop that calls `flushLogs` every 2 seconds.

@@ -75,11 +75,12 @@ Library API (`app.cron`, type `Cron` in `tools/cron.nim`):
 | `__pbMFACleanup__` | `0 * * * *` | `deleteExpiredAuthRecords(app, "_mfas", "mfa", 1800)`: deletes expired `_mfas` records through `deleteRecord` using each auth collection's `mfa.duration` (default 1800 s). |
 | `__pbOTPCleanup__` | `0 * * * *` | `deleteExpiredAuthRecords(app, "_otps", "otp", 180)`: deletes expired `_otps` records through `deleteRecord` using each auth collection's `otp.duration` (default 180 s). |
 | `__pbLogsCleanup__` | `0 */6 * * *` | `logsCleanup`: flushes pending logs and deletes rows older than `settings.logs.maxDays` days (all rows if `maxDays <= 0`). Does not VACUUM. |
+| `__pbAutoBackup__` | `settings.backups.cron` | Present only when `settings.backups.cron` is non-empty (registered on bootstrap and re-registered through `onSettingsReload`; removed when the setting is cleared). Creates `@auto_pb_backup_<snakecase(appName≤50)>_<UTC timestamp>.zip` via `createBackup` (local/S3), logs failures, and prunes older `@auto_pb_backup_*` backups to `settings.backups.cronMaxKeep` by modification time. |
 
-**Not registered in NimBase:** PocketBase's `__pbAutoBackup__` (even if
-`settings.backups.cron` is set — that setting is only validated/stored) and
-`__pbRateLimitersCleanup__`. Only the four jobs above exist after bootstrap.
-Custom jobs can be added from library code with `app.cron.add`.
+**Not registered in NimBase:** PocketBase's `__pbRateLimitersCleanup__`.
+With the default empty `backups.cron` only the four jobs above exist; setting
+`backups.cron` adds `__pbAutoBackup__`. Custom jobs can be added from library
+code with `app.cron.add`.
 
 ## GET /api/crons
 
@@ -101,7 +102,8 @@ sorted deterministically by the handler:
 1. non-`__pb` ids first, sorted lexicographically;
 2. `__pb` jobs after, ordered by exact-id rank
    `__pbDBOptimize__` (0), `__pbMFACleanup__` (1), `__pbOTPCleanup__` (2),
-   `__pbLogsCleanup__` (3), all other `__pb` ids (100) — ties broken by id.
+   `__pbLogsCleanup__` (3), all other `__pb` ids (100, including
+   `__pbAutoBackup__`) — ties broken by id.
 
 Default captured response (on a fresh server):
 
@@ -146,12 +148,7 @@ Ignored (a body may be sent or empty with `Content-Length: 0`).
 
 - Scans `app.cron.jobs()` for an exact `id` match. Not found → `404 Missing or
   invalid cron job.` (`data: {}`).
-- Runs `e.app.cron.run(id)` **synchronously** inside the handler; the HTTP
-  request waits until the job function returns. NimBase is single-threaded.
-- `KeyError` from `cron.run` → `404 Missing or invalid cron job.`.
-- Any other `CatchableError` raised by the job is caught and swallowed; the
-  endpoint still returns `204`.
-- Success → `204 No Content` with empty body (captured running
+- Success → `204 No Content` with empty body immediately (captured running
   `__pbDBOptimize__`):
 
 ```http
@@ -164,8 +161,11 @@ x-xss-protection: 1; mode=block
 Content-Length: 0
 ```
 
-**Divergence from PocketBase:** PocketBase starts the job fire-and-forget and
-returns immediately; NimBase runs it before responding.
+The job is scheduled after the response is produced using
+`asyncdispatch.callSoon` (the single-threaded analogue of PocketBase's
+fire-and-forget goroutine). Job exceptions (`CatchableError` or `Defect`) are
+caught and logged via `app.logError("Cron job \"<id>\" failed", ...)`; they do
+not change the already-sent `204` response.
 
 ### Errors
 

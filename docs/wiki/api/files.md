@@ -54,7 +54,7 @@ The duration comes from the collection's `authOptions.fileToken.duration`
 |---|---|---|
 | 401 | `The request requires valid record authorization token.` | Missing, invalid, expired or wrong-type auth token. |
 | 401 | `Missing auth context.` | Defensive guard in the handler when `e.auth` is nil (unreachable through `requireAuth()`). |
-| 500 | `Failed to generate file token` | Token signing threw (for example a missing token secret or non-auth record). Note: NimBase does not append a period to this message. |
+| 500 | `Failed to generate file token.` | Token signing threw (for example a missing token secret or non-auth record). |
 | 429 | `Too Many Requests.` | Global rate limit rule matched (when enabled). |
 
 ### Hooks
@@ -125,14 +125,24 @@ For a public file field, `?token=` and `viewRule` are ignored.
 2. Empty `recordId` → `404` default. Record not found → `404` default.
 3. Find the first file field whose stored value list contains `filename`
    exactly. Not found → `404` default.
-4. Protected-field access check as described above.
-5. Original storage key: `<collection.id>/<record.id>/<filename>`.
-6. If `thumb` is accepted (`100x100` or in `fileField.thumbs`):
+4. Protected-field access check as described above (against the path/view
+   record and collection `viewRule`).
+5. Resolve the storage base path:
+   - For base/auth collections: `<collection.id>/<record.id>`.
+   - For **view collections** (`collection.isView()`): resolve the original
+     non-view record via `findRecordByViewFile(collection, fileField.name,
+     filename)`. This parses the view query's selected fields (including
+     nested views up to 5 levels and aliases) and looks up the source record by
+     scalar equality or `json_each` for multi-file fields. Failure → `404`
+     default. The base path becomes
+     `<sourceCollection.id>/<sourceRecord.id>`.
+6. Original storage key: `<basePath>/<filename>`.
+7. If `thumb` is accepted (`100x100` or in `fileField.thumbs`):
    - Read the original; if it cannot be read → `404` default.
    - Compute its content type; only for `image/png`, `image/jpg`,
      `image/jpeg`, `image/gif`, `image/webp` is a thumbnail generated.
    - Served name becomes `<thumb>_<filename>` and served key becomes
-     `<collection.id>/<record.id>/thumbs_<filename>/<thumb>_<filename>`.
+     `<basePath>/thumbs_<filename>/<thumb>_<filename>`.
    - If the cached thumbnail does not exist, `createThumb` generates it and
      uploads it to storage. On generation failure the server logs a warning
      (`Fallback to original - failed to create thumb <servedName>` with
@@ -141,8 +151,8 @@ For a public file field, `?token=` and `viewRule` are ignored.
    - For non-image content types no generation is attempted; the original is
      served with `200`. NimBase has no `ThumbError` field on the download
      event.
-7. Trigger `onFileDownloadRequest` (see Hooks).
-8. Default handler removes the `X-Frame-Options` header from the response and:
+8. Trigger `onFileDownloadRequest` (see Hooks).
+9. Default handler removes the `X-Frame-Options` header from the response and:
    - reads `servedPath` (hook may override `servedPath`/`servedName`; empty
      values fall back to the original path/name); read error → `404` default;
    - computes `Content-Type` from `servedName` and content bytes (see below);
@@ -272,10 +282,10 @@ const protectedUrl = pb.files.getURL(protectedRecord, protectedRecord.doc, {
 
 ### Limitations and divergences from PocketBase
 
-- View-collection file resolution (`FindRecordByViewFile`) is not implemented;
-  the handler looks up `recordId` directly in the path collection. Files
-  referenced through view collections are therefore not served by this path.
-- There is no `onFileTokenRequest` hook and no `ThumbError` event field.
+- There is no `onFileTokenRequest` hook (the `FileTokenRequestEvent` type and
+  `App.onFileTokenRequest` field are not present in `core/types.nim`; adding
+  them plus hook initialization/triggering would be the required change) and
+  no `ThumbError` event field.
 - Responses do not implement `Range`, `If-Modified-Since`, `Last-Modified`
   or ETag handling; the whole file is read into memory (then streamed in
   64 KiB chunks if larger than 1 MiB).
@@ -284,8 +294,8 @@ const protectedUrl = pb.files.getURL(protectedRecord, protectedRecord.doc, {
   become PNG); WebP sources cannot be decoded and fall back to the original;
   sources over 64,000,000 pixels are refused and fall back to the original.
   Thumb bytes therefore differ from PocketBase's encoders.
-- The protected-file check does not special-case view collections; protected
-  fields in view collections cannot be resolved.
+- View-collection downloads use the view record/collection for the protected
+  check and collection path rate limiting still only has global rules.
 - Collection-aware file rate limiting (`<collection>:file` / `*:file`) is not
   implemented; only global rate-limit rules apply.
 

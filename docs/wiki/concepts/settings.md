@@ -12,7 +12,7 @@ Application settings are a single JSON object stored in the `_params` table of `
 |---|---|---|---|
 | `superuserIPs` | string[] | `[]` | IP/CIDR allow-list for superuser operations. Empty allows any IP. Enforced by the global `superuserIPsWhitelist` middleware, superuser auth responses, protected file downloads with superuser file tokens, and backup downloads. Entries validated as IPv4/IPv6/IPv4-CIDR/IPv6-CIDR. |
 | `smtp` | object | see below | Outgoing mail transport used by the background mailer. |
-| `backups` | object | see below | Backup cron settings (validated only; no backup cron job is registered) and backup S3 storage config. |
+| `backups` | object | see below | Backup cron scheduling (`__pbAutoBackup__`) / retention (`cronMaxKeep`) and backup S3 storage config. |
 | `s3` | object | see below | Record files storage backend. |
 | `meta` | object | see below | Application metadata, mail sender defaults, admin UI appearance. |
 | `rateLimits` | object | see below | Request rate limiting rules (disabled by default). |
@@ -49,14 +49,14 @@ Both use the same shape (`defaultS3Config()`):
 | `secret` | string | `""` | Secret access key; required when enabled. Omitted from API responses and omitted from stored JSON when empty (`storageReady`). |
 | `forcePathStyle` | bool | `false` | Use path-style (`endpoint/bucket/key`) instead of virtual-hosted (`bucket.endpoint/key`) URLs. |
 
-`settings.s3` selects the storage for record files (`app.filesystem`); `settings.backups.s3` selects the storage for backups (`newBackupsFilesystem()`). Saving settings rebuilds `app.filesystem` via `onSettingsReload`. Existing files are not migrated when switching between local and S3.
+`settings.s3` selects the storage for record files (`app.filesystem`); `settings.backups.s3` selects the storage for backups (`newBackupsFilesystem()`). Saving settings rebuilds `app.filesystem` and refreshes the `__pbAutoBackup__` job via `onSettingsReload`. Existing files are not migrated when switching between local and S3.
 
 ### `backups`
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `cron` | string | `""` | Validated as a cron expression when non-empty (`validation_invalid_cron`). **Not used at runtime**: NimBase does not register an automatic backup cron job. |
-| `cronMaxKeep` | number | `3` | When `cron` is set, must be non-zero (`validation_required`); otherwise 0 is accepted; when non-zero must be >= 1. **Not used at runtime** (no automatic backup pruning). |
+| `cron` | string | `""` | Validated as a cron expression when non-empty (`validation_invalid_cron`). When non-empty, bootstrap and every settings reload register/replace the `__pbAutoBackup__` system cron job with this expression; empty removes the job (see [Backups](backups.md#automatic-backups)). |
+| `cronMaxKeep` | number | `3` | When `cron` is set, must be non-zero (`validation_required`); otherwise 0 is accepted; when non-zero must be >= 1. The auto backup job prunes older `@auto_pb_backup_*` files to the newest `cronMaxKeep` by modification time; 0 disables pruning when present (e.g. loaded settings). |
 | `s3` | object | default S3 config | S3 config for backups. Enabled status requires bucket/region/endpoint/accessKey/secret; validated under `backups.s3`. |
 
 ### `meta`
@@ -128,7 +128,7 @@ Runtime matching:
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `maxDataSize` | number | `0` | Validated as min 0 and max `9007199254740991` (`MaxSafeJSONInt`). **Currently unused**: log entries are not truncated or filtered by this value anywhere in the code. |
+| `maxDataSize` | number | `0` | Validated as min 0 and max `9007199254740991` (`MaxSafeJSONInt`). Maximum serialized `data` bytes per stored log row; `0` uses PocketBase's default 16384 bytes. Oversized data is truncated to complete top-level JSON members within the limit and marked with `"__pb_truncated__": true` on flush. Message strings are separately capped at 8000 bytes. |
 | `maxDays` | number | `5` | Retention days. Validated min 0 and max `MaxSafeJSONInt`. When `<= 0`: request logging is skipped, `log()` drops all entries, and log cleanup deletes every log row. Cleanup deletes rows with `created <= now - maxDays*86400`. |
 | `minLevel` | number | `0` | Minimum numeric level kept by `log()` (entries with `level < minLevel` are dropped). Validated only against max `MaxSafeJSONInt` (negative values allowed). Levels: debug `-4`, info `0`, warn `4`, error `8`. **With the default `0`, debug logs are not stored.** |
 | `logIP` | bool | `true` | When true, request log `data` includes `userIP` (real IP) and `remoteIP` (socket peer IP). |

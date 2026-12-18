@@ -1,10 +1,10 @@
 # Backups
 
-Source: `src/nimbase/apis/backups.nim`, `src/nimbase/tools/zip.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/cli.nim`, `src/nimbase/apis/health.nim`, `docs/DECISIONS.md`
+Source: `src/nimbase/apis/backups.nim`, `src/nimbase/tools/zip.nim`, `src/nimbase/tools/inflate.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/cli.nim`, `src/nimbase/apis/health.nim`, `docs/DECISIONS.md`
 
 NimBase can create zip backups of the data directory, list/upload/download/delete backups, and restore a backup by swapping the data directory and requesting a restart. Backups are stored either under `<dataDir>/backups` or in S3 when `settings.backups.s3.enabled` is true. All management routes require a superuser except the download route, which uses a superuser **file token** in `?token=`.
 
-**Important gap:** `settings.backups.cron` and `settings.backups.cronMaxKeep` are validated by settings but **no automatic backup cron job or retention pruning is implemented** in NimBase. Backups must be triggered through the API or library (`createBackup`).
+`settings.backups.cron` schedules PocketBase's `__pbAutoBackup__` system cron job and `settings.backups.cronMaxKeep` limits how many automatic backups are retained (see [Automatic backups](#automatic-backups)). Backups can also be triggered manually through the API or library (`createBackup`).
 
 ## Routes
 
@@ -47,7 +47,7 @@ Name rules when non-empty:
 Other errors:
 
 - Invalid JSON/body or non-string/non-null `name` -> `400 "An error occurred while loading the submitted data."` (or its `data` if `e.body` returned ApiError data).
-- Active backup/restore marker `@activeBackup` present -> `400 "Try again later - another backup/restore process has already been started"`.
+- Active backup/restore marker `@activeBackup` present -> `400 "Try again later - another backup/restore process has already been started."` (PocketBase Sentenize adds the trailing period to the serialized error).
 - Creation/upload failure -> `400 "Failed to create backup."`.
 - Success -> `204` empty body.
 
@@ -67,9 +67,23 @@ Creation process (`createBackup`):
 
 Zip format (`tools/zip.nim`):
 
-- Entries are written with the **stored** method (0, uncompressed) and CRC-32; readers support stored entries only and reject other compression methods (`ZipError`).
+- Entries are written with the **stored** method (0, uncompressed) and CRC-32. The reader supports both stored (0) and deflated (8) entries; deflate is decoded with the pure-Nim RFC 1951 decoder in `tools/inflate.nim` (stored, fixed-Huffman and dynamic-Huffman blocks). Other compression methods raise `ZipError`.
+- Deflated and stored entries both verify the central-directory uncompressed size and CRC-32.
+- Decompression-bomb guard: each entry's uncompressed size is capped at `MaxZipEntrySize` = 1 GiB (the decoder itself also enforces the per-entry limit while inflating; `readZip`/`extractZip` accept an optional max-size parameter for tests/library callers).
 - Entry names must be relative forward-slash paths; absolute names, drive letters, backslashes, NUL, and `..` path segments are rejected on write and extraction (zip-slip guard).
 - No zip64: entry content/name sizes must fit `uint32` (`ZipError` otherwise). DOS timestamps are UTC, clamped to >= 1980.
+
+### Automatic backups
+
+PocketBase's `__pbAutoBackup__` system cron job is registered when `app.bootstrap()` runs (if `settings.backups.cron` is non-empty) and re-evaluated through the `onSettingsReload` hook whenever settings are loaded or saved:
+
+- Empty `settings.backups.cron` removes the `__pbAutoBackup__` job.
+- A non-empty valid expression registers/replaces `__pbAutoBackup__` with that expression (expanded macros are stored like other cron jobs).
+- Running the job generates a name with prefix `@auto_pb_backup_` using the same naming scheme as manual backups:
+  `@auto_pb_backup_<snakecase(meta.appName) truncated to 50>_<UTC yyyyMMddHHmmss>.zip`.
+- The backup is created with the normal `createBackup` path (local or S3 through `newBackupsFilesystem()`); failures are logged with `app.logError("[Backup cron] Failed to create backup", {name, error})`.
+- If `settings.backups.cronMaxKeep` is 0 no pruning happens; otherwise the job lists keys starting with `@auto_pb_backup_`, sorts them by modification time descending, keeps the newest `cronMaxKeep`, and deletes the rest (logging errors on filesystem/list/stat/delete failures). Manual `pb_backup_*` files are never pruned.
+- Library/API code can run the job immediately with `app.cron.run("__pbAutoBackup__")` or `POST /api/crons/__pbAutoBackup__`.
 
 ### Upload: `POST /api/backups/upload`
 
@@ -105,7 +119,7 @@ Zip format (`tools/zip.nim`):
 - Restore process (`restoreBackup`):
   1. Sets/clears `@activeBackup` around the work.
   2. Downloads the backup file into `<dataDir>/.pb_temp_to_delete/pb_restore_zip_<8 chars>`.
-  3. Extracts into `<dataDir>/.pb_temp_to_delete/pb_restore_<8 chars>` (zip-slip entries raise before any data is moved; `data.db` must exist after extraction, otherwise `ValueError "data.db file is missing or invalid"`).
+  3. Extracts into `<dataDir>/.pb_temp_to_delete/pb_restore_<8 chars>` (stored and deflated entries are supported, sizes are bounded by the 1 GiB bomb guard and CRC-32 is verified; zip-slip entries raise before any data is moved; `data.db` must exist after extraction, otherwise `ValueError "data.db file is missing or invalid"`).
   4. Moves current data directory contents (excluding `backups`, `.pb_temp_to_delete`, `.autocert_cache`, `lost+found`) into a temp `old_pb_data_<8 chars>` directory, then moves the extracted data into the data directory. If moving extracted data fails, it reverts the move and re-raises.
   5. Removes the temp zip/extract dir in `finally`.
   6. Sets `app.store["__restartRequested"] = true`, calls `app.terminate(isRestart = true)` (triggering the terminate hook which closes the databases), then removes the old data backup directory (if removal fails it is left for next startup).
@@ -172,6 +186,7 @@ await pb.backups.delete('test.zip');
 ## See also
 
 - [Settings](settings.md) — `backups.cron`, `backups.cronMaxKeep`, `backups.s3`
+- [Cron jobs](crons.md) — `__pbAutoBackup__`
 - [S3 storage](s3-storage.md)
 - [Files and thumbnails](files-and-thumbnails.md) — file tokens
 - [Command line](../getting-started/cli.md) — `serve` restart behavior

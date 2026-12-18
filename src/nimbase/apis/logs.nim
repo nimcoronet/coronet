@@ -9,6 +9,7 @@ import ../core/[types, request]
 from ../core/app import App
 from ../core/logs import flushLogs
 import ../tools/[search, datetime]
+import ./middlewares
 
 export request
 
@@ -160,6 +161,7 @@ proc bindLogsApi*(app: App, api: RouterGroup[RequestEvent]) =
     id: "nimbaseRequireSuperuserAuthLogs",
     priority: 0,
     fn: requireSuperuser))
+  group.bindMw(skipSuccessActivityLog())
   group.get("", logsList)
   group.delete("", logsTruncate)
   group.get("/stats", logsStats)

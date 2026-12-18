@@ -38,7 +38,7 @@ Log levels (`core/logs.nim`):
 - Entries are appended to `app.pendingLogs` in memory (data copied, with an internal `__created` timestamp added).
 - When `pendingLogs.len >= 200` (`LogsBatchSize`), `flushLogs` runs immediately.
 
-`flushLogs(app)` writes all pending entries in one transaction to `_logs`, generating a 15-character lowercase alphanumeric id per row and moving `data.__created` into the `created` column (deleting `__created` from the stored data JSON). Errors are written to stderr (`[nimbase] failed to write logs: ...`) and the entries are already cleared from the buffer.
+`flushLogs(app)` writes all pending entries in one transaction to `_logs`, generating a 15-character lowercase alphanumeric id per row and moving `data.__created` into the `created` column (deleting `__created` from the stored data JSON). Before insertion it applies PocketBase's truncation rules: `message` is cut to the first 8000 bytes, and `data` is limited to `settings.logs.maxDataSize` bytes (default 16384 when the setting is 0). If the serialized data exceeds the limit, it keeps as many complete top-level JSON members as fit in the limit, adds `"__pb_truncated__": true`, and stores that marker object. Errors are written to stderr (`[nimbase] failed to write logs: ...`) and the entries are already cleared from the buffer.
 
 Flush triggers:
 
@@ -57,7 +57,7 @@ See [Settings](settings.md) for the full settings model and validation:
 | `logs.minLevel` | `0` | Drops buffered entries with numeric level below this value. Must be <= `MaxSafeJSONInt`; negative values are allowed. |
 | `logs.logIP` | `true` | When true, request log data includes `userIP` (`realIp`) and `remoteIP` (socket peer normalized). |
 | `logs.logAuthId` | `false` | When true and the request has an authenticated record, request log data includes `authId`. |
-| `logs.maxDataSize` | `0` | Validated but **currently unused** in `core/logs.nim`, the middleware, and the logs API (it does not truncate or drop log data). |
+| `logs.maxDataSize` | `0` | Maximum serialized `data` bytes per stored log row (`0` selects the PocketBase default of 16 KiB / 16384 bytes). When exceeded on flush, the data is reduced to complete top-level members that fit, plus `"__pb_truncated__": true`. This applies to all buffered logs (including request logs); it does not filter or drop entries. |
 
 ## Request logging (`activityLogger`)
 
@@ -68,7 +68,8 @@ The global middleware chain (`apis/base.nim`) binds `activityLogger` with priori
 3. `isOKState` is `status in 200..399` and the error (if any) is not a benign/ignored error (benign messages containing `"http2: request body closed due to handler exiting"`, `"http2: stream closed"`, `"write: broken pipe"`, `"write error: client disconnected"`). If OK and the handler/middleware set `e.store["__skipSuccessActivityLogger"] = true`, the log is skipped entirely.
    - `GET /api/realtime` sets the skip flag as a route middleware.
    - `GET`/`POST /api/oauth2-redirect` set it.
-   - Other routes (including logs/crons/settings management requests) do not set it, so successful requests to those routes are logged as well.
+   - The whole `/api/logs*` route group binds `SkipSuccessActivityLog`, so successful `GET /api/logs`, `GET /api/logs/stats`, `GET /api/logs/{id}` and `DELETE /api/logs` requests are not logged (errors from `/api/logs*`, e.g. 401/403/400/404, are still logged).
+   - Other routes (including crons/settings/backups management requests) do not set it, so successful requests to those routes are logged as well.
 4. Builds `data` object:
 
 | Field | Value |
@@ -190,8 +191,7 @@ Cleaning can also be triggered immediately through `POST /api/crons/__pbLogsClea
 
 ## Known gaps
 
-- `settings.logs.maxDataSize` is validated but not enforced anywhere.
-- The logs API returns the full `data` object as stored; there is no per-log `code` field or retention setting beyond `maxDays`.
+- The logs API returns the full stored `data` object (possibly truncated with `__pb_truncated__`); there is no per-log `code` field or retention setting beyond `maxDays`.
 - Request log `data.details` on errors intentionally differs from PocketBase (`docs/DECISIONS.md`).
 - Logs are written asynchronously in memory batches; a crash before a flush loses up to the pending buffer (flushed every 2 s in `serve`, every 200 entries, and on `close`).
 

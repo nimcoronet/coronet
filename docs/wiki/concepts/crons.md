@@ -80,8 +80,9 @@ Registered during `app.bootstrap()`:
 | `__pbOTPCleanup__` | `0 * * * *` | `deleteExpiredAuthRecords(app, "_otps", "otp", 180)`: same for `_otps` with the collection's `otp.duration` or fallback 180 s. |
 | `__pbLogsCleanup__` | `0 */6 * * *` | `logsCleanup(app)`: flushes pending logs and deletes rows older than `settings.logs.maxDays` (all logs when `maxDays <= 0`). |
 | `__pbDBOptimize__` | `0 0 * * *` | Runs `PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize;` on both `data.db` and `auxiliary.db`; failures are logged with `logError("DB optimize failed", ...)`. |
+| `__pbAutoBackup__` | `settings.backups.cron` | Only present when `settings.backups.cron` is non-empty. Creates an auto backup named `@auto_pb_backup_<snakecase(appName≤50)>_<UTC timestamp>.zip` through `createBackup` (local or S3) and prunes older `@auto_pb_backup_*` files to the newest `settings.backups.cronMaxKeep` (when non-zero). Failures are logged via `app.logError("[Backup cron] ...", ...)`. Registered/replaced on bootstrap and on every settings reload; removed when `cron` is cleared. See [Backups](backups.md#automatic-backups). |
 
-System cleanup jobs log warnings with `app.logWarn` if they throw. `settings.backups.cron` is validated by settings but **no backup cron job is registered** by NimBase (see [Backups](backups.md)).
+System cleanup jobs log warnings with `app.logWarn` if they throw; backup cron failures use `logError`.
 
 ## Cron REST API
 
@@ -98,7 +99,7 @@ All `/api/crons` routes require a superuser auth record: missing token -> `401 "
 
 1. Non-`__pb` ids first, alphabetically (ascending).
 2. `__pb`-prefixed jobs after them, ordered by fixed rank:
-   `__pbDBOptimize__` (0), `__pbMFACleanup__` (1), `__pbOTPCleanup__` (2), `__pbLogsCleanup__` (3), then other `__pb*` ids alphabetically (rank 100).
+   `__pbDBOptimize__` (0), `__pbMFACleanup__` (1), `__pbOTPCleanup__` (2), `__pbLogsCleanup__` (3), then other `__pb*` ids alphabetically (rank 100, which includes `__pbAutoBackup__` when configured).
 3. Expression is the normalized/expanded expression (for macros, the 5-field expansion).
 
 No pagination; empty list when all jobs were removed (`[]`).
@@ -119,7 +120,7 @@ Example response after bootstrapping:
 `POST /api/crons/{id}`:
 
 - If no registered job has that id -> `404 "Missing or invalid cron job."` with empty `data`.
-- Otherwise calls `app.cron.run(id)` synchronously. A `KeyError` from `run` -> `404` same message; any other `CatchableError` raised by the job function is swallowed by the handler. In both success and swallowed-error cases the response is `204` empty body.
+- Otherwise the response is `204` empty body immediately and the job is scheduled after the request via `asyncdispatch.callSoon` (PocketBase runs it fire-and-forget in a goroutine). Exceptions (`CatchableError`/`Defect`) from the job are caught and logged with `app.logError("Cron job \"<id>\" failed", {id, error})`.
 - The request body is ignored (empty body or any JSON `{}` work).
 
 ```bash
@@ -156,7 +157,7 @@ Invalid expressions raise `ValueError("failed to add new cron job: ...")`; addin
 ## See also
 
 - [Logs](logs.md) — log cleanup job
-- [Backups](backups.md) — `backups.cron` is not scheduled
+- [Backups](backups.md) — `backups.cron` schedules `__pbAutoBackup__`
 - [Settings](settings.md) — backup cron settings validation
 - [HTTP API: Crons](../api/crons.md)
 - [Tools (security, cron, datetime, ...)](../library/tools.md)

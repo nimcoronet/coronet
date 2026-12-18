@@ -6,13 +6,16 @@
 ##
 ## * Writing uses the "stored" method (0, no compression) with correct
 ##   CRC-32, which every zip tool can read/extract.
-## * Reading supports stored entries (our own backups) and rejects entries
-##   compressed with other methods with a clear error.
-## * `extractZip` guards against zip-slip path traversal.
+## * Reading supports stored entries and deflated entries (method 8, decoded
+##   with the pure-Nim RFC 1951 decoder in `tools/inflate.nim`). Other methods
+##   are rejected with a clear error.
+## * `extractZip` guards against zip-slip path traversal and against
+##   decompression bombs by limiting the uncompressed size of each entry.
 ##
 ## Reference: PKWARE APPNOTE.TXT (https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT).
 
 import std/[os, strutils, times, syncio]
+import ./inflate
 
 type
   ZipError* = object of CatchableError
@@ -44,6 +47,7 @@ const
   ZipMethodStored = 0
   ZipMethodDeflate = 8
   MaxUint32 = 0xFFFFFFFF'u64
+  MaxZipEntrySize* = 1024'u64 * 1024'u64 * 1024'u64  # 1 GiB bomb guard
 
 # ---------------------------------------------------------------------------
 # CRC-32 (the zip/IEEE 802.3 variant, poly 0xEDB88320)
@@ -336,20 +340,25 @@ proc readZipEntries*(path: string): seq[ZipEntry] =
       isDir: name.endsWith("/"))
     off += 46 + nameLen + extraLen + commentLen2
 
-proc readZipEntry*(f: File, e: ZipEntry): string =
-  ## Reads and returns the (stored) content of `e` from the opened archive
-  ## file `f`. Only stored entries are supported; anything else (deflate,
-  ## encryption, zip64) raises `ZipError`. The CRC-32 is verified.
-  if e.`method` != ZipMethodStored:
-    if e.`method` == ZipMethodDeflate:
-      raise newException(ZipError,
-        "zip entry uses the deflate compression method which is not supported: " & e.name)
+proc readZipEntry*(f: File, e: ZipEntry,
+                   maxUncompressedSize = MaxZipEntrySize): string =
+  ## Reads and returns the content of `e` from the opened archive file `f`.
+  ## Supports stored (0) and deflated (8) entries; encryption, zip64 and other
+  ## compression methods raise `ZipError`. The uncompressed size is bounded by
+  ## `maxUncompressedSize` (bomb guard) and the CRC-32 is verified.
+  if e.`method` notin {ZipMethodStored, ZipMethodDeflate}:
     raise newException(ZipError,
       "zip entry uses unsupported compression method " & $e.`method` & ": " & e.name)
-  if e.compressedSize != e.uncompressedSize:
-    raise newException(ZipError, "corrupted stored zip entry (size mismatch): " & e.name)
-  if e.compressedSize > MaxUint32:
+  if e.compressedSize > MaxUint32 or e.uncompressedSize > MaxUint32:
     raise newException(ZipError, "zip64 entries are not supported: " & e.name)
+  if e.uncompressedSize > maxUncompressedSize:
+    raise newException(ZipError,
+      "zip entry uncompressed size exceeds the maximum allowed size (" &
+      $maxUncompressedSize & " bytes): " & e.name)
+  if e.`method` == ZipMethodStored and
+      e.compressedSize != e.uncompressedSize:
+    raise newException(ZipError,
+      "corrupted stored zip entry (size mismatch): " & e.name)
 
   f.setFilePos(int64(e.localHeaderOffset))
   var header = newString(30)
@@ -360,33 +369,56 @@ proc readZipEntry*(f: File, e: ZipEntry): string =
   let flags = rdU16(header, 6)
   if (flags and 0x1'u16) != 0:
     raise newException(ZipError, "encrypted zip entries are not supported: " & e.name)
+  let localMethod = int(rdU16(header, 8))
+  if localMethod != e.`method`:
+    raise newException(ZipError,
+      "corrupted zip entry (header method mismatch): " & e.name)
   let nameLen = int(rdU16(header, 26))
   let extraLen = int(rdU16(header, 28))
   f.setFilePos(int64(e.localHeaderOffset) + 30 + int64(nameLen + extraLen))
 
   let size = int(e.compressedSize)
+  var compressed = ""
   if size > 0:
-    result = newString(size)
-    if f.readBuffer(addr result[0], size) != size:
+    compressed = newString(size)
+    if f.readBuffer(addr compressed[0], size) != size:
       raise newException(ZipError, "failed to read zip entry data: " & e.name)
+
+  if e.`method` == ZipMethodStored:
+    result = compressed
+    if uint64(result.len) != e.uncompressedSize:
+      raise newException(ZipError,
+        "corrupted stored zip entry (size mismatch): " & e.name)
   else:
-    result = ""
+    let limit64 = min(e.uncompressedSize, maxUncompressedSize)
+    let limit = int(limit64)
+    try:
+      result = inflateRaw(compressed, limit)
+    except InflateError as ex:
+      raise newException(ZipError,
+        "failed to inflate zip entry " & e.name & ": " & ex.msg)
+    if uint64(result.len) != e.uncompressedSize:
+      raise newException(ZipError,
+        "zip entry uncompressed size mismatch: " & e.name)
   if crc32(result) != e.crc32:
     raise newException(ZipError, "zip entry CRC-32 mismatch: " & e.name)
 
-proc readZip*(path: string): seq[tuple[name, content: string]] =
+proc readZip*(path: string,
+              maxUncompressedSize = MaxZipEntrySize): seq[tuple[name, content: string]] =
   ## Reads every entry of the archive into memory.
   let entries = readZipEntries(path)
   let f = open(path, fmRead)
   defer: f.close()
   for e in entries:
-    result.add (e.name, readZipEntry(f, e))
+    result.add (e.name, readZipEntry(f, e, maxUncompressedSize))
 
-proc extractZip*(zipPath, destDir: string) =
+proc extractZip*(zipPath, destDir: string,
+                 maxUncompressedSize = MaxZipEntrySize) =
   ## Extracts the archive at `zipPath` into `destDir`.
   ##
   ## Entry names are sanitized with `zipSafePath` so that a malicious
-  ## archive cannot write outside `destDir` (zip-slip protection).
+  ## archive cannot write outside `destDir` (zip-slip protection). Each
+  ## entry's uncompressed size is capped by `maxUncompressedSize`.
   let entries = readZipEntries(zipPath)
   createDir(destDir)
   let f = open(zipPath, fmRead)
@@ -400,5 +432,5 @@ proc extractZip*(zipPath, destDir: string) =
     let parent = parentDir(target)
     if parent.len > 0:
       createDir(parent)
-    let content = readZipEntry(f, e)
+    let content = readZipEntry(f, e, maxUncompressedSize)
     writeFile(target, content)

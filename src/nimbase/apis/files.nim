@@ -7,10 +7,13 @@
 ## Valid `?thumb=` requests generate/cache thumbnails under
 ## `<base>/thumbs_<filename>/<size>_<filename>` (like PocketBase).
 
-import std/[json, strutils, os, asyncdispatch, asyncnet, unicode]
+import std/[json, strutils, os, asyncdispatch, asyncnet, unicode, tables,
+            options]
+import regex
 import ../core/[types, request, collections_db, collections, fields, records,
                 resolver, tokens, filesystem, logs]
-import ../tools/[mime, thumbs]
+import ../db/sqlite
+import ../tools/[mime, thumbs, inflector]
 import ./helpers
 import ./middlewares
 
@@ -46,6 +49,322 @@ const ImageContentTypes* = ["image/png", "image/jpg", "image/jpeg",
 
 # ---------------------------------------------------------------------------
 # Helpers
+
+# ---------------------------------------------------------------------------
+# View collection file resolution (port of PocketBase `FindRecordByViewFile`
+# and the relevant parts of `core/view.go` / `core/collection_query.go`).
+
+const
+  ViewJoinReplaceRegex = r"(?im)\s+(full\s+outer\s+join|left\s+outer\s+join|right\s+outer\s+join|full\s+join|cross\s+join|inner\s+join|outer\s+join|left\s+join|right\s+join|join)\s+?"
+  ViewDiscardReplaceRegex = r"(?im)\s+(where|group\s+by|having|order|limit|with)\s+?"
+  ViewCastRegex = r"(?is)^cast\s*\(.*\s+as\s+(\w+)\s*\)$"
+
+type
+  ViewIdentifier = object
+    original: string
+    alias: string
+
+proc viewIsSepChar(ch: char, seps: openArray[char]): bool {.inline.} =
+  for s in seps:
+    if ch == s: return true
+  false
+
+proc viewIsQuoteChar(ch: char): bool {.inline.} =
+  ch == '\'' or ch == '"' or ch == '`'
+
+proc viewTrimCutset(s: string, seps: openArray[char]): string =
+  var cut = {'\t', '\n', '\v', '\f', '\r', ' '}
+  for sp in seps: cut.excl sp
+  var a = 0
+  var b = s.len - 1
+  while a <= b and s[a] in cut: inc a
+  while b >= a and s[b] in cut: dec b
+  if a > b: "" else: s[a .. b]
+
+proc viewTokenizeAll(s: string, seps: openArray[char],
+                     keepSeparator = false): seq[string] =
+  result = @[]
+  var i = 0
+  while i < s.len:
+    var buf = ""
+    var paren = 0
+    var quoteCh = '\0'
+    var prev = '\0'
+    var produced = false
+    while i < s.len:
+      let ch = s[i]
+      inc i
+      produced = true
+      if prev != '\\':
+        if ch == '(' and quoteCh == '\0':
+          inc paren
+        elif ch == ')' and paren > 0 and quoteCh == '\0':
+          dec paren
+        elif viewIsQuoteChar(ch):
+          if quoteCh == ch: quoteCh = '\0'
+          elif quoteCh == '\0': quoteCh = ch
+      if viewIsSepChar(ch, seps) and paren == 0 and quoteCh == '\0':
+        if keepSeparator: buf.add ch
+        break
+      prev = ch
+      buf.add ch
+    if paren > 0 or quoteCh != '\0':
+      raise newException(ValueError,
+        "unbalanced parenthesis or quoted expression: \"" & buf & "\"")
+    if not produced and i >= s.len:
+      break
+    let tok = viewTrimCutset(buf, seps)
+    if tok.len > 0:
+      result.add tok
+
+proc viewStripSqlComments(s: string): string =
+  result = ""
+  var i = 0
+  while i < s.len:
+    if i + 1 < s.len and s[i] == '/' and s[i + 1] == '*':
+      let close = s.find("*/", i + 2)
+      if close < 0:
+        result.add s[i .. ^1]
+        break
+      result.add ' '
+      i = close + 2
+    elif i + 1 < s.len and s[i] == '-' and s[i + 1] == '-':
+      result.add ' '
+      while i < s.len and s[i] != '\n' and s[i] != '\r':
+        inc i
+    else:
+      result.add s[i]
+      inc i
+
+proc viewTrimRawIdentifier(raw: string, extra: set[char] = {}): string =
+  var trimChars = {'`', '"', '[', ']', ';'}
+  trimChars = trimChars + extra
+  let parts = raw.split('.')
+  var outParts: seq[string]
+  for p in parts:
+    var a = 0
+    var b = p.len - 1
+    while a <= b and p[a] in trimChars: inc a
+    while b >= a and p[b] in trimChars: dec b
+    outParts.add(if a > b: "" else: p[a .. b])
+  outParts.join(".")
+
+proc viewIdentifierFromParts(parts: seq[string]): ViewIdentifier =
+  case parts.len
+  of 3:
+    if parts[1].toLowerAscii != "as":
+      raise newException(ValueError,
+        "invalid identifier part - expected \"as\", got " & parts[1])
+    result.original = parts[0]
+    result.alias = parts[2]
+  of 2:
+    result.original = parts[0]
+    result.alias = parts[1]
+  of 1:
+    let subParts = parts[0].split('.')
+    result.original = parts[0]
+    result.alias = subParts[^1]
+  else:
+    raise newException(ValueError,
+      "invalid identifier parts [" & parts.join(" ") & "]")
+  result.original = viewTrimRawIdentifier(result.original)
+  result.alias = viewTrimRawIdentifier(result.alias, {'\''})
+
+proc viewExtractIdentifiers(rawExpression: string): seq[ViewIdentifier] =
+  result = @[]
+  for rawIdentifier in viewTokenizeAll(rawExpression, [',']):
+    let parts = viewTokenizeAll(rawIdentifier, [' ', '\n', '\t'])
+    if parts.len == 0: continue
+    result.add viewIdentifierFromParts(parts)
+
+proc viewParseIdentifiers(selectQuery: string):
+    tuple[columns, tables: seq[ViewIdentifier]] =
+  var str = selectQuery.strip()
+  while str.len > 0 and str[0] == ';': str = str[1 .. ^1]
+  while str.len > 0 and str[^1] == ';': str = str[0 .. ^2]
+  str = str.strip()
+  str = viewStripSqlComments(str)
+  str = str.replace(re2(ViewJoinReplaceRegex), " __pb_join__ ")
+  str = str.replace(re2(ViewDiscardReplaceRegex), " __pb_discard__ ")
+  let tokens = viewTokenizeAll(str, [',', ' ', '\n', '\t'], keepSeparator = true)
+
+  type ActiveKind = enum akNone, akSelect, akFrom, akJoin
+  var skip = false
+  var partType = ""
+  var active = akNone
+  var selectParts = ""
+  var fromParts = ""
+  var joinParts = ""
+  proc addActive(tok: string, kind: ActiveKind) =
+    case kind
+    of akSelect: selectParts.add " " & tok
+    of akFrom: fromParts.add " " & tok
+    of akJoin: joinParts.add " " & tok
+    of akNone: discard
+
+  for token in tokens:
+    let trimmed = token.strip().toLowerAscii
+    case trimmed
+    of "select":
+      skip = false
+      partType = "select"
+      active = akSelect
+    of "distinct":
+      continue
+    of "from":
+      skip = false
+      partType = "from"
+      active = akFrom
+    of "__pb_join__":
+      skip = false
+      if partType == "join":
+        joinParts.add ","
+      partType = "join"
+      active = akJoin
+    of "__pb_discard__":
+      skip = true
+    else:
+      let isJoin = partType == "join"
+      if isJoin and trimmed == "on":
+        skip = true
+      if not skip and active != akNone:
+        addActive(token, active)
+
+  result.columns = viewExtractIdentifiers(selectParts)
+  result.tables = viewExtractIdentifiers(fromParts)
+  result.tables.add viewExtractIdentifiers(joinParts)
+
+proc findViewSourceCollection(app: App, name: string): Collection =
+  if app.isNil or name.len == 0: return nil
+  if app.collectionsByName.hasKey(name.toLowerAscii):
+    let c = app.collectionsByName[name.toLowerAscii]
+    if not c.isNil and c.name == name:
+      return c
+  for c in app.collectionsById.values:
+    if not c.isNil and c.name == name:
+      return c
+  nil
+
+type
+  ViewFileQueryField = object
+    collection: Collection
+    original: Field
+
+proc parseViewFileField(app: App, selectQuery, fieldAlias: string):
+    Option[ViewFileQueryField] =
+  var parsed: tuple[columns, tables: seq[ViewIdentifier]]
+  try:
+    parsed = viewParseIdentifiers(selectQuery)
+  except CatchableError:
+    return none(ViewFileQueryField)
+
+  var collections = initTable[string, Collection]()
+  var found: seq[Collection] = @[]
+  for t in parsed.tables:
+    if '(' in t.alias:
+      continue
+    let c = findViewSourceCollection(app, t.original)
+    if not c.isNil:
+      var seen = false
+      for existing in found:
+        if existing.id == c.id:
+          seen = true
+          break
+      if not seen:
+        found.add c
+  for t in parsed.tables:
+    for c in found:
+      if c.name == t.original:
+        collections[t.alias] = c
+
+  var mainTable = ViewIdentifier()
+  if parsed.tables.len > 0:
+    mainTable = parsed.tables[0]
+
+  for col in parsed.columns:
+    if col.alias != fieldAlias:
+      continue
+    if col.original.toLowerAscii == FieldNameId:
+      continue
+    let colLower = col.original.toLowerAscii
+    if colLower.startsWith("count(") or colLower.startsWith("total("):
+      continue
+    var castMatch: RegexMatch2
+    if colLower.find(re2(ViewCastRegex), castMatch):
+      continue
+    let parts = col.original.split('.')
+    var fieldName = ""
+    var collection: Collection = nil
+    if parts.len == 2:
+      fieldName = parts[1]
+      if collections.hasKey(parts[0]):
+        collection = collections[parts[0]]
+    else:
+      fieldName = parts[0]
+      if collections.hasKey(mainTable.alias):
+        collection = collections[mainTable.alias]
+    if collection.isNil:
+      continue
+    var field: Field = nil
+    for f in collection.fields:
+      if not f.isNil and f.name.toLowerAscii == fieldName.toLowerAscii:
+        field = f
+        break
+    if field.isNil:
+      continue
+    if fieldName.toLowerAscii == FieldNameId:
+      continue
+    return some(ViewFileQueryField(collection: collection, original: field))
+  none(ViewFileQueryField)
+
+proc findRecordByViewFile*(app: App, viewCollection: Collection,
+                           fileFieldName, filename: string): Record =
+  ## Returns the original non-view record that stores `filename` for the given
+  ## view collection file field (following nested view collections up to 5
+  ## levels, like PocketBase `FindRecordByViewFile`).
+  if app.isNil or app.db.isNil or viewCollection.isNil:
+    return nil
+  if not viewCollection.isView():
+    raise newException(ValueError, "not a view collection")
+  var view = viewCollection
+  var fieldName = fileFieldName
+  var level = 1
+  var resolvedCollection: Collection = nil
+  var resolvedField: Field = nil
+  while true:
+    if level > 5:
+      raise newException(ValueError,
+        "reached the max recursion level of view collection file field queries")
+    let qfOpt = parseViewFileField(app, view.viewQuery, fieldName)
+    if qfOpt.isNone:
+      raise newException(ValueError, "no query file field found")
+    let qf = qfOpt.get
+    if qf.collection.isView():
+      view = qf.collection
+      fieldName = qf.original.name
+      inc level
+    else:
+      resolvedCollection = qf.collection
+      resolvedField = qf.original
+      break
+
+  let column = resolvedField.name
+  try:
+    var rowOpt: Option[Row]
+    if resolvedField.isMultiple():
+      rowOpt = app.db.queryOne(
+        "SELECT t.* FROM " & quoteIdent(resolvedCollection.name) & " AS t " &
+        "INNER JOIN json_each(t." & quoteIdent(column) & ") AS _je_file " &
+        "WHERE _je_file.value = ? LIMIT 1", dbValue(filename))
+    else:
+      rowOpt = app.db.queryOne(
+        "SELECT * FROM " & quoteIdent(resolvedCollection.name) & " WHERE " &
+        quoteIdent(column) & " = ? LIMIT 1", dbValue(filename))
+    if rowOpt.isNone:
+      return nil
+    result = recordFromRow(resolvedCollection, rowOpt.get)
+  except CatchableError:
+    result = nil
 
 proc findFileFieldByFile(record: Record, filename: string): FileField =
   if record.isNil or record.collection.isNil or filename.len == 0:
@@ -183,7 +502,18 @@ proc downloadFile(e: RequestEvent) =
     if not canAccessRecord(e.app, record, requestInfo, collection.viewRule):
       raise notFoundError()
 
-  let originalPath = recordFileKey(record, filename)
+  var baseFilesPath = collection.id & "/" & record.id
+  if collection.isView():
+    var fileRecord: Record
+    try:
+      fileRecord = findRecordByViewFile(e.app, collection, fileField.name,
+                                        filename)
+    except CatchableError:
+      raise notFoundError()
+    if fileRecord.isNil or fileRecord.collection.isNil:
+      raise notFoundError()
+    baseFilesPath = fileRecord.collection.id & "/" & fileRecord.id
+  let originalPath = baseFilesPath & "/" & filename
 
   let event = inherit(e, FileDownloadRequestEvent(
     collection: collection,
@@ -210,7 +540,6 @@ proc downloadFile(e: RequestEvent) =
 
     let originalContentType = contentTypeFor(filename, originalContent)
     if originalContentType in ImageContentTypes:
-      let baseFilesPath = collection.id & "/" & record.id
       event.servedName = thumbSize & "_" & filename
       event.servedPath = baseFilesPath & "/thumbs_" & filename & "/" &
                          event.servedName

@@ -102,8 +102,12 @@ Routes in `apis/files.nim`:
    - Check `canAccessRecord(record, requestInfo, collection.viewRule)`. If it fails (including missing token, wrong token, unauthorized collection rule, or `viewRule` null) answer `404`. Protected downloads never reveal whether the file exists vs is forbidden.
    - For superusers the view rule succeeds unless excluded by the superuser IP whitelist.
 4. Non-protected fields skip token and view-rule checks entirely.
+5. If the path collection is a **view collection**, resolve the original non-view record storing the file (`findRecordByViewFile` in `apis/files.nim`, port of PocketBase `FindRecordByViewFile`):
+   - Parse the view's `viewQuery` (select columns, FROM/JOIN aliases and source collections, respecting quoted aliases) to find the selected column whose alias is `fileField.name`; follow nested view collections up to 5 levels (error beyond the recursion limit or when no query file field matches).
+   - Look up the first record in the resolved source collection where that file field equals `filename` (scalar equality, or `json_each` for multi-file fields).
+   - Missing/ambiguous resolution answers `404` default. The original record's base path `<sourceCollectionId>/<sourceRecordId>` is used for the storage key and thumbnail cache; the `FileDownloadRequestEvent` still reports the path collection, view record and view file field.
 
-The handler creates a `FileDownloadRequestEvent` with `collection`, `record`, `fileField`, `servedPath = "<collectionId>/<recordId>/<filename>"`, `servedName = filename`. The thumbnail step runs before `onFileDownloadRequest` is triggered, so hooks see the final `servedPath`/`servedName`; a hook may change them or write its own response (`ev.response.written`).
+The handler creates a `FileDownloadRequestEvent` with `collection`, `record`, `fileField`, `servedPath = "<collectionId>/<recordId>/<filename>"` (using the original record's base path for view collections), `servedName = filename`. The thumbnail step runs before `onFileDownloadRequest` is triggered, so hooks see the final `servedPath`/`servedName`; a hook may change them or write its own response (`ev.response.written`).
 
 #### Response headers and body
 

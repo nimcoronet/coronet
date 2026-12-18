@@ -1,6 +1,7 @@
-import std/[unittest, os, json, strutils]
-import nimbase/core/[types, app, collections, collections_db, records, tokens]
+import std/[unittest, os, json, strutils, asyncdispatch]
+import nimbase/core/[types, app, collections, collections_db, records, tokens, logs]
 import nimbase/tools/cron
+import nimbase/db/sqlite
 import nimbase/apis/[server, crons as cronsApi]
 
 proc authMiddleware(app: App): proc (e: RequestEvent) {.closure.} =
@@ -111,17 +112,26 @@ suite "crons API":
     check "__pbOTPCleanup__" in ids
     check body[0]["expression"].str == "*/5 * * * *"
 
-  test "run cron job synchronously and missing job 404":
+  test "run cron job asynchronously after the response and missing job 404":
+    proc drainCallbacks() =
+      while hasPendingOperations():
+        poll(1)
+
     var calls = 0
     app.cron.add("test_job", "* * * * *", proc () = inc calls)
 
     var res = request(app, "POST", "/api/crons/test_job", suToken)
     check res.status == 204
     check res.body.len == 0
+    # the job is scheduled after the 204 response is produced
+    check calls == 0
+    drainCallbacks()
     check calls == 1
 
     res = request(app, "POST", "/api/crons/test_job", suToken, "{}")
     check res.status == 204
+    check calls == 1
+    drainCallbacks()
     check calls == 2
 
     res = request(app, "POST", "/api/crons/missing", suToken)
@@ -129,6 +139,7 @@ suite "crons API":
     let body = parseBody(res)
     check body["message"].str == "Missing or invalid cron job."
     check body["data"].kind == JObject and body["data"].len == 0
+    drainCallbacks()
     check calls == 2
 
   test "empty cron list after removing all jobs":
@@ -137,8 +148,16 @@ suite "crons API":
     check res.status == 200
     check res.body == "[]"
 
-  test "job throwing still returns 204":
+  test "job throwing still returns 204 and is logged":
     app.cron.add("boom", "* * * * *", proc () =
       raise newException(ValueError, "boom"))
     let res = request(app, "POST", "/api/crons/boom", suToken)
     check res.status == 204
+    while hasPendingOperations():
+      poll(1)
+    app.flushLogs()
+    let row = app.auxDb.queryOne(
+      "SELECT message, data FROM `_logs` WHERE `message` = ?",
+      dbValue("Cron job \"boom\" failed"))
+    check row.isSome
+    check parseJson(row.get["data"].getStr)["error"].getStr == "boom"

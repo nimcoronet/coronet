@@ -19,13 +19,12 @@ Global notes:
 - Every logs endpoint calls `flushLogs(app)` before reading/changing data, so
   buffered entries (including ones queued by the current request chain before
   the handler) are written first.
-- **Divergence from PocketBase:** NimBase does not bind
-  `SkipSuccessActivityLog` to the logs route group. Successful requests to
-  `/api/logs*` are themselves logged after their response is produced. For
-  example, after `DELETE /api/logs` returns `204` and truncates the table, the
-  activity logger inserts a request log for that `DELETE`; a subsequent list
-  shows it. (A log API response does not include the entry for the request
-  currently being answered because logging happens after the handler returns.)
+- The `/api/logs` route group binds `SkipSuccessActivityLog` (like
+  PocketBase). Successful (`2xx`/`3xx`) requests to `/api/logs*` are therefore
+  not recorded by the activity logger; error responses (401/403/400/404/500)
+  are still logged. `DELETE /api/logs` leaves no new entry behind, so a
+  subsequent list returns an empty `_logs` table unless other requests were
+  logged earlier.
 
 ## Log model and buffering
 
@@ -50,9 +49,12 @@ Writing (`core/logs.nim`):
 - Buffered entries flush in one transaction when the buffer reaches
   `LogsBatchSize` = 200 entries, every 2 seconds in the `serve` loop, on
   `app.close`/`terminate`, and before any Logs API read/stats/view/truncate.
-- `maxDataSize` is validated and stored in settings but **not applied** when
-  writing rows; messages are not truncated to 8000 bytes and no
-  `__pb_truncated__` marker is added (unlike PocketBase).
+- Before insertion, `flushLogs` mirrors PocketBase's `Log.DBExport`:
+  `message` is truncated to the first 8000 bytes and `data` is limited to
+  `settings.logs.maxDataSize` bytes (default 16384 when 0). Oversized data is
+  decoded up to the limit keeping complete top-level JSON members, then
+  `"__pb_truncated__": true` is added and the result is stored as the `data`
+  object.
 - Built-in cron `__pbLogsCleanup__` (`0 */6 * * *`) calls `logsCleanup`:
   flushes and runs `DELETE FROM _logs WHERE created <= cutoff` where cutoff is
   `maxDays` days ago (or `now` when `maxDays <= 0`, deleting everything). It
@@ -62,8 +64,8 @@ Request logging (`activityLogger` in `apis/middlewares.nim`) adds an entry for
 each request unless `settings.logs.maxDays == 0` or level filtered by
 `minLevel`. For successful `2xx`/`3xx` states the level is info; otherwise error.
 Success is skipped when the request store has
-`__skipSuccessActivityLogger` (set by the realtime GET route middleware; not
-by any logs route). Its `data` object contains:
+`__skipSuccessActivityLogger` (set by the realtime GET route middleware,
+`/api/oauth2-redirect`, and the `/api/logs` route group). Its `data` object contains:
 
 | Key | Type | Present | Description |
 |---|---|---|---|
@@ -132,8 +134,9 @@ when the stored text is empty, invalid JSON or not an object), `message`,
 
 ### Hooks
 
-None specific to logs. The request itself is logged by `activityLogger` after
-the response (success included, see divergence note above).
+None specific to logs. Successful requests are skipped by
+`SkipSuccessActivityLog` (failed requests are still recorded by
+`activityLogger`).
 
 ## GET /api/logs/{id}
 
@@ -247,13 +250,10 @@ x-xss-protection: 1; mode=block
 Content-Length: 0
 ```
 
-**Note:** because the activity logger does not skip successful log requests,
-the `DELETE /api/logs` request is logged after the response. Captured
-immediately afterwards, `GET /api/logs` returns one entry (the DELETE itself):
-
-```json
-{"items":[{"id":"j2442v1av8iirx9","created":"2026-12-18 18:02:09.858Z","data":{"type":"request","url":"/api/logs","method":"DELETE","referer":"","userAgent":"curl/8.14.1","status":204,"execTime":0.8838176727294922,"auth":"_superusers","userIP":"127.0.0.1","remoteIP":"127.0.0.1"},"message":"DELETE /api/logs","level":0}],"page":1,"perPage":30,"totalItems":1,"totalPages":1}
-```
+**Note:** the `/api/logs` route group binds `SkipSuccessActivityLog`, so the
+successful `DELETE /api/logs` request is not logged after the response. A
+`GET /api/logs` immediately afterwards returns `totalItems: 0` / `items: []`
+(unless other requests were logged before the truncate).
 
 ### Errors
 

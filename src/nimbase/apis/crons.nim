@@ -2,9 +2,10 @@
 ##
 ## All routes require a superuser auth record.
 
-import std/[json, strutils, algorithm]
+import std/[json, strutils, algorithm, asyncdispatch]
 import ../tools/cron
 import ../core/[types, request]
+import ../core/logs
 from ../core/app import App
 
 export request
@@ -59,13 +60,23 @@ proc cronRun(e: RequestEvent) =
   if not found:
     raise newApiError(404, "Missing or invalid cron job.")
 
-  try:
-    e.app.cron.run(cronId)
-  except KeyError:
-    raise newApiError(404, "Missing or invalid cron job.")
-  except CatchableError:
-    discard
+  # PocketBase runs the job fire-and-forget in a goroutine and answers 204
+  # immediately. In our single-threaded async model schedule it after the
+  # response is produced; errors are logged instead of propagated.
   e.noContent(204)
+  let app = e.app
+  let jobId = cronId
+  callSoon(proc () {.gcsafe.} =
+    {.cast(gcsafe).}:
+      try:
+        app.cron.run(jobId)
+      except CatchableError as ex:
+        app.logError("Cron job \"" & jobId & "\" failed",
+          %*{"id": jobId, "error": ex.msg})
+      except Defect as ex:
+        app.logError("Cron job \"" & jobId & "\" failed",
+          %*{"id": jobId, "error": ex.msg})
+  )
 
 proc bindCronsApi*(app: App, api: RouterGroup[RequestEvent]) =
   ## Registers the `/api/crons` routes on the `/api` group.

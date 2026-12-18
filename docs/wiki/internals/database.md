@@ -16,12 +16,13 @@ NimBase uses SQLite compiled directly into the binary from the vendored amalgama
 -DSQLITE_USE_ALLOCA -DSQLITE_ENABLE_COLUMN_METADATA
 ```
 
-and links `-lm` on non-Windows. It exposes raw bindings for open/close, exec, prepare/step/reset/finalize, bindings, column readers, changes/last insert id, autocommit, `sqlite3_interrupt`, online backup, and custom function registration.
+and links `-lm` on non-Windows. It exposes raw bindings for open/close, exec, prepare/step/reset/finalize, bindings, column readers, changes/last insert id, autocommit, `sqlite3_interrupt`, online backup, and custom function registration. `db/sqlite.nim` also declares the C `sqlite3_progress_handler` binding used for query timeouts.
 
-`openDb(path, pragmas = DefaultPragmas)`:
+`openDb(path, pragmas = DefaultPragmas, queryTimeoutMs = 0)`:
 
 - Creates the parent directory for file paths (not `:memory:` or `file:` URIs).
 - Opens with `SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE or SQLITE_OPEN_FULLMUTEX`.
+- Configures the query timeout (`setQueryTimeout`, disabled when `queryTimeoutMs <= 0`; `app.bootstrap` passes `AppConfig.queryTimeoutMs`, which `newApp` normalizes to the PocketBase default 30000 ms when `<= 0`). When enabled, SQLite's `sqlite3_progress_handler` runs every 1000 VM opcodes; the callback checks elapsed monotonic time since `db.queryStart` and returns non-zero once `queryTimeoutMs` elapses. Each `exec`/`query`/`rows`/`execScript`/`backupTo` call resets `queryStart` before preparation/execution, so the timeout applies per statement. An interrupted statement raises `DbError` with SQLite's `SQLITE_INTERRUPT` code (9); the connection remains usable for later statements.
 - Executes each pragma from `DefaultPragmas` via `execScript`; on failure closes and re-raises.
 - Default pragmas:
 
@@ -69,6 +70,8 @@ Lenient accessors:
 | `getBool` | false | non-zero | non-zero | `1/true/t/yes/y/on` true; `0/false/f/no/n/off/""` false; otherwise parsed int non-zero else false | false |
 
 `$` formats values (NULL text `"NULL"`, blobs base64). Errors from SQLite are wrapped as `DbError` with message `"sqlite error: <sqlite errmsg> (code <extended code>): <sql>"` and `code` set to the extended result code.
+
+BLOB values in columns whose declared SQLite type is `JSON` are returned as `dvText` (raw UTF-8 bytes) rather than `dvBlob`, because PocketBase's Go driver stores `types.JSONRaw` values such as `_params.value` as BLOBs; real binary BLOBs in other columns stay `dvBlob`. This lets a restored PocketBase backup load settings and JSON columns correctly.
 
 ## Execution and statement cache
 

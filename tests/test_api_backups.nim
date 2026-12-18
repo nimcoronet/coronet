@@ -183,7 +183,7 @@ suite "backups API":
     let res = request(app, "POST", "/api/backups", suToken, "{}")
     check res.status == 400
     check bodyJson(res)["message"].str ==
-      "Try again later - another backup/restore process has already been started"
+      "Try again later - another backup/restore process has already been started."
     app.store.del(ActiveBackupStoreKey)
 
   test "upload validation and success":

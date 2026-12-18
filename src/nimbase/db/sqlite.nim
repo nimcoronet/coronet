@@ -4,8 +4,15 @@
 ## statement cache, nested transactions via savepoints, online backup and
 ## small convenience helpers used by the rest of NimBase.
 
-import std/[tables, options, json, base64, os, strutils, syncio]
+import std/[tables, options, json, base64, os, strutils, syncio,
+            monotimes, times]
 import ./sqlite3_ffi
+
+type
+  ProgressHandlerCb = proc (p: pointer): cint {.cdecl, gcsafe.}
+
+proc sqlite3_progress_handler(db: PSqlite3, nOps: cint, cb: ProgressHandlerCb,
+                              pArg: pointer) {.importc, cdecl.}
 
 type
   DbError* = object of CatchableError
@@ -33,6 +40,8 @@ type
     # outermost transaction, 1 = the first savepoint, ...). Callbacks
     # registered while at depth N are appended to txFrames[N-1].
     txFrames: seq[seq[TxCompleteCb]]
+    queryTimeoutMs: int
+    queryStart: MonoTime
   Params* = seq[(string, DbValue)]   # named params, names WITHOUT the leading ':'
 
 const DefaultPragmas* = [ "journal_mode = WAL", "synchronous = NORMAL",
@@ -179,6 +188,32 @@ proc toJsonObject*(r: Row): JsonNode =
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+proc queryProgressHandler(p: pointer): cint {.cdecl, gcsafe.} =
+  if p == nil:
+    return 0
+  let db = cast[DbConn](p)
+  if db.queryTimeoutMs <= 0:
+    return 0
+  let elapsedMs = (getMonoTime() - db.queryStart).inMilliseconds
+  if elapsedMs >= int64(db.queryTimeoutMs):
+    return 1
+  0
+
+proc beginQuery(db: DbConn) {.inline.} =
+  if not db.isNil and db.queryTimeoutMs > 0:
+    db.queryStart = getMonoTime()
+
+proc setQueryTimeout*(db: DbConn, timeoutMs: int) =
+  ## Configures the per-statement query timeout using SQLite's progress
+  ## handler. A value <= 0 disables the timeout.
+  if db.isNil or db.db.isNil:
+    return
+  db.queryTimeoutMs = if timeoutMs > 0: timeoutMs else: 0
+  db.queryStart = getMonoTime()
+  let ops = if db.queryTimeoutMs > 0: 1000.cint else: 0.cint
+  sqlite3_progress_handler(db.db, ops, queryProgressHandler,
+                           cast[pointer](db))
 
 proc checkOpen(db: DbConn) =
   if db.isNil or db.closed or db.db.isNil:
@@ -360,7 +395,19 @@ proc readColumn(stmt: PStmt, i: cint): DbValue =
   of SQLITE_BLOB:
     let p = sqlite3_column_blob(stmt, i)
     let n = int(sqlite3_column_bytes(stmt, i))
-    if p == nil or n <= 0:
+    # PocketBase's Go driver stores JSONRaw values (for example `_params.value`)
+    # as BLOBs whose bytes are UTF-8 JSON text. SQLite's declared column type
+    # lets us return those as text while keeping real binary BLOBs intact.
+    let declPtr = sqlite3_column_decltype(stmt, i)
+    let declType = if declPtr == nil: "" else: $declPtr
+    if declType.strip().toUpperAscii == "JSON":
+      if p == nil or n <= 0:
+        result = DbValue(kind: dvText, s: "")
+      else:
+        var s = newString(n)
+        copyMem(addr s[0], p, n)
+        result = DbValue(kind: dvText, s: s)
+    elif p == nil or n <= 0:
       result = DbValue(kind: dvBlob, b: newSeq[byte]())
     else:
       var b = newSeq[byte](n)
@@ -395,6 +442,7 @@ proc close*(db: DbConn) =
 
 proc execScript*(db: DbConn, sql: string) =
   checkOpen(db)
+  beginQuery(db)
   var errmsg: cstring = nil
   let rc = sqlite3_exec(db.db, cstring(sql), nil, nil, addr errmsg)
   if rc != SQLITE_OK:
@@ -418,7 +466,8 @@ proc execScript*(db: DbConn, sql: string) =
     e.code = code
     raise e
 
-proc openDb*(path: string, pragmas: openArray[string] = DefaultPragmas): DbConn =
+proc openDb*(path: string, pragmas: openArray[string] = DefaultPragmas,
+            queryTimeoutMs = 0): DbConn =
   if path != ":memory:" and not path.startsWith("file:"):
     let dir = parentDir(path)
     if dir.len > 0 and dir != "." and not dirExists(dir):
@@ -436,6 +485,7 @@ proc openDb*(path: string, pragmas: openArray[string] = DefaultPragmas): DbConn 
   result = DbConn(db: handle, stmts: initTable[string, PStmt](), stmtOrder: @[],
     txDepth: 0, closed: false)
   try:
+    result.setQueryTimeout(queryTimeoutMs)
     for p in pragmas:
       result.execScript("PRAGMA " & p)
   except CatchableError:
@@ -465,9 +515,11 @@ proc runExec(db: DbConn, sql: string, stmt: PStmt): int64 =
   sqlite3_changes64(db.db)
 
 proc exec*(db: DbConn, sql: string, args: varargs[DbValue]): int64 =
+  beginQuery(db)
   runExec(db, sql, db.prepareBindPos(sql, args))
 
 proc exec*(db: DbConn, sql: string, params: Params): int64 =
+  beginQuery(db)
   runExec(db, sql, db.prepareBindNamed(sql, params))
 
 proc runQuery(db: DbConn, sql: string, stmt: PStmt): seq[Row] =
@@ -497,9 +549,11 @@ proc runQuery(db: DbConn, sql: string, stmt: PStmt): seq[Row] =
   outRows
 
 proc query*(db: DbConn, sql: string, args: varargs[DbValue]): seq[Row] =
+  beginQuery(db)
   runQuery(db, sql, db.prepareBindPos(sql, args))
 
 proc query*(db: DbConn, sql: string, params: Params): seq[Row] =
+  beginQuery(db)
   runQuery(db, sql, db.prepareBindNamed(sql, params))
 
 proc queryOne*(db: DbConn, sql: string, args: varargs[DbValue]): Option[Row] =
@@ -525,6 +579,7 @@ proc scalar*(db: DbConn, sql: string, params: Params): DbValue =
     DbValue(kind: dvNull)
 
 iterator rows*(db: DbConn, sql: string, params: Params): Row =
+  beginQuery(db)
   let stmt = db.prepareBindNamed(sql, params)
   if not stmt.isNil:
     var err: ref DbError = nil
@@ -689,6 +744,7 @@ proc quoteIdent*(name: string): string =
 
 proc backupTo*(db: DbConn, destPath: string) =
   checkOpen(db)
+  beginQuery(db)
   if destPath != ":memory:" and not destPath.startsWith("file:"):
     let dir = parentDir(destPath)
     if dir.len > 0 and dir != "." and not dirExists(dir):
