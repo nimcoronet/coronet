@@ -19,9 +19,9 @@
 
 import std/[macros, macrocache, json, options, strutils, hashes, tables, sets]
 import core/[types, records, collections, collections_db, fields, resolver, migrations]
-import tools/[datetime, inflector, multipart]
+import tools/[datetime, inflector, multipart, hook]
 
-export options, json, datetime, multipart, types, records, migrations
+export options, json, datetime, multipart, types, records, migrations, hook
 
 type
   GeoPoint* = object
@@ -125,6 +125,67 @@ proc dslDeleteRecord*(app: App, name, id: string) =
   if r.isNil:
     raise newException(KeyError, "no \"" & name & "\" record with id \"" & id & "\"")
   app.deleteRecord(r)
+
+# ===========================================================================
+# Runtime: typed hooks
+# ===========================================================================
+
+type
+  DslEvent*[T, E] = ref object
+    ## Typed view over a record hook event `E` (RecordEvent, RecordErrorEvent,
+    ## RecordEnrichEvent, RecordRequestEvent or RecordAuthRequestEvent) for the
+    ## DSL type `T`. The generated accessor (`e.post` for `Post`) reads and
+    ## writes the typed value; `e.next()` writes changes back to the record
+    ## before the rest of the chain runs, then re-reads it.
+    base*: E                       ## the untyped event
+    value: T
+    snapshot: T
+    readOnly: bool
+    convFn: proc (r: Record): T {.nimcall.}
+    applyFn: proc (r: Record, v: T) {.nimcall.}
+
+proc dslValue*[T, E](e: DslEvent[T, E]): var T {.inline.} = e.value
+
+proc next*[T, E](e: DslEvent[T, E]) =
+  ## Writes the typed value back (if it changed), continues the hook chain,
+  ## then re-reads the record so later changes (ids, autodates, other
+  ## handlers) are visible in the typed value.
+  if e.value != e.snapshot:
+    if e.readOnly:
+      raise newException(ValueError, "typed after-hooks are read-only: the record was " &
+        "already saved, so changing the typed value would have no effect")
+    else:
+      e.applyFn(e.base.record, e.value)
+  e.base.next()
+  if not e.base.record.isNil:
+    e.value = e.convFn(e.base.record)
+    e.snapshot = e.value
+
+proc app*[T, E](e: DslEvent[T, E]): App {.inline.} = e.base.app
+proc record*[T, E](e: DslEvent[T, E]): Record {.inline.} = e.base.record
+proc error*[T](e: DslEvent[T, RecordErrorEvent]): ref Exception {.inline.} = e.base.error
+proc requestInfo*[T, E](e: DslEvent[T, E]): RequestInfo {.inline.} =
+  when compiles(e.base.requestInfo): e.base.requestInfo
+  else: nil
+proc auth*[T, E](e: DslEvent[T, E]): Record {.inline.} =
+  ## The authenticated record of request hooks (nil = guest or not a request hook).
+  when E is RequestEvent: e.base.auth
+  else: nil
+
+proc dslBind*[T, E](h: Hook[E], coll: string, fn: proc (e: DslEvent[T, E]),
+                    convFn: proc (r: Record): T {.nimcall.},
+                    applyFn: proc (r: Record, v: T) {.nimcall.},
+                    readOnly: bool, priority: int, id: string): string {.discardable.} =
+  ## Binds `fn` on `h`, tagged with the collection name, wrapping each event in
+  ## a typed `DslEvent`.
+  let handler = proc (e: E) =
+    if e.record.isNil:            # e.g. a create request before the record exists
+      e.next()
+      return
+    let v = convFn(e.record)
+    fn(DslEvent[T, E](base: e, value: v, snapshot: v, readOnly: readOnly,
+                      convFn: convFn, applyFn: applyFn))
+  h.tagged(coll).`bind`(HookHandler[E](id: id, priority: priority, fn: handler))
 
 # ===========================================================================
 # Runtime: collection sync (the migration body)
@@ -434,6 +495,67 @@ proc nimTypeOf(f: FieldDecl): NimNode =
     if f.maxSelect > 1: nnkBracketExpr.newTree(ident"seq", ident"string") else: ident"string"
   else: ident"string"
 
+const
+  HookBinders = [
+    # (App hook field, binder suffix, untyped event type, read-only)
+    ("onRecordValidate", "Validate", "RecordEvent", false),
+    ("onRecordCreate", "Create", "RecordEvent", false),
+    ("onRecordCreateExecute", "CreateExecute", "RecordEvent", false),
+    ("onRecordAfterCreateSuccess", "AfterCreateSuccess", "RecordEvent", true),
+    ("onRecordAfterCreateError", "AfterCreateError", "RecordErrorEvent", true),
+    ("onRecordUpdate", "Update", "RecordEvent", false),
+    ("onRecordUpdateExecute", "UpdateExecute", "RecordEvent", false),
+    ("onRecordAfterUpdateSuccess", "AfterUpdateSuccess", "RecordEvent", true),
+    ("onRecordAfterUpdateError", "AfterUpdateError", "RecordErrorEvent", true),
+    ("onRecordDelete", "Delete", "RecordEvent", false),
+    ("onRecordDeleteExecute", "DeleteExecute", "RecordEvent", false),
+    ("onRecordAfterDeleteSuccess", "AfterDeleteSuccess", "RecordEvent", true),
+    ("onRecordAfterDeleteError", "AfterDeleteError", "RecordErrorEvent", true),
+    ("onRecordEnrich", "Enrich", "RecordEnrichEvent", false),
+    ("onRecordViewRequest", "ViewRequest", "RecordRequestEvent", false),
+    ("onRecordCreateRequest", "CreateRequest", "RecordRequestEvent", false),
+    ("onRecordUpdateRequest", "UpdateRequest", "RecordRequestEvent", false),
+    ("onRecordDeleteRequest", "DeleteRequest", "RecordRequestEvent", false)]
+  EventAliases = [("RecordEvent", "Event"), ("RecordErrorEvent", "ErrorEvent"),
+                  ("RecordEnrichEvent", "EnrichEvent"), ("RecordRequestEvent", "RequestEvent"),
+                  ("RecordAuthRequestEvent", "AuthRequestEvent")]
+  ReservedAccessors = ["base", "app", "record", "error", "auth", "requestInfo", "next"]
+
+proc genHooks(coll, kind, typeName: string, T, toX, typeNode: NimNode): NimNode =
+  ## Typed event aliases (`PostEvent` ...), the value accessor (`e.post`) and
+  ## one binder per record hook (`app.onPostCreate(proc (e: PostEvent) = ...)`).
+  result = newStmtList()
+  let accessorName = toLowerAscii(typeName[0]) & typeName[1 .. ^1]
+  if accessorName in ReservedAccessors:
+    error("collection \"" & coll & "\": the typed hook accessor would be `e." & accessorName &
+          "`, which clashes with an event field; pick another type name (third argument) " &
+          "or set `hooks = false`", if typeNode.isNil: T else: typeNode)
+  for (untypedName, suffix) in EventAliases:
+    if untypedName == "RecordAuthRequestEvent" and kind != "auth": continue
+    let alias = ident(typeName & suffix)
+    let E = ident(untypedName)
+    result.add quote do:
+      type `alias`* = DslEvent[`T`, `E`]
+  let accessor = ident(accessorName)
+  let e = ident"e"
+  let Ev = ident"E"
+  result.add quote do:
+    proc `accessor`*[`Ev`](`e`: DslEvent[`T`, `Ev`]): var `T` {.inline.} = dslValue(`e`)
+  var binders = @HookBinders
+  if kind == "auth":
+    binders.add ("onRecordAuthRequest", "AuthRequest", "RecordAuthRequestEvent", false)
+  let (app, fn, priority, id) = (ident"app", ident"fn", ident"priority", ident"id")
+  for (field, suffix, evName, readOnly) in binders:
+    let binder = ident("on" & typeName & suffix)
+    let hookField = ident(field)
+    let E = ident(evName)
+    let ro = ident($readOnly)        # quote would turn a bool into an int literal
+    result.add quote do:
+      proc `binder`*(`app`: App, `fn`: proc (e: DslEvent[`T`, `E`]), `priority` = 0,
+                     `id` = ""): string {.discardable.} =
+        dslBind[`T`, `E`](`app`.`hookField`, `coll`, `fn`, `toX`, apply, `ro`,
+                          `priority`, `id`)
+
 proc genCollection(nameNode, kindNode, typeNode, body: NimNode): NimNode =
   let coll = nameOf(nameNode)
   let kind = nameOf(kindNode)
@@ -452,6 +574,7 @@ proc genCollection(nameNode, kindNode, typeNode, body: NimNode): NimNode =
   var fieldsDecl: seq[FieldDecl]
   var collOpts = newJObject()
   var timestamps = true
+  var hooks = true
   var seenNorm = initTable[string, string]()
   for line in body:
     case line.kind
@@ -482,11 +605,13 @@ proc genCollection(nameNode, kindNode, typeNode, body: NimNode): NimNode =
         collOpts[opt] = literal(v, "strings", "collection \"" & coll & "\", indexes")
       elif opt == "timestamps":
         timestamps = literal(v, "bool", "collection \"" & coll & "\", timestamps").getBool
+      elif opt == "hooks":
+        hooks = literal(v, "bool", "collection \"" & coll & "\", hooks").getBool
       else:
         error("collection \"" & coll & "\": unknown collection option \"" & opt &
               "\" (expected " & RuleOptions.join(", ") &
               (if kind == "auth": ", " & AuthRuleOptions.join(", ") else: "") &
-              ", indexes or timestamps)", line[0])
+              ", indexes, timestamps or hooks)", line[0])
     of nnkCommentStmt, nnkDiscardStmt: discard
     else:
       error("collection \"" & coll & "\": expected `field: kind(...)` or `option = value`", line)
@@ -600,6 +725,9 @@ proc genCollection(nameNode, kindNode, typeNode, body: NimNode): NimNode =
 
     proc delete*(`app`: App, `p`: `T`) =
       dslDeleteRecord(`app`, `coll`, `p`.id)
+
+  if hooks:
+    result.add genHooks(coll, kind, typeName, T, toX, typeNode)
 
   let migName = "0000000000_dsl_" & align($order, 3, '0') & "_" & coll & "_" &
                 toHex(uint32(hash(hashInput) and 0xffffffff), 8).toLowerAscii

@@ -1,6 +1,6 @@
 # Proposal: typed hooks for DSL collections (not built)
 
-Status: proposal, awaiting a decision. Follows `docs/DSL-SPEC.md`.
+Status: BUILT (2026-12-18). The spec is the "Typed hooks" section of `docs/DSL-SPEC.md`; this file is kept as the design record. Changes from the proposal: after-hook changes raise `ValueError` in all builds (logged for deferred after-success hooks) instead of a debug-only assertion; the list-request and auth-flow request hooks stay untyped.
 
 ## Problem
 
