@@ -18,6 +18,7 @@ export default function S3ConfigFields({
   const prefix = pathPrefix || 's3'
   const testKey = `s3_test_request_${testFilesystem}`
   const [testState, setTestState] = useState({ status: 'idle', message: '' })
+  const [testNonce, setTestNonce] = useState(0)
 
   const matchesSaved = useMemo(
     () =>
@@ -86,7 +87,7 @@ export default function S3ConfigFields({
       if (timeoutId) clearTimeout(timeoutId)
       if (requestStarted) pb.cancelRequest(testKey)
     }
-  }, [cfg, disabled, matchesSaved, testFilesystem, testKey])
+  }, [cfg, disabled, matchesSaved, testFilesystem, testKey, testNonce])
 
   const update = (key, value) => {
     onChange({ ...cfg, [key]: value })
@@ -175,6 +176,12 @@ export default function S3ConfigFields({
                   name={`${prefix}.secret`}
                   value={secretValue}
                   onChange={(event) => update('secret', event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Backspace' && secretRedacted && !event.currentTarget.value) {
+                      event.preventDefault()
+                      update('secret', '')
+                    }
+                  }}
                   placeholder={secretRedacted ? '* * * * * *' : ''}
                   autoComplete="new-password"
                   disabled={disabled}
@@ -205,38 +212,69 @@ export default function S3ConfigFields({
             </div>
           </Field>
 
-          <div className="mt-3 small d-flex align-items-start gap-2">
-            {testState.status === 'testing' ? (
-              <>
-                <span className="spinner-border spinner-border-sm text-primary mt-1" aria-hidden="true" />
-                <span className="text-body-secondary">Testing S3 connection...</span>
-              </>
-            ) : null}
-            {testState.status === 'success' ? (
-              <>
-                <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
-                <span className="text-success">S3 connected successfully</span>
-              </>
-            ) : null}
-            {testState.status === 'error' ? (
-              <>
-                <i
-                  className="bi bi-exclamation-triangle-fill text-warning"
-                  aria-hidden="true"
-                />
-                <span>
-                  <span className="text-warning-emphasis" title={testState.message}>
-                    Failed to establish S3 connection
+          <div className="mt-3 d-flex align-items-start gap-3 flex-wrap small">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              onClick={() => setTestNonce((prev) => prev + 1)}
+              disabled={
+                disabled ||
+                !cfg.enabled ||
+                !matchesSaved ||
+                testState.status === 'testing'
+              }
+              title={
+                !matchesSaved
+                  ? 'Save changes before testing the new configuration'
+                  : 'Test S3 connection'
+              }
+            >
+              {testState.status === 'testing' ? (
+                <span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />
+              ) : (
+                <i className="bi bi-plug me-1" aria-hidden="true" />
+              )}
+              Test connection
+            </button>
+
+            <div className="d-flex align-items-start gap-2 pt-1">
+              {testState.status === 'testing' ? (
+                <>
+                  <span
+                    className="spinner-border spinner-border-sm text-primary mt-1"
+                    aria-hidden="true"
+                  />
+                  <span className="text-body-secondary">Testing S3 connection...</span>
+                </>
+              ) : null}
+              {testState.status === 'success' ? (
+                <>
+                  <i className="bi bi-check-circle-fill text-success" aria-hidden="true" />
+                  <span className="text-success">S3 connected successfully</span>
+                </>
+              ) : null}
+              {testState.status === 'error' ? (
+                <>
+                  <i
+                    className="bi bi-exclamation-triangle-fill text-warning"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <span className="text-warning-emphasis" title={testState.message}>
+                      Failed to establish S3 connection
+                    </span>
+                    {testState.message ? (
+                      <span className="d-block text-body-secondary text-break">
+                        {testState.message}
+                      </span>
+                    ) : null}
                   </span>
-                  {testState.message ? (
-                    <span className="d-block text-body-secondary text-break">{testState.message}</span>
-                  ) : null}
-                </span>
-              </>
-            ) : null}
-            {testState.status === 'idle' && testState.message ? (
-              <span className="text-body-secondary">{testState.message}</span>
-            ) : null}
+                </>
+              ) : null}
+              {testState.status === 'idle' && testState.message ? (
+                <span className="text-body-secondary">{testState.message}</span>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}

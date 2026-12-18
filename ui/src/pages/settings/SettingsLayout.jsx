@@ -1,5 +1,13 @@
 import { NavLink, Outlet } from 'react-router-dom'
+import * as bootstrapBundleModule from 'bootstrap/dist/js/bootstrap.bundle.min.js'
 import './settings.css'
+
+// The app shell's <Modal> wrapper reads the Bootstrap JS API from window.bootstrap.
+// Ensure it is available when the bundle was imported as a module (Vite CJS interop).
+const bootstrapApi = bootstrapBundleModule?.default || bootstrapBundleModule
+if (typeof window !== 'undefined' && !window.bootstrap && bootstrapApi?.Modal) {
+  window.bootstrap = bootstrapApi
+}
 
 const settingsNavGroups = [
   {
@@ -30,7 +38,7 @@ const settingsNavGroups = [
 export default function SettingsLayout() {
   return (
     <div className="d-flex flex-grow-1 flex-column flex-md-row min-h-0">
-      <aside className="nb-settings-sidebar border-end bg-body-tertiary p-3">
+      <aside className="nb-settings-sidebar border-end bg-body-tertiary p-3" aria-label="Settings navigation">
         {settingsNavGroups.map((group) => (
           <details key={group.name} open className="mb-2">
             <summary className="text-uppercase small text-body-secondary fw-semibold px-2 py-1">
