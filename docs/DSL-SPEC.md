@@ -1,0 +1,175 @@
+# Typed collections DSL spec (`nimbase/dsl`)
+
+An optional module for library users. It declares a collection once in Nim and gets, at compile time:
+- a typed object,
+- conversions to and from `Record`,
+- typed find/save/delete helpers,
+- a migration that creates or extends the collection.
+
+It is purely additive:
+- `core/` and `apis/` never import it.
+- Everything it generates goes through the normal record and collection layer, with the same validation, hooks and normalization.
+- It never writes SQL.
+- Untyped `Record` access keeps working for every collection, including DSL ones and ones made in the admin UI.
+
+## Syntax
+
+```nim
+import nimbase, nimbase/dsl
+
+collection posts, base:                       # collection name, type (base | auth)
+  title:     text(required = true, max = 200)
+  slug:      text
+  views:     number(min = 0)
+  published: bool
+  tags:      select(["news", "tech"], maxSelect = 3)
+  author:    relation(users, maxSelect = 1)
+  cover:     file(maxSelect = 1, thumbs = ["100x100"])
+  created:   autodate(onCreate = true)
+  listRule = ""                               # collection options use `=`
+  viewRule = ""
+
+collection people, base, Person:              # optional 3rd argument: the type name
+  name: text
+```
+
+Each body line is one of:
+- **A field:** `name: kind` or `name: kind(args)`. A bare kind (`slug: text`) is the same as
+  `text()`. Use accent quotes for Nim keywords: `` `type`: text ``.
+- **A collection option:** `option = value`. These apply only when the collection is created
+  (see the migration rules below):
+  - `listRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`: a string, or `nil` (locked,
+    the default, the same as a new collection in the UI).
+  - auth only: `authRule`, `manageRule`.
+  - `indexes = ["CREATE INDEX ..."]`.
+  - `timestamps = false`: don't add the default `created`/`updated` fields (see below).
+
+### Field kinds and options
+
+Every kind also accepts `required`, `hidden`, `presentable` (bool) and `help` (string).
+
+| Kind | Positional arg | Options | Nim type |
+|---|---|---|---|
+| `text` | | `min`, `max` (int), `pattern`, `autogeneratePattern` (string) | `string` |
+| `email`, `url` | | `onlyDomains`, `exceptDomains` (string arrays) | `string` |
+| `editor` | | `maxSize` (int), `convertURLs` (bool) | `string` |
+| `number` | | `min`, `max` (number), `onlyInt` (bool) | `float` |
+| `bool` | | | `bool` |
+| `date` | | `min`, `max` (PB datetime strings) | `PbDateTime` |
+| `autodate` | | `onCreate`, `onUpdate` (bool) | `PbDateTime` (read-only) |
+| `select` | values array (required) | `maxSelect` (int) | `string`, or `seq[string]` if `maxSelect > 1` |
+| `relation` | target collection (required) | `maxSelect`, `minSelect` (int), `cascadeDelete` (bool) | `string` id, or `seq[string]` if `maxSelect > 1` |
+| `file` | | `maxSelect`, `maxSize` (int), `mimeTypes`, `thumbs` (string arrays), `protected` (bool) | `string` name, or `seq[string]` if `maxSelect > 1` |
+| `json` | | `maxSize` (int) | `JsonNode` |
+| `password` | | `min`, `max`, `cost` (int), `pattern` (string) | `string` (write-only, see below) |
+| `geoPoint` | | | `GeoPoint` (`lon`, `lat: float`) |
+
+Option values must be literals: int, float, bool, string, or array literals of strings.
+
+The relation target is written one of two ways:
+- **An identifier** (`relation(users)`): it must be a collection declared earlier in the program with
+  `collection`, a system collection (`users`, `_superusers`), or the collection itself
+  (self-relation). Otherwise compilation fails.
+- **A string literal** (`relation("teams")`): for collections created elsewhere (admin UI, other
+  migrations). It is only checked at migration time.
+
+## Generated API
+
+For `collection posts, base:` the type name is `Post`: the name is camelized, singularized and
+capitalized (`blog_posts` → `BlogPost`, `people` → `Person`), or the 3rd argument when given.
+
+```nim
+type Post* = object
+  id*: string
+  title*: string
+  ...                                   # one field per declared field
+  # auth collections also get: email*: string, emailVisibility*, verified*: bool,
+  #   password*: string (write-only); tokenKey is never exposed.
+  # When timestamps are added automatically: created*, updated*: PbDateTime
+
+const postsCollection*: DslCollection   # the declaration as data (name, kind, fields JSON)
+
+proc toPost*(r: Record): Post            # raises ValueError if r is from another collection
+proc apply*(r: Record, p: Post)          # copies all writable fields into r
+proc toRecord*(p: Post, app: App): Record   # a new record, or the stored one (by id) with p applied
+proc findPost*(app: App, id: string): Option[Post]
+proc findPosts*(app: App, filter = "", sort = "", limit = 0, offset = 0,
+                params: JsonNode = nil): seq[Post]
+proc save*(app: App, p: var Post)        # saveRecord + refresh p (id, autodates, normalized values)
+proc delete*(app: App, p: Post)          # deleteRecord (hooks, cascades, files)
+```
+
+`findPosts` is `"find" & <collection name, camelized and capitalized>`. If that equals the
+single-record name (a collection named in the singular), it is `find<Type>List` instead.
+
+Field semantics:
+- **`save` on a new record:** if `p.id` is empty, a new record is created with a generated id. If
+  `p.id` is set but no record with that id exists, a record with that id is created.
+- **`save` on an existing record:** every writable field is overwritten from the object.
+- **Autodate fields** are never written.
+- **Password:** an empty value means "unchanged". A non-empty value is set as the new plain password
+  (it is hashed by the record layer) and cleared from the object after `save`. Reading a password
+  always gives `""`.
+- **Files:** the object holds file names. Removing a name and saving deletes that file (as the
+  API's `field-` does). New uploads go through
+  `save(app, p, uploads = {"cover": @[uploadedFile]})`, which calls `addNewFiles`.
+- **Validation failures** raise the record layer's `ValidationError`, unchanged.
+
+## Migration
+
+Each `collection` declaration calls `registerMigration` at module init. The migration file name
+is `0000000000_dsl_<NNN>_<name>_<hash>`:
+- `NNN` is the declaration order across the program, so relation targets are created first.
+- `hash` hashes the declaration, so changing a declaration produces a new migration that runs once
+  on the next start.
+- The `0000000000_` prefix runs DSL migrations before user migrations at the same stage.
+
+There is no down migration. It never drops anything.
+
+The migration calls `syncDslCollection(app, postsCollection)`, which is idempotent:
+- **The collection does not exist:** it is built exactly as the admin UI builds a new collection.
+  1. Start from the server scaffold for the type.
+  2. Add the declared fields in order.
+  3. Add `created` (`onCreate`) and `updated` (`onCreate` + `onUpdate`) autodate fields at the
+     end, unless they are declared or `timestamps = false`.
+  4. Apply the declared rules and indexes.
+  5. Save through `collectionFromJson` + `saveCollection`, the same path as `POST /api/collections`.
+
+  Relation targets given as names are resolved to ids. A self-relation uses the collection's own id.
+- **The collection exists:**
+  - Its type must match, or it raises a clear error.
+  - Declared fields missing from it are added with the declared options, and the collection is
+    saved once.
+  - A field whose existing type differs from the declared one raises a clear error naming both
+    types.
+  - Existing fields, options, rules and indexes are never changed or removed (edits made in the UI
+    win).
+- Running it twice changes nothing.
+
+## Compile-time errors
+
+The macro rejects, with a message naming the collection, field and line:
+- **Collection:** an unknown collection type, or `view`, which is not supported.
+- **Field kinds and options:**
+  - an unknown field kind;
+  - an unknown option for a kind, or an option value of the wrong literal type;
+  - a missing or extra positional argument (select values, relation target).
+- **Relations:** a relation to an identifier that isn't declared earlier and isn't a system
+  collection.
+- **Names:**
+  - duplicate field names;
+  - two names that Nim treats as the same identifier (`my_field` vs `myField`);
+  - declaring `id`, or auth system fields (`email`, `emailVisibility`, `verified`, `password`,
+    `tokenKey`) in an auth collection;
+  - a non-literal option value.
+
+`-d:nimbaseDslDebug` prints the code generated for every declaration at compile time.
+
+## Limits
+
+- Only `base` and `auth` collections. View collections stay untyped.
+- The DSL describes the collection's intended shape. It is not a two-way sync: changes made in the
+  UI are not reflected back into Nim types. Fields added in the UI are still available through
+  `Record`.
+- `number` is always `float`, even with `onlyInt`.
+- Typed hooks (`onCreate(posts): ...`) are not part of this step (proposed as the next step).

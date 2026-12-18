@@ -92,7 +92,7 @@ proc sanitize*(str: string, removePattern: string): string =
 
 # Singularization rules ported from PocketBase's `tools/inflector/singularize.go`.
 # Each rule is a compiled regex and its replacement.
-let singularRules: seq[tuple[re: Regex2, replacement: string]] = @[
+const singularRules: seq[tuple[re: Regex2, replacement: string]] = @[
   (re2(r"(?i)([nrlm]ese|deer|fish|sheep|measles|ois|pox|media|ss)$"), "${1}"),
   (re2(r"(?i)^(sea[- ]bass)$"), "${1}"),
   (re2(r"(?i)(s)tatuses$"), "${1}tatus"),
