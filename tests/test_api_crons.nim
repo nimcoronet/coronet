@@ -67,13 +67,13 @@ suite "crons API":
     var res = request(app, "GET", "/api/crons")
     check res.status == 401
     var body = parseBody(res)
-    check body["message"].str == "Missing or invalid authentication."
+    check body["message"].str == "The request requires valid record authorization token."
     check body["data"].kind == JObject and body["data"].len == 0
 
     res = request(app, "GET", "/api/crons", userToken)
     check res.status == 403
     body = parseBody(res)
-    check body["message"].str == "You are not allowed to perform this request."
+    check body["message"].str == "The authorized record is not allowed to perform this action."
 
     res = request(app, "POST", "/api/crons/__pbLogsCleanup__")
     check res.status == 401
@@ -103,8 +103,12 @@ suite "crons API":
     let res = request(app, "GET", "/api/crons", suToken)
     check res.status == 200
     let body = parseBody(res)
-    check body.len == 3
+    check body.len == 5
     check body[0]["id"].str == "test_job"
+    var ids: seq[string] = @[]
+    for item in body.elems: ids.add item["id"].str
+    check "__pbMFACleanup__" in ids
+    check "__pbOTPCleanup__" in ids
     check body[0]["expression"].str == "*/5 * * * *"
 
   test "run cron job synchronously and missing job 404":

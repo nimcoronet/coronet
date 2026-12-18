@@ -216,12 +216,13 @@ proc saveCollectionImpl(app: App, c: Collection, validate = true,
       c.id = collectionChecksumId(c.kind, c.name)
       setGeneratedCollectionId(c, c.id)
     updateGeneratedIdIfExists(app, c)
-    c.created = $nowPb()
+    let stamp = $nowPb()
+    c.created = stamp
+    c.updated = stamp
   else:
     if c.created.len == 0:
       c.created = orig.created
-
-  c.updated = $nowPb()
+    c.updated = $nowPb()
   normalizeCollection(c)
   # ensure auth options are populated after normalization
   if c.isAuth and (c.authOptions.isNil or c.authOptions.kind != JObject):
@@ -416,6 +417,90 @@ proc stableSortImported(cols: var seq[Collection]) =
       dec j
     cols[j + 1] = cur
 
+proc stripTrailingDot(s: string): string =
+  if s.len > 0 and s[^1] == '.':
+    s[0 .. ^2]
+  else:
+    s
+
+proc lowerFirstAscii(s: string): string =
+  if s.len == 0: return s
+  let c = s[0]
+  if c in {'A'..'Z'}:
+    result = $char(ord(c) + 32) & s[1 .. ^1]
+  else:
+    result = s
+
+const BuiltinLowerValidationCodes = [
+  "validation_required", "validation_nil_or_not_empty_required",
+  "validation_nil", "validation_empty", "validation_date_invalid",
+  "validation_date_out_of_range", "validation_in_invalid",
+  "validation_length_too_long", "validation_length_too_short",
+  "validation_length_invalid", "validation_length_out_of_range",
+  "validation_length_empty_required", "validation_key_wrong_type",
+  "validation_key_missing", "validation_key_unexpected",
+  "validation_match_invalid", "validation_min_greater_equal_than_required",
+  "validation_max_less_equal_than_required", "validation_min_greater_than_required",
+  "validation_max_less_than_required", "validation_multiple_of_invalid",
+  "validation_not_in_invalid", "validation_not_nil_required",
+  "validation_invlaid_ip_or_subnet"
+]
+
+const NoTrailingDotValidationCodes = [
+  "validation_min_number_constraint", "validation_max_number_constraint",
+  "validation_only_int_constraint", "validation_not_a_number",
+  "validation_invalid_json", "validation_too_many_files",
+  "validation_too_many_values", "validation_not_enough_values",
+  "validation_missing_rel_collection", "validation_missing_rel_records",
+  "validation_missing_field", "validation_duplicated_field_name",
+  "validation_duplicated_field_id", "validation_invalid_url",
+  "validation_email_domain_not_allowed", "validation_url_domain_not_allowed",
+  "validation_not_unique", "validation_invalid_autogenerate_pattern_value",
+  "validation_invalid_autogenerate_pattern", "validation_invalid_rule",
+  "validation_invalid_view_query"
+]
+
+proc rawValidationMessage(code, message: string): string =
+  if code == "validation_in_invalid":
+    return "must be a valid value"
+  if code in BuiltinLowerValidationCodes:
+    return lowerFirstAscii(stripTrailingDot(message))
+  if code in NoTrailingDotValidationCodes:
+    return stripTrailingDot(message)
+  message
+
+proc validationErrorsToRawJson(node: JsonNode): JsonNode =
+  if node.isNil: return newJNull()
+  if node.kind == JObject:
+    if node.hasKey("code") and node.hasKey("message") and
+       node["code"].kind == JString and node["message"].kind == JString:
+      return newJString(rawValidationMessage(node["code"].str, node["message"].str))
+    result = newJObject()
+    for k, v in node.pairs:
+      result[k] = validationErrorsToRawJson(v)
+  elif node.kind == JArray:
+    result = newJArray()
+    for item in node.elems:
+      result.add validationErrorsToRawJson(item)
+  else:
+    result = node.copy()
+
+proc sortJsonKeysDeep(node: JsonNode): JsonNode =
+  if node.isNil: return newJNull()
+  if node.kind == JObject:
+    var keys: seq[string] = @[]
+    for k, _ in node.pairs: keys.add k
+    keys.sort()
+    result = newJObject()
+    for k in keys:
+      result[k] = sortJsonKeysDeep(node[k])
+  elif node.kind == JArray:
+    result = newJArray()
+    for item in node.elems:
+      result.add sortJsonKeysDeep(item)
+  else:
+    result = node.copy()
+
 proc importCollections*(app: App, data: JsonNode, deleteMissing: bool) =
   if app.isNil or app.db.isNil:
     raise newException(ValueError, "database is not initialized")
@@ -511,9 +596,12 @@ proc importCollections*(app: App, data: JsonNode, deleteMissing: bool) =
         try:
           validateCollection(app, imported, original)
         except ValidationError as ve:
-          let serialized = pretty(ve.errors, 2)
-          let msg = "Data validations failed for collection " & goQuote(imported.name) &
+          let rawErrs = sortJsonKeysDeep(validationErrorsToRawJson(ve.errors))
+          let serialized = pretty(rawErrs, 2)
+          var msg = "Data validations failed for collection " & goQuote(imported.name) &
             " (" & imported.id & "):\n" & serialized
+          if msg.len > 0 and msg[^1] notin {'.', '?', '!'}:
+            msg.add '.'
           var wrapper = newJObject()
           wrapper["collections"] = fieldError("validation_collections_import_failure", msg)
           raise newValidationError(wrapper)

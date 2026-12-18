@@ -1,8 +1,9 @@
 ## App construction, bootstrap and shutdown.
 
 import std/[os, json]
-import types, settings, collections_db, migrations, logs, filesystem
-import ../tools/cron
+import types, settings, collections_db, migrations, logs, filesystem, records
+import ../db/sqlite
+import ../tools/[cron, datetime]
 
 export types
 
@@ -84,8 +85,39 @@ proc dataPath*(app: App, parts: varargs[string]): string =
   result = app.config.dataDir
   for p in parts: result = result / p
 
+proc deleteExpiredAuthRecords*(app: App, systemCollection, section: string,
+                               defaultDuration: int64) =
+  ## Deletes `_mfas` / `_otps` records older than their auth collection's
+  ## `<section>.duration`, through `deleteRecord` so hooks run (PocketBase's
+  ## DeleteExpiredMFAs / DeleteExpiredOTPs). Runs even when MFA/OTP is
+  ## disabled, so no stale records are left behind.
+  for c in app.allCollections():
+    if not c.isAuth: continue
+    var duration = defaultDuration
+    let opts = if c.authOptions.isNil: nil else: c.authOptions{section}
+    if not opts.isNil and opts.kind == JObject and opts.hasKey("duration") and
+       opts["duration"].kind == JInt and opts["duration"].getBiggestInt > 0:
+      duration = opts["duration"].getBiggestInt
+    let minValid = $fromUnix(nowPb().toUnix - duration)
+    let rows = app.db.query("SELECT `id` FROM `" & systemCollection &
+      "` WHERE `collectionRef` = :ref AND `created` < :date",
+      @[("ref", dbValue(c.id)), ("date", dbValue(minValid))])
+    for row in rows:
+      let rec = app.findRecordById(systemCollection, row.vals[0].getStr)
+      if not rec.isNil:
+        app.deleteRecord(rec)
+
+proc expiredCleanupJob(a: App, sysName, section: string, defDur: int64): proc () =
+  result = proc () =
+    try:
+      a.deleteExpiredAuthRecords(sysName, section, defDur)
+    except CatchableError as e:
+      a.logWarn("Failed to delete expired " & sysName & " records", %*{"error": e.msg})
+
 proc registerSystemCrons(app: App) =
   let a = app
+  a.cron.add("__pbMFACleanup__", "0 * * * *", expiredCleanupJob(a, "_mfas", "mfa", 1800))
+  a.cron.add("__pbOTPCleanup__", "0 * * * *", expiredCleanupJob(a, "_otps", "otp", 180))
   a.cron.add("__pbLogsCleanup__", "0 */6 * * *", proc () = a.logsCleanup())
   a.cron.add("__pbDBOptimize__", "0 0 * * *", proc () =
     try:

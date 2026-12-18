@@ -11,19 +11,32 @@ export request
 
 proc requireSuperuser(e: RequestEvent) =
   if e.auth.isNil:
-    raise newApiError(401, "Missing or invalid authentication.")
+    raise newApiError(401, "The request requires valid record authorization token.")
   if not e.auth.isSuperuser:
-    raise newApiError(403, "You are not allowed to perform this request.")
+    raise newApiError(403, "The authorized record is not allowed to perform this action.")
   e.next()
 
 proc cronsList(e: RequestEvent) =
   var jobs = e.app.cron.jobs()
+
+  proc pbRank(id: string): int =
+    case id
+    of "__pbDBOptimize__": 0
+    of "__pbMFACleanup__": 1
+    of "__pbOTPCleanup__": 2
+    of "__pbLogsCleanup__": 3
+    else: 100
 
   proc cmpJob(a, b: (string, string)): int =
     let ap = a[0].startsWith("__pb")
     let bp = b[0].startsWith("__pb")
     if ap != bp:
       return if ap: 1 else: -1
+    if ap and bp:
+      let ra = pbRank(a[0])
+      let rb = pbRank(b[0])
+      if ra != rb: return cmp(ra, rb)
+      return cmp(a[0], b[0])
     cmp(a[0], b[0])
 
   jobs.sort(cmpJob)

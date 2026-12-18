@@ -9,6 +9,7 @@ import ../db/sqlite
 import ../tools/[security, dbindex]
 import types
 import fields
+import records
 
 export types
 
@@ -132,6 +133,25 @@ proc deleteView*(app: App, viewName: string) =
   if app.isNil or app.db.isNil: return
   discard app.db.exec("DROP VIEW IF EXISTS " & qb(viewName))
 
+proc goSqliteError*(e: ref DbError): string =
+  ## Formats a SQLite error like modernc.org/sqlite (used by the Go reference).
+  var msg = e.msg
+  const prefix = "sqlite error: "
+  if msg.startsWith(prefix):
+    msg = msg[prefix.len .. ^1]
+    let idx = msg.rfind(" (code ")
+    if idx >= 0:
+      msg = msg[0 ..< idx]
+  var label = "SQL logic error"
+  let base = e.code and 0xff
+  case base
+  of 1: label = "SQL logic error"
+  of 5: label = "database is locked (SQLITE_BUSY)"
+  of 19: label = "constraint failed"
+  of 20: label = "datatype mismatch"
+  else: label = "SQL logic error"
+  result = label & ": " & msg & " (" & $e.code & ")"
+
 proc saveView*(app: App, viewName: string, selectQuery: string) =
   if app.isNil or app.db.isNil:
     raise newException(ValueError, "database is not initialized")
@@ -150,7 +170,7 @@ proc saveView*(app: App, viewName: string, selectQuery: string) =
         raise
     )
   except DbError as e:
-    raise newException(ValueError, e.msg)
+    raise newException(ValueError, goSqliteError(e))
 
 proc stripSqlComments(s: string): string =
   result = ""
@@ -568,12 +588,32 @@ proc normalizeViewQueryId*(app: App, query: string): string =
       cols.add "`" & col.alias & "`"
   result = "SELECT " & cols.join(",") & " FROM (" & q & ")"
 
-proc dryRunView*(app: App, selectQuery: string, sampleSize: int): seq[Field] =
+proc crc32Checksum(s: string): uint32 =
+  var crc = 0xFFFFFFFF'u32
+  for ch in s:
+    crc = crc xor uint32(ord(ch))
+    for _ in 0 ..< 8:
+      if (crc and 1'u32) != 0'u32:
+        crc = (crc shr 1) xor 0xEDB88320'u32
+      else:
+        crc = crc shr 1
+  not crc
+
+proc viewChecksumId(name: string): string =
+  "pbc_" & $crc32Checksum(CollectionTypeView & name)
+
+type DryRunViewResult* = object
+  fields*: seq[Field]
+  sample*: JsonNode
+
+proc computeDryRunView(app: App, selectQuery: string, sampleSize: int): DryRunViewResult =
   let normalizedSelect = normalizeViewSelectQuery(selectQuery)
-  result = createViewFields(app, normalizedSelect)
+  result.fields = createViewFields(app, normalizedSelect)
+  result.sample = newJArray()
   let tempName = "temp_view_" & randomString(5)
-  let tempCollection = Collection(kind: CollectionTypeView, name: tempName, fields: result)
-  for i, f in result:
+  let tempCollection = Collection(kind: CollectionTypeView, name: tempName,
+    id: viewChecksumId(tempName), fields: result.fields)
+  for i, f in result.fields:
     let err = f.validateSettings(app, tempCollection)
     if not err.isNil:
       raise newException(ValueError,
@@ -583,7 +623,7 @@ proc dryRunView*(app: App, selectQuery: string, sampleSize: int): seq[Field] =
     var ids: seq[string] = @[]
     try:
       for r in app.db.query(
-        "SELECT \"id\" FROM (SELECT * FROM (" & normalizedQuery & ")) AS " &
+        "SELECT * FROM (SELECT * FROM (" & normalizedQuery & ")) AS " &
         qb(tempName) & " LIMIT " & $sampleSize):
         let id = r["id"].getStr
         if id.len == 0:
@@ -593,10 +633,21 @@ proc dryRunView*(app: App, selectQuery: string, sampleSize: int): seq[Field] =
           raise newException(ValueError,
             "the query could return records with non-unique ids")
         ids.add id
+        let rec = recordFromRow(tempCollection, r)
+        result.sample.add(recordToJson(rec))
     except CatchableError as e:
       if "the query could return" in e.msg:
         raise
       raise newException(ValueError, "failed to retrieve query records: " & e.msg)
+
+proc dryRunView*(app: App, selectQuery: string, sampleSize: int): seq[Field] =
+  computeDryRunView(app, selectQuery, sampleSize).fields
+
+proc dryRunViewResult*(app: App, selectQuery: string, sampleSize: int): JsonNode =
+  let res = computeDryRunView(app, selectQuery, sampleSize)
+  result = newJObject()
+  result["fields"] = fieldsToJson(res.fields)
+  result["sample"] = res.sample
 
 proc validateViewQuery*(app: App, query: string) =
   discard dryRunView(app, query, 10)
@@ -658,7 +709,10 @@ proc createTable(app: App, collection: Collection) =
     if i > 0: sql.add ",\n"
     sql.add "  " & qb(name) & " " & colType
   sql.add "\n)"
-  discard app.db.exec(sql)
+  try:
+    discard app.db.exec(sql)
+  except DbError as e:
+    raise newException(ValueError, goSqliteError(e))
 
 proc normalizeSingleVsMultipleFieldChanges(app: App, newC, oldC: Collection) =
   if newC.isView or oldC.isNil:

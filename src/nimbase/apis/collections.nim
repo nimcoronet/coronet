@@ -8,8 +8,8 @@
 import std/[json, options, strutils, algorithm]
 import ../db/sqlite
 import ../core/[types, request]
-import ../core/[collections, collections_db, records]
-import ../tools/[search, security]
+import ../core/[collections, collections_db, tablesync, records]
+import ../tools/[search, security, inflector]
 
 export request
 
@@ -31,9 +31,9 @@ proc inherit[T: RequestEvent](e: RequestEvent, ev: T): T =
 
 proc requireSuperuser(e: RequestEvent) =
   if e.auth.isNil:
-    raise newApiError(401, "Missing or invalid authentication.")
+    raise newApiError(401, "The request requires valid record authorization token.")
   if not e.auth.isSuperuser:
-    raise newApiError(403, "You are not allowed to perform this request.")
+    raise newApiError(403, "The authorized record is not allowed to perform this action.")
   e.next()
 
 proc findCollectionFresh(app: App, value: string): Collection =
@@ -123,7 +123,7 @@ proc collectionCreate(e: RequestEvent) =
       raise badRequestError("Failed to create collection.", ve.errors)
     except CatchableError as err:
       raise badRequestError(
-        "Failed to create collection. Raw error: \n" & err.msg)
+        sentenize("Failed to create collection. Raw error: \n" & err.msg))
     e.json(200, collectionToJson(ev.collection)))
 
 proc collectionUpdate(e: RequestEvent) =
@@ -145,6 +145,11 @@ proc collectionUpdate(e: RequestEvent) =
     raise badRequestError(
       "Failed to load the submitted data due to invalid formatting.")
 
+  # Emulate the reference automigrate OnCollectionUpdateRequest hook, which
+  # looks up the collection by its (possibly changed) id before saving.
+  if findCollectionFresh(e.app, c.id).isNil:
+    raise notFoundError()
+
   let ev = inherit(e, CollectionRequestEvent(collection: c))
   e.app.onCollectionUpdateRequest.trigger(ev, proc (ev: CollectionRequestEvent) =
     try:
@@ -153,7 +158,7 @@ proc collectionUpdate(e: RequestEvent) =
       raise badRequestError("Failed to update collection.", ve.errors)
     except CatchableError as err:
       raise badRequestError(
-        "Failed to update collection. Raw error: \n" & err.msg)
+        sentenize("Failed to update collection. Raw error: \n" & err.msg))
     e.json(200, collectionToJson(ev.collection)))
 
 proc collectionDelete(e: RequestEvent) =
@@ -235,9 +240,41 @@ proc collectionsImport(e: RequestEvent) =
     var data = newJObject()
     data["collections"] = fieldError(
       "validation_collections_import_failure",
-      "Failed to import the collections configuration. Raw error:\n" & err.msg)
+      sentenize("Failed to import the collections configuration. Raw error:\n" & err.msg))
     raise badRequestError("Failed to import collections.", data)
   e.noContent(204)
+
+proc collectionDryRunView(e: RequestEvent) =
+  if e.auth.isNil or not e.auth.isSuperuser:
+    raise forbiddenError()
+
+  var body: JsonNode
+  try:
+    body = e.body
+  except ApiError:
+    raise badRequestError("An error occurred while loading the submitted data.")
+
+  var query = ""
+  if body.hasKey("query") and body["query"].kind == JString:
+    query = body["query"].str
+  elif body.hasKey("query") and body["query"].kind != JNull:
+    raise badRequestError("An error occurred while loading the submitted data.")
+
+  var errs = newJObject()
+  if query.len == 0:
+    errs["query"] = fieldError("validation_required", "Cannot be blank.")
+  elif query.len > 5000:
+    errs["query"] = fieldError("validation_length_too_long",
+      "The length must be no more than 5000.", %*{"max": 5000})
+  if errs.len > 0:
+    raise badRequestError("An error occurred while validating the submitted data.", errs)
+
+  var resultNode: JsonNode
+  try:
+    resultNode = dryRunViewResult(e.app, query, 10)
+  except CatchableError as err:
+    raise badRequestError(sentenize("Invalid view query. Raw error: \n" & err.msg))
+  e.json(200, resultNode)
 
 proc collectionScaffolds(e: RequestEvent) =
   let randomId = randomStringWithAlphabet(10, "abcdefghijklmnopqrstuvwxyz0123456789")
@@ -278,6 +315,7 @@ proc bindCollectionsApi*(app: App, api: RouterGroup[RequestEvent]) =
   group.post("", collectionCreate)
   group.get("/meta/scaffolds", collectionScaffolds)
   group.get("/meta/oauth2-providers", collectionListOAuth2Providers)
+  group.post("/meta/dry-run-view", collectionDryRunView)
   group.get("/{collection}", collectionView)
   group.patch("/{collection}", collectionUpdate)
   group.delete("/{collection}", collectionDelete)

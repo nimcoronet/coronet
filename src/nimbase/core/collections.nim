@@ -4,7 +4,7 @@
 ## and the view options validation.
 
 import std/[json, options, tables, strutils, sets]
-import ../tools/[security, datetime, fexpr, dbindex]
+import ../tools/[security, datetime, fexpr, dbindex, inflector]
 import types
 import fields
 import tablesync
@@ -466,7 +466,6 @@ proc normalizeCollection*(c: Collection) =
   c.fields = rebuilt
   initDefaultFields(c)
   if c.isAuth:
-    normalizeAuthOptionsObject(c)
     unsetMissingOAuth2MappedFields(c)
   normalizeIndexTableNames(c)
 
@@ -1020,7 +1019,7 @@ proc validateRuleExpr(app: App, c: Collection, rule: string): JsonNode =
   try:
     groups = fexpr.parse(rule)
   except ValueError as e:
-    return fieldError("validation_invalid_rule", "Invalid rule. Raw error: " & e.msg)
+    return fieldError("validation_invalid_rule", sentenize("Invalid rule. Raw error: " & e.msg))
 
   proc validFieldName(name: string): bool =
     if name.len == 0: return false
@@ -1059,7 +1058,7 @@ proc validateRuleExpr(app: App, c: Collection, rule: string): JsonNode =
 
   let err = walk(groups)
   if err.len > 0:
-    return fieldError("validation_invalid_rule", "Invalid rule. Raw error: " & err)
+    return fieldError("validation_invalid_rule", sentenize("Invalid rule. Raw error: " & err))
   nil
 
 proc optChanged(newOpt, oldOpt: Option[string]): bool =
@@ -1096,7 +1095,7 @@ proc checkFieldDuplicates(c: Collection): JsonNode =
     if ids.contains(f.id):
       var errs = newJObject()
       errs["id"] = fieldError("validation_duplicated_field_id",
-        "Duplicated or invalid field id " & goQuote(f.id))
+        sentenize("Duplicated or invalid field id " & goQuote(f.id)))
       var outer = newJObject()
       outer[$i] = errs
       return outer
@@ -1104,7 +1103,8 @@ proc checkFieldDuplicates(c: Collection): JsonNode =
     if names.contains(lower):
       var errs = newJObject()
       errs["name"] = fieldError("validation_duplicated_field_name",
-        "Duplicated or invalid field name " & f.name)
+        sentenize("Duplicated or invalid field name " & f.name),
+        %*{"fieldName": f.name})
       var outer = newJObject()
       outer[$i] = errs
       return outer
@@ -1254,7 +1254,8 @@ proc validateIndexes(app: App, c: Collection, original: Collection, origIsNew: b
     if usedTbl.len > 0:
       var outer = newJObject()
       outer[$i] = fieldError("validation_existing_index_name",
-        "The index name is already used in " & usedTbl & " collection.")
+        "The index name is already used in " & usedTbl & " collection.",
+        %*{"usedTableName": usedTbl})
       return outer
 
     parsed.schemaName = "validator"
@@ -1297,7 +1298,7 @@ proc validateIndexes(app: App, c: Collection, original: Collection, origIsNew: b
             if not hasMatch:
               return fieldError("validation_invalid_unique_system_field_index",
                 "Unique index definition on system fields (" & f.name &
-                ") is invalid or missing.")
+                ") is invalid or missing.", %*{"fieldName": f.name})
             matchedSystemField = true
             break columnsLoop
       discard matchedSystemField
@@ -1306,7 +1307,8 @@ proc validateIndexes(app: App, c: Collection, original: Collection, origIsNew: b
     for name in [FieldNameTokenKey, FieldNameEmail]:
       if not findSingleColumnUniqueIndex(c.indexes, name).found:
         return fieldError("validation_missing_required_unique_index",
-          "Missing required unique index for field \"" & name & "\".")
+          "Missing required unique index for field \"" & name & "\".",
+          %*{"fieldName": name})
 
   nil
 
@@ -1344,6 +1346,9 @@ proc validUrlSimple(s: string): bool =
 proc validateAuthOptions(app: App, c: Collection, original: Collection, origIsNew: bool): JsonNode =
   result = newJObject()
   if not c.isAuth: return
+  let opts = if c.authOptions.isNil: newJObject() else: c.authOptions
+
+  # --- struct-level validation (mirrors collectionAuthOptions.validate) ---
 
   # authRule
   let origAuthRule = if not original.isNil: original.authRule else: none(string)
@@ -1368,8 +1373,6 @@ proc validateAuthOptions(app: App, c: Collection, original: Collection, origIsNe
   if not manageErr.isNil:
     result["manageRule"] = manageErr
 
-  let opts = if c.authOptions.isNil: newJObject() else: c.authOptions
-
   # authAlert
   let alert = objNode(opts, "authAlert")
   let alertTpl = objNode(alert, "emailTemplate")
@@ -1379,36 +1382,23 @@ proc validateAuthOptions(app: App, c: Collection, original: Collection, origIsNe
     wrapper["emailTemplate"] = alertErr
     result["authAlert"] = wrapper
 
-  # passwordAuth
+  # passwordAuth: only required check at struct level
   let pa = objNode(opts, "passwordAuth")
   let paEnabled = boolVal(pa, "enabled", false)
+  var cleanedIdentity: seq[string] = @[]
   if paEnabled:
-    var identity = stringSeq(if pa.isNil: nil else: pa.getOrDefault("identityFields"))
-    # strip duplicates/empties for the required check
-    var cleaned: seq[string] = @[]
+    let identity = stringSeq(if pa.isNil: nil else: pa.getOrDefault("identityFields"))
     for name in identity:
-      if name.len > 0 and name notin cleaned: cleaned.add name
-    var paErr: JsonNode = nil
-    if cleaned.len == 0:
-      paErr = fieldError("validation_required", "Cannot be blank.")
-    else:
-      for name in cleaned:
-        if c.getField(name).isNil:
-          paErr = fieldError("validation_missing_field",
-            "Invalid or missing field " & name)
-          break
-        if not findSingleColumnUniqueIndex(c.indexes, name).found:
-          paErr = fieldError("validation_missing_unique_constraint",
-            "The field " & name & " doesn't have a UNIQUE constraint.")
-          break
-    if not paErr.isNil:
+      if name.len > 0 and name notin cleanedIdentity: cleanedIdentity.add name
+    if cleanedIdentity.len == 0:
       var wrapper = newJObject()
-      wrapper["identityFields"] = paErr
+      wrapper["identityFields"] = fieldError("validation_required", "Cannot be blank.")
       result["passwordAuth"] = wrapper
 
   # oauth2
   let o2 = objNode(opts, "oauth2")
-  if boolVal(o2, "enabled", false):
+  let o2Enabled = boolVal(o2, "enabled", false)
+  if o2Enabled:
     let provs = if o2.isNil: nil else: o2.getOrDefault("providers")
     var provErrs = newJObject()
     var seen = initHashSet[string]()
@@ -1419,14 +1409,16 @@ proc validateAuthOptions(app: App, c: Collection, original: Collection, origIsNe
         let name = strVal(p, "name")
         if name.len > 0 and seen.contains(name):
           perr["name"] = fieldError("validation_duplicated_provider",
-            "The provider " & name & " is already registered.")
+            "The provider " & name & " is already registered.",
+            %*{"name": name})
         elif name.len > 0:
           seen.incl name
         if name.len == 0:
           perr["name"] = fieldError("validation_required", "Cannot be blank.")
         elif name notin KnownOAuth2Providers:
           perr["name"] = fieldError("validation_missing_provider",
-            "Invalid or missing provider with name " & name & ".")
+            "Invalid or missing provider with name " & name & ".",
+            %*{"name": name})
         if strVal(p, "clientId").len == 0:
           perr["clientId"] = fieldError("validation_required", "Cannot be blank.")
         if strVal(p, "clientSecret").len == 0:
@@ -1444,30 +1436,31 @@ proc validateAuthOptions(app: App, c: Collection, original: Collection, origIsNe
 
   # otp
   let otp = objNode(opts, "otp")
+  let otpEnabled = boolVal(otp, "enabled", false)
   var otpErrs = newJObject()
-  if boolVal(otp, "enabled", false):
+  if otpEnabled:
     let dur = intVal(otp, "duration", 0)
     if dur == 0:
       otpErrs["duration"] = fieldError("validation_required", "Cannot be blank.")
     elif dur < 10:
       otpErrs["duration"] = fieldError("validation_min_greater_equal_than_required",
-        "Must be no less than 10.")
+        "Must be no less than 10.", %*{"threshold": 10})
     elif dur > 86400:
       otpErrs["duration"] = fieldError("validation_max_less_equal_than_required",
-        "Must be no greater than 86400.")
+        "Must be no greater than 86400.", %*{"threshold": 86400})
     let length = intVal(otp, "length", 0)
     if length == 0:
       otpErrs["length"] = fieldError("validation_required", "Cannot be blank.")
     elif length < 4:
       otpErrs["length"] = fieldError("validation_min_greater_equal_than_required",
-        "Must be no less than 4.")
+        "Must be no less than 4.", %*{"threshold": 4})
   let otpTplErr = validateEmailTemplate(objNode(otp, "emailTemplate"))
   if not otpTplErr.isNil:
     otpErrs["emailTemplate"] = otpTplErr
   if otpErrs.fields.len > 0:
     result["otp"] = otpErrs
 
-  # mfa
+  # mfa (struct-level only validates duration)
   let mfa = objNode(opts, "mfa")
   let mfaEnabled = boolVal(mfa, "enabled", false)
   var mfaErrs = newJObject()
@@ -1477,30 +1470,10 @@ proc validateAuthOptions(app: App, c: Collection, original: Collection, origIsNe
       mfaErrs["duration"] = fieldError("validation_required", "Cannot be blank.")
     elif dur < 10:
       mfaErrs["duration"] = fieldError("validation_min_greater_equal_than_required",
-        "Must be no less than 10.")
+        "Must be no less than 10.", %*{"threshold": 10})
     elif dur > 86400:
       mfaErrs["duration"] = fieldError("validation_max_less_equal_than_required",
-        "Must be no greater than 86400.")
-    if mfaErrs.fields.len == 0:
-      var authsEnabled = 0
-      if paEnabled: inc authsEnabled
-      if boolVal(o2, "enabled", false): inc authsEnabled
-      if boolVal(otp, "enabled", false): inc authsEnabled
-      if authsEnabled < 2:
-        mfaErrs["enabled"] = fieldError("validation_mfa_not_enough_auths",
-          "MFA requires at least 2 auth methods to be enabled.")
-      else:
-        let rule = strVal(mfa, "rule")
-        if rule.len > 0:
-          let rerr = validateRuleExpr(app, c, rule)
-          if not rerr.isNil:
-            mfaErrs["rule"] = rerr
-          elif not origIsNew and not original.isNil and original.system:
-            let oldRule = objNode(original.authOptions, "mfa")
-            if strVal(oldRule, "rule") != rule:
-              mfaErrs["rule"] = fieldError(
-                "validation_collection_system_rule_change",
-                "System collection API rule cannot be changed.")
+        "Must be no greater than 86400.", %*{"threshold": 86400})
   if mfaErrs.fields.len > 0:
     result["mfa"] = mfaErrs
 
@@ -1514,15 +1487,15 @@ proc validateAuthOptions(app: App, c: Collection, original: Collection, origIsNe
       terr["secret"] = fieldError("validation_required", "Cannot be blank.")
     elif secret.len < 30 or secret.len > 255:
       terr["secret"] = fieldError("validation_length_out_of_range",
-        "The length must be between 30 and 255.")
+        "The length must be between 30 and 255.", %*{"min": 30, "max": 255})
     if dur == 0:
       terr["duration"] = fieldError("validation_required", "Cannot be blank.")
     elif dur < 10:
       terr["duration"] = fieldError("validation_min_greater_equal_than_required",
-        "Must be no less than 10.")
+        "Must be no less than 10.", %*{"threshold": 10})
     elif dur > 94670856:
       terr["duration"] = fieldError("validation_max_less_equal_than_required",
-        "Must be no greater than 94670856.")
+        "Must be no greater than 94670856.", %*{"threshold": 94670856})
     if terr.fields.len > 0:
       result[tokenName] = terr
 
@@ -1531,6 +1504,51 @@ proc validateAuthOptions(app: App, c: Collection, original: Collection, origIsNe
     let terr = validateEmailTemplate(objNode(opts, name))
     if not terr.isNil:
       result[name] = terr
+
+  # Go returns early on any struct-level validation error
+  if result.fields.len > 0:
+    return result
+
+  # extra MFA checks (only after struct-level validation succeeded)
+  if mfaEnabled:
+    var authsEnabled = 0
+    if paEnabled: inc authsEnabled
+    if o2Enabled: inc authsEnabled
+    if otpEnabled: inc authsEnabled
+    if authsEnabled < 2:
+      result["mfa"] = %*{"enabled": fieldError("validation_mfa_not_enough_auths",
+        "MFA requires at least 2 auth methods to be enabled.")}
+      return result
+    let rule = strVal(mfa, "rule")
+    if rule.len > 0:
+      let rerr = validateRuleExpr(app, c, rule)
+      if not rerr.isNil:
+        result["mfa"] = %*{"rule": rerr}
+        return result
+      if not origIsNew and not original.isNil and original.system:
+        let oldRule = objNode(original.authOptions, "mfa")
+        if strVal(oldRule, "rule") != rule:
+          result["mfa"] = %*{"rule": fieldError(
+            "validation_collection_system_rule_change",
+            "System collection API rule cannot be changed.")}
+          return result
+
+  # extra passwordAuth identity fields checks
+  if paEnabled:
+    var paErr: JsonNode = nil
+    for name in cleanedIdentity:
+      if c.getField(name).isNil:
+        paErr = fieldError("validation_missing_field",
+          sentenize("Invalid or missing field " & name), %*{"fieldName": name})
+        break
+      if not findSingleColumnUniqueIndex(c.indexes, name).found:
+        paErr = fieldError("validation_missing_unique_constraint",
+          "The field " & name & " doesn't have a UNIQUE constraint.",
+          %*{"fieldName": name})
+        break
+    if not paErr.isNil:
+      result["passwordAuth"] = %*{"identityFields": paErr}
+      return result
 
 proc validateCollection*(app: App, c: Collection, original: Collection) =
   ## Validates a collection; raises ValidationError with PB error codes.
@@ -1575,7 +1593,7 @@ proc validateCollection*(app: App, c: Collection, original: Collection) =
       errors["id"] = fieldError("validation_required", "Cannot be blank.")
     elif c.id.len > 100:
       errors["id"] = fieldError("validation_length_out_of_range",
-        "The length must be between 1 and 100.")
+        "The length must be between 1 and 100.", %*{"min": 1, "max": 100})
     elif not isWord(c.id):
       errors["id"] = fieldError("validation_match_invalid", "Must be in a valid format.")
     elif dbHasCollectionId(app, c.id):
@@ -1606,7 +1624,7 @@ proc validateCollection*(app: App, c: Collection, original: Collection) =
     errors["name"] = fieldError("validation_required", "Cannot be blank.")
   elif c.name.len > 255:
     errors["name"] = fieldError("validation_length_out_of_range",
-      "The length must be between 1 and 255.")
+      "The length must be between 1 and 255.", %*{"min": 1, "max": 255})
   elif "_via_" in c.name.toLowerAscii:
     errors["name"] = fieldError("validation_found_via",
       "The value cannot contain \"_via_\".")
@@ -1661,7 +1679,7 @@ proc validateCollection*(app: App, c: Collection, original: Collection) =
         var raw = e.msg
         if raw.len > 500: raw = raw[0 ..< 500]
         errors["viewQuery"] = fieldError("validation_invalid_view_query",
-          "Invalid query - " & raw)
+          sentenize("Invalid query - " & raw))
 
   if c.isAuth:
     let optErrs = validateAuthOptions(app, c, if orig.isNil: newCollection(c.kind, "") else: orig, origIsNew)
