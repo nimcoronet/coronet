@@ -1309,7 +1309,7 @@ method validateValue*(f: FileField, app: App, record: Record): JsonNode =
        not (name.len > 0 and name[0] notin {'.', '/', '\\'} and '/' notin name and '\\' notin name):
       return errNode("validation_match_invalid", "Must be in a valid format.")
     if upload.content.len > maxSize:
-      let original = cutStr(name, 300)
+      let original = cutStr(if upload.originalName.len > 0: upload.originalName else: name, 300)
       return errNode("validation_file_size_limit",
         "Failed to upload " & original & " - the maximum allowed file size is " &
         $maxSize & " bytes.",

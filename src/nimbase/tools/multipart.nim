@@ -6,6 +6,7 @@ type
   UploadedFile* = object
     fieldName*, filename*, contentType*: string
     content*: string
+    originalName*: string   ## client-supplied name (filename may be replaced by a generated one)
 
   FormData* = object
     values*: seq[(string, string)]     # repeated keys preserved in order
@@ -295,7 +296,7 @@ proc parseMultipart*(body, boundary: string): FormData =
         # Empty file inputs (filename="") are skipped.
         continue
       let ct = if partContentType.len > 0: partContentType else: "application/octet-stream"
-      result.files.add(UploadedFile(fieldName: name, filename: filename,
+      result.files.add(UploadedFile(fieldName: name, filename: filename, originalName: filename,
                                     contentType: ct, content: content))
     else:
       result.values.add((name, content))
