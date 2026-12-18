@@ -156,3 +156,24 @@ proc recordFileKey*(r: Record, filename: string): string =
     return ""
   let collectionId = if r.collection.isNil: "" else: r.collection.id
   collectionId & "/" & r.id & "/" & filename
+
+proc deleteFileWithThumbs*(fs: FileSystem, path: string) =
+  ## Deletes the uploaded file at `path` together with its generated
+  ## thumbnails directory `<dir>/thumbs_<filename>` (PocketBase cleanup).
+  if fs.isNil or path.len == 0:
+    return
+  let normalized = path.replace('\\', '/')
+  let slash = normalized.rfind('/')
+  let dir = if slash >= 0: normalized[0 ..< slash] else: ""
+  let filename = if slash >= 0: normalized[slash + 1 .. ^1] else: normalized
+  if filename.len == 0 or filename == "." or filename == "..":
+    return
+  try:
+    fs.delete(path)
+  except CatchableError:
+    discard
+  let thumbsDir = (if dir.len > 0: dir & "/" else: "") & "thumbs_" & filename
+  try:
+    fs.deletePrefix(thumbsDir & "/")
+  except CatchableError:
+    discard

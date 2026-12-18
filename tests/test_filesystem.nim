@@ -94,6 +94,25 @@ suite "filesystem: local storage":
     expect ValueError:
       fs.deletePrefix("")
 
+  test "deleteFileWithThumbs removes file and sibling thumbs directory":
+    let fs = newLocalFileSystem(TestRoot)
+    fs.upload("data", "col/rec/pic.png")
+    fs.upload("thumb1", "col/rec/thumbs_pic.png/100x100_pic.png")
+    fs.upload("thumb2", "col/rec/thumbs_pic.png/50x50t_pic.png")
+    fs.upload("keep", "col/rec/other.png")
+    fs.deleteFileWithThumbs("col/rec/pic.png")
+    check not fs.exists("col/rec/pic.png")
+    check not fs.exists("col/rec/thumbs_pic.png/100x100_pic.png")
+    check not fs.exists("col/rec/thumbs_pic.png/50x50t_pic.png")
+    check not dirExists(TestRoot / "col" / "rec" / "thumbs_pic.png")
+    check fs.exists("col/rec/other.png")
+
+    # missing file / empty path are safe no-ops
+    fs.deleteFileWithThumbs("col/rec/missing.png")
+    fs.deleteFileWithThumbs("")
+    let nilFs: FileSystem = nil
+    nilFs.deleteFileWithThumbs("x/y.png")
+
   test "localPath and base FileSystem defaults":
     let fs = newLocalFileSystem(TestRoot)
     check fs.localPath("col/rec/file.txt") == TestRoot / "col" / "rec" / "file.txt"

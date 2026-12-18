@@ -1,7 +1,7 @@
 import std/[unittest, os, json, strutils, options, asyncdispatch,
-            asyncnet, net]
+            asyncnet, net, base64]
 import nimbase/core/[types, app, collections, collections_db, records, tokens,
-                      fields]
+                      fields, filesystem]
 import nimbase/apis/[server, files, middlewares]
 import nimbase/tools/security
 
@@ -33,12 +33,14 @@ proc makeUser(app: App, email = "user@example.com"): Record =
 
 proc makeFileCollection(app: App, name: string, field = "doc",
                         protected = false,
-                        listRule = some(""), viewRule = some("")): Collection =
+                        listRule = some(""), viewRule = some(""),
+                        thumbs: seq[string] = @[]): Collection =
   let c = newCollection(CollectionTypeBase, name)
   c.listRule = listRule
   c.viewRule = viewRule
   var ff = FileField(id: "file_" & field & "_" & name, name: field,
                      maxSelect: 1, protected: protected)
+  ff.thumbs = thumbs
   c.fields.add ff
   saveCollection(app, c)
   c
@@ -63,6 +65,17 @@ proc parseBody(res: Response): JsonNode = parseJson(res.body)
 
 proc fileUrl(c: Collection, rec: Record, stored: string): string =
   "/api/files/" & c.name & "/" & rec.id & "/" & stored
+
+proc pngDimensions(data: string): (int, int) =
+  if data.len < 24 or not data.startsWith("\x89PNG\r\n\x1a\n"):
+    return (0, 0)
+  proc be32(s: string, off: int): int =
+    (ord(s[off]) shl 24) or (ord(s[off + 1]) shl 16) or
+      (ord(s[off + 2]) shl 8) or ord(s[off + 3])
+  (be32(data, 16), be32(data, 20))
+
+const TestPngBase64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 
 suite "files API":
   var app: App
@@ -232,7 +245,7 @@ suite "files API":
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     check res.headers["Content-Disposition"].startsWith("attachment; filename=")
 
-    # thumbs are not supported yet -> original file served
+    # invalid image data -> thumb generation fails and original is served
     var thumbHookName = ""
     app.onFileDownloadRequest.bindFn(proc (e: FileDownloadRequestEvent) =
       thumbHookName = e.servedName
@@ -243,6 +256,74 @@ suite "files API":
     check res.headers["Content-Type"] == "image/png"
     check res.headers["Content-Disposition"].startsWith("inline; filename=")
     check thumbHookName == pngName
+
+  test "thumbnails: generation, cache, fallback and non-image":
+    let c = makeFileCollection(app, "pics", thumbs = @["50x50t"])
+    let pngBytes = decode(TestPngBase64)
+    let (rec, stored) = uploadRecord(app, c, "doc", "pixel.png", pngBytes,
+                                     "image/png")
+    let url = fileUrl(c, rec, stored)
+    var hookName = ""
+    var hookPath = ""
+    app.onFileDownloadRequest.bindFn(proc (e: FileDownloadRequestEvent) =
+      hookName = e.servedName
+      hookPath = e.servedPath
+      e.next())
+
+    let expected100 = c.id & "/" & rec.id & "/thumbs_" & stored &
+                      "/100x100_" & stored
+    check not app.filesystem.exists(expected100)
+
+    # default thumb size 100x100
+    var res = request(app, "GET", url & "?thumb=100x100")
+    check res.status == 200
+    check res.headers["Content-Type"] == "image/png"
+    check res.headers["Content-Disposition"] ==
+      "inline; filename=\"100x100_" & stored & "\""
+    check hookName == "100x100_" & stored
+    check hookPath == expected100
+    check pngDimensions(res.body) == (100, 100)
+    check app.filesystem.exists(expected100)
+    let cached = app.filesystem.read(expected100)
+    check cached == res.body
+
+    # second request is served from the cached thumb
+    res = request(app, "GET", url & "?thumb=100x100")
+    check res.status == 200
+    check res.body == cached
+
+    # field-configured thumb 50x50t
+    let expected50 = c.id & "/" & rec.id & "/thumbs_" & stored &
+                     "/50x50t_" & stored
+    res = request(app, "GET", url & "?thumb=50x50t")
+    check res.status == 200
+    check res.headers["Content-Type"] == "image/png"
+    check res.headers["Content-Disposition"] ==
+      "inline; filename=\"50x50t_" & stored & "\""
+    check hookName == "50x50t_" & stored
+    check hookPath == expected50
+    check pngDimensions(res.body) == (50, 50)
+    check app.filesystem.exists(expected50)
+
+    # unsupported/invalid thumb size -> original file and name
+    res = request(app, "GET", url & "?thumb=999x999")
+    check res.status == 200
+    check res.body == pngBytes
+    check hookName == stored
+    check hookPath == c.id & "/" & rec.id & "/" & stored
+    check res.headers["Content-Disposition"] ==
+      "inline; filename=\"" & stored & "\""
+
+    # non-image file with a valid thumb size -> original file
+    let (txtRec, txtStored) = uploadRecord(app, c, "doc", "note.txt",
+                                           "hello thumb")
+    res = request(app, "GET", fileUrl(c, txtRec, txtStored) & "?thumb=100x100")
+    check res.status == 200
+    check res.body == "hello thumb"
+    check hookName == txtStored
+    check res.headers["Content-Type"] == "text/plain; charset=utf-8"
+    check not app.filesystem.exists(c.id & "/" & txtRec.id & "/thumbs_" &
+                                    txtStored & "/100x100_" & txtStored)
 
   test "large files are served through stream":
     let c = makeFileCollection(app, "big")

@@ -4,13 +4,13 @@
 ## GET  /api/files/{collection}/{recordId}/{filename} - download an uploaded file.
 ##
 ## Protected file fields require `?token=<fileToken>` and a passing ViewRule.
-## Thumbnails are not generated yet: a `?thumb=` request serves the original
-## file (noted here and in the docs).
+## Valid `?thumb=` requests generate/cache thumbnails under
+## `<base>/thumbs_<filename>/<size>_<filename>` (like PocketBase).
 
 import std/[json, strutils, os, asyncdispatch, asyncnet, unicode]
 import ../core/[types, request, collections_db, collections, fields, records,
-                resolver, tokens, filesystem]
-import ../tools/[mime]
+                resolver, tokens, filesystem, logs]
+import ../tools/[mime, thumbs]
 import ./helpers
 import ./middlewares
 
@@ -39,6 +39,10 @@ const FileContentSecurityPolicy* =
   "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; sandbox"
 const FileCacheControl* =
   "max-age=2592000, stale-while-revalidate=86400"
+
+const DefaultThumbSizes* = ["100x100"]
+const ImageContentTypes* = ["image/png", "image/jpg", "image/jpeg",
+                            "image/gif", "image/webp"]
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -189,6 +193,48 @@ proc downloadFile(e: RequestEvent) =
     servedName: filename,
   ))
 
+  # Thumbnail flow (port of PocketBase apis/file.go download).
+  let thumbSize = e.queryParam("thumb")
+  if thumbSize.len > 0 and
+     (thumbSize in DefaultThumbSizes or thumbSize in fileField.thumbs):
+    var originalContent = ""
+    var originalExists = false
+    if not e.app.filesystem.isNil:
+      try:
+        originalContent = e.app.filesystem.read(originalPath)
+        originalExists = true
+      except CatchableError:
+        raise notFoundError()
+    if not originalExists:
+      raise notFoundError()
+
+    let originalContentType = contentTypeFor(filename, originalContent)
+    if originalContentType in ImageContentTypes:
+      let baseFilesPath = collection.id & "/" & record.id
+      event.servedName = thumbSize & "_" & filename
+      event.servedPath = baseFilesPath & "/thumbs_" & filename & "/" &
+                         event.servedName
+
+      var cached = false
+      try:
+        cached = e.app.filesystem.exists(event.servedPath)
+      except CatchableError:
+        cached = false
+
+      if not cached:
+        try:
+          let thumb = createThumb(originalContent, thumbSize,
+                                  originalContentType)
+          e.app.filesystem.upload(thumb.data, event.servedPath)
+        except CatchableError as err:
+          e.app.logWarn(
+            "Fallback to original - failed to create thumb " & event.servedName,
+            %*{"error": err.msg, "original": originalPath,
+               "thumb": event.servedPath})
+          # fallback to the original
+          event.servedName = filename
+          event.servedPath = originalPath
+
   e.app.onFileDownloadRequest.trigger(event,
     proc (ev: FileDownloadRequestEvent) =
       # clickjacking protection is global; allow embedding uploaded files
@@ -212,8 +258,6 @@ proc downloadFile(e: RequestEvent) =
         if parseGoBool(ev.queryParam("download")): "attachment"
         else: "inline"
 
-      # Thumbnails are not implemented yet; ?thumb= falls back to the original
-      # file (mirrors PocketBase's "not supported" fallback behaviour).
       var realDisposition = disposition
       if realDisposition == "inline" and contentType notin InlineServeContentTypes:
         realDisposition = "attachment"
