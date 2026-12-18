@@ -87,13 +87,16 @@ export function formatBucketLabel(value) {
   const date = parseLogDate(value)
   if (!date) return ''
   const month = date.toLocaleString(undefined, { month: 'short' })
-  return `${month} ${pad2(date.getDate())}, ${pad2(date.getHours())}:00`
+  // UTC hour buckets start at :30/:45 local time in half/quarter-hour zones
+  return `${month} ${pad2(date.getDate())}, ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
 }
 
 export function formatAxisLabel(value) {
   const date = parseLogDate(value)
   if (!date) return ''
-  return `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())} ${pad2(date.getHours())}h`
+  const mins = date.getMinutes()
+  const time = mins ? `${pad2(date.getHours())}:${pad2(mins)}` : `${pad2(date.getHours())}h`
+  return `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())} ${time}`
 }
 
 export const LOG_DATA_PRIORITY_KEYS = [
