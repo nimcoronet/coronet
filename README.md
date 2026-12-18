@@ -1,0 +1,107 @@
+# NimBase
+
+A backend in a single file, written in Nim and compatible with [PocketBase](https://pocketbase.io)'s
+REST and realtime API: the official `pocketbase` JS SDK works with it unchanged.
+
+- **SQLite** built into the binary (amalgamation vendored, no system library needed)
+- **Collections** (base, auth, view) with 14 field types, API rules, indexes, and the PocketBase filter language
+- **Auth**: password, OTP, MFA, OAuth2, email verification, password reset, email change, impersonation
+- **Realtime** subscriptions over Server-Sent Events, with the same rule checks as the REST API
+- **Files**: uploads, protected files with file tokens
+- **Batch** transactional requests, **backups** and restore, **cron** jobs, request **logs**
+- **Admin dashboard** (Vite + React + Bootstrap 5) built into the binary at `/_/`
+- Usable as a **standalone server** or as a **Nim library** with your own routes, hooks and jobs
+
+## Quick start
+
+Requirements: Nim 2.4+, and Node 20+ to build the dashboard.
+
+```sh
+nimble install -d          # nimcrypto, regex
+nimble release             # builds ui/dist, then ./nimbase (UI included)
+
+./nimbase superuser upsert admin@example.com 'a-strong-password'
+./nimbase serve            # http://127.0.0.1:8090/_/  and  /api/
+```
+
+Data lives in `./data` (`data.db`, `auxiliary.db`, `storage/`, `backups/`). Change it with `--dir`.
+
+### CLI
+
+```
+nimbase serve [--http=127.0.0.1:8090] [--dir=data] [--origins=*] [--publicDir=public]
+              [--indexFallback] [--dev] [--encryptionEnv=VAR]
+nimbase superuser upsert|create|update EMAIL PASSWORD
+nimbase superuser delete EMAIL
+nimbase migrate up | down [N] | history
+nimbase version
+```
+
+With no superuser yet, `serve` prints a one-time installer URL for creating the first one in the browser.
+
+## Using it from JavaScript
+
+```js
+import PocketBase from 'pocketbase'
+
+const pb = new PocketBase('http://127.0.0.1:8090')
+await pb.collection('users').authWithPassword('alice@example.com', 'secret123')
+const posts = await pb.collection('posts').getList(1, 20, { filter: 'published = true', expand: 'author' })
+pb.collection('posts').subscribe('*', (e) => console.log(e.action, e.record))
+```
+
+## Using it as a Nim library
+
+Put NimBase's `src` on the path (or `requires "nimbase"` once installed), import `nimbase`,
+and add your own code before calling `runCli` (or `serve`):
+
+```nim
+import std/[json, strutils]
+import nimbase
+
+let app = newApp(AppConfig(dataDir: "data"))
+
+# Custom route
+app.onServe.bindFn(proc (e: ServeEvent) =
+  e.router.get("/api/hello/{name}", proc (r: RequestEvent) =
+    r.json(200, %*{"message": "Hello " & r.pathParam("name")}))
+  e.next())
+
+# Record hook, only for the "posts" collection
+app.onRecordCreate.tagged("posts").bindFn(proc (e: RecordEvent) =
+  if e.record.getString("slug").len == 0:
+    e.record.set("slug", %e.record.getString("title").toLowerAscii.replace(" ", "-"))
+  e.next())
+
+# Cron job
+app.cron.add("hello", "*/5 * * * *", proc () = echo "five minutes passed")
+
+app.runCli()   # same commands as the nimbase binary
+```
+
+The full program is in [`examples/custom`](examples/custom/main.nim)
+(`nim c -r examples/custom/main.nim serve`).
+
+Hooks follow PocketBase's model: every handler must call `e.next()` to continue the chain,
+and can change the event or raise an `ApiError` to stop it. Record hooks run in this order:
+`onRecordCreate` → validation → `onRecordCreateExecute` → `onRecordAfterCreateSuccess` (or
+`...Error`). Inside a transaction, the after-success hooks run only once the outermost
+transaction commits.
+
+## Development
+
+```sh
+nimble test                         # all unit test suites (tests/test_*.nim)
+cd ui && npm run dev                # dashboard on :5173 (set VITE_BACKEND_URL to the server)
+node tests/e2e/run.mjs              # JS SDK comparison against a reference PocketBase binary
+```
+
+Docs:
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): runtime model, layout and conventions
+- [`docs/CORE-SPEC.md`](docs/CORE-SPEC.md), [`docs/API-SPEC.md`](docs/API-SPEC.md), [`docs/UI-SPEC.md`](docs/UI-SPEC.md): module contracts
+- [`docs/DECISIONS.md`](docs/DECISIONS.md): design decisions and known gaps
+- [`docs/pocketbase-ref/`](docs/pocketbase-ref): notes on PocketBase's behaviour that NimBase follows
+
+## Not implemented yet
+
+S3 storage, image thumbnails, and the JS hooks VM (`pb_hooks`). See `docs/DECISIONS.md` for the full list.
