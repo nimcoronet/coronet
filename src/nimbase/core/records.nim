@@ -807,7 +807,9 @@ proc deleteStorageFile(app: App, r: Record, filename: string) =
     discard
 
 proc performSaveExecute(app: App, rec: Record, isCreate: bool,
-                        filesToDelete: var seq[string], didWrite: var bool) =
+                        filesToDelete: var seq[string],
+                        uploadedKeys: var seq[string],
+                        didWrite: var bool) =
   if rec.isNil or rec.collection.isNil:
     raise newException(ValueError, "invalid record")
   let c = rec.collection
@@ -896,7 +898,9 @@ proc performSaveExecute(app: App, rec: Record, isCreate: bool,
         toDelete.add n
   filesToDelete = toDelete
 
-  var uploadedKeys: seq[string]
+  # `var` params cannot be captured by closures, so upload keys are gathered
+  # in a local seq and merged into the `uploadedKeys` param on success.
+  var uploaded: seq[string]
   try:
     app.db.transaction(proc () =
       # Upload pending new files first.
@@ -913,7 +917,7 @@ proc performSaveExecute(app: App, rec: Record, isCreate: bool,
         for u in uploads:
           let key = recordFileKey(rec, u.filename)
           app.filesystem.upload(u.content, key)
-          uploadedKeys.add key
+          uploaded.add key
 
       if isCreate:
         var cols: seq[string]
@@ -951,8 +955,9 @@ proc performSaveExecute(app: App, rec: Record, isCreate: bool,
           discard app.db.exec(sql, params)
     )
     didWrite = true
+    uploadedKeys = uploaded
   except DbError as de:
-    for key in uploadedKeys:
+    for key in uploaded:
       try: app.filesystem.delete(key)
       except CatchableError: discard
     let norm = normalizeUniqueIndexError(de, c)
@@ -960,7 +965,7 @@ proc performSaveExecute(app: App, rec: Record, isCreate: bool,
       raise norm
     raise de
   except CatchableError as e:
-    for key in uploadedKeys:
+    for key in uploaded:
       try: app.filesystem.delete(key)
       except CatchableError: discard
     raise e
@@ -1004,6 +1009,7 @@ proc saveRecord*(app: App, r: Record, validate = true,
   var saveErr: ref CatchableError = nil
   var didWrite = false
   var filesToDelete: seq[string]
+  var uploadedKeys: seq[string]
 
   try:
     if isCreate:
@@ -1018,7 +1024,7 @@ proc saveRecord*(app: App, r: Record, validate = true,
         fireHook(a.onRecordCreateExecute, exEv, proc (e2: RecordEvent) =
           if not e2.record.isNil: current = e2.record
           let a2 = if e2.app.isNil: a else: e2.app
-          performSaveExecute(a2, current, true, filesToDelete, didWrite)
+          performSaveExecute(a2, current, true, filesToDelete, uploadedKeys, didWrite)
         )
       )
     else:
@@ -1033,7 +1039,7 @@ proc saveRecord*(app: App, r: Record, validate = true,
         fireHook(a.onRecordUpdateExecute, exEv, proc (e2: RecordEvent) =
           if not e2.record.isNil: current = e2.record
           let a2 = if e2.app.isNil: a else: e2.app
-          performSaveExecute(a2, current, false, filesToDelete, didWrite)
+          performSaveExecute(a2, current, false, filesToDelete, uploadedKeys, didWrite)
         )
       )
   except CatchableError as e:
@@ -1058,15 +1064,45 @@ proc saveRecord*(app: App, r: Record, validate = true,
     current.passwordChanged = false
     current.newFiles.clear()
     current.deletedFiles.clear()
-    for name in filesToDelete:
-      deleteStorageFile(app, current, name)
 
-  if isCreate:
-    fireHook(app.onRecordAfterCreateSuccess,
-             RecordEvent(app: app, record: current, requestInfo: requestInfo))
-  else:
-    fireHook(app.onRecordAfterUpdateSuccess,
-             RecordEvent(app: app, record: current, requestInfo: requestInfo))
+  # The after-success hooks (or, when the outermost transaction rolls back,
+  # the after-error hooks) and the deletion of the replaced/old storage files
+  # run only once the OUTERMOST transaction completes, like PocketBase's
+  # TxInfo.OnComplete. Outside a transaction `onTxComplete` runs immediately.
+  let recFinal = current
+  let isCreateFinal = isCreate
+  let toDelete = filesToDelete
+  let uploads = uploadedKeys
+  app.db.onTxComplete(proc (committed: bool) =
+    if committed:
+      for name in toDelete:
+        deleteStorageFile(app, recFinal, name)
+      if isCreateFinal:
+        fireHook(app.onRecordAfterCreateSuccess,
+                 RecordEvent(app: app, record: recFinal, requestInfo: requestInfo))
+      else:
+        fireHook(app.onRecordAfterUpdateSuccess,
+                 RecordEvent(app: app, record: recFinal, requestInfo: requestInfo))
+    else:
+      # The enclosing transaction was rolled back: the record changes were
+      # undone, so cleanup the freshly uploaded files and fire the
+      # after-error hooks instead of the success ones.
+      if not app.filesystem.isNil:
+        for key in uploads:
+          try:
+            app.filesystem.delete(key)
+          except CatchableError:
+            discard
+      if isCreateFinal:
+        recFinal.isNew = true
+      let errEv = RecordErrorEvent(app: app, record: recFinal,
+                                   requestInfo: requestInfo,
+                                   error: cast[ref Exception](newException(
+                                     ValueError, "the transaction was rolled back")))
+      if isCreateFinal:
+        fireErrorHook(app.onRecordAfterCreateError, errEv)
+      else:
+        fireErrorHook(app.onRecordAfterUpdateError, errEv))
 
 # ---------------------------------------------------------------------------
 # Delete + cascade
@@ -1202,9 +1238,21 @@ proc deleteRecord*(app: App, r: Record, requestInfo: RequestInfo = nil) =
     fireErrorHook(app.onRecordAfterDeleteError, errEv)
     raise delErr
 
-  deleteRecordFiles(app, current)
-  fireHook(app.onRecordAfterDeleteSuccess,
-           RecordEvent(app: app, record: current, requestInfo: requestInfo))
+  # The storage files removal and the after-success hook run only once the
+  # OUTERMOST transaction completes (on rollback the after-error hook fires
+  # instead and the files are kept, since the record itself is restored).
+  let recFinal = current
+  app.db.onTxComplete(proc (committed: bool) =
+    if committed:
+      deleteRecordFiles(app, recFinal)
+      fireHook(app.onRecordAfterDeleteSuccess,
+               RecordEvent(app: app, record: recFinal, requestInfo: requestInfo))
+    else:
+      let errEv = RecordErrorEvent(app: app, record: recFinal,
+                                   requestInfo: requestInfo,
+                                   error: cast[ref Exception](newException(
+                                     ValueError, "the transaction was rolled back")))
+      fireErrorHook(app.onRecordAfterDeleteError, errEv))
 
 proc truncateCollection*(app: App, c: Collection) =
   ## Deletes all records of a collection through `deleteRecord` so cascades

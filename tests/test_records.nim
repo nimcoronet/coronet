@@ -1116,3 +1116,223 @@ suite "records: finders and count":
     check countRecords(app, c, "\"views\" >= 2") == 3
     check countRecords(app, c, "\"title\" = :t", @[("t", dbValue("T3"))]) == 1
     check countRecords(app, c, "WHERE \"views\" < 2") == 2
+
+suite "records: deferred hooks in transactions":
+  # PocketBase defers OnRecordAfterCreate/Update/DeleteSuccess (and fires the
+  # After*Error variants instead on rollback) until the OUTERMOST transaction
+  # completes (see core/db_tx.go TxInfo.OnComplete).
+  type LogSeq = ref seq[string]
+
+  proc hookLog(app: App, log: LogSeq) =
+    discard app.onRecordAfterCreateSuccess.bindFn(proc (e: RecordEvent) =
+      log[].add "createSuccess:" & e.record.getString("title")
+      e.next())
+    discard app.onRecordAfterCreateError.bindFn(proc (e: RecordErrorEvent) =
+      log[].add "createError:" & e.record.getString("title")
+      e.next())
+    discard app.onRecordAfterUpdateSuccess.bindFn(proc (e: RecordEvent) =
+      log[].add "updateSuccess:" & e.record.getString("title")
+      e.next())
+    discard app.onRecordAfterUpdateError.bindFn(proc (e: RecordErrorEvent) =
+      log[].add "updateError:" & e.record.getString("title")
+      e.next())
+    discard app.onRecordAfterDeleteSuccess.bindFn(proc (e: RecordEvent) =
+      log[].add "deleteSuccess:" & e.record.getString("title")
+      e.next())
+    discard app.onRecordAfterDeleteError.bindFn(proc (e: RecordErrorEvent) =
+      log[].add "deleteError:" & e.record.getString("title")
+      e.next())
+
+  test "save outside a transaction fires after-success immediately":
+    let app = makeApp()
+    defer: close(app.db)
+    setupPosts(app)
+    let c = app.collectionsById["posts_col_id"]
+    let log = new(seq[string])
+    hookLog(app, log)
+    let r = newRecord(c)
+    r.set("title", %"solo")
+    saveRecord(app, r)
+    check log[] == @["createSuccess:solo"]
+    check not app.db.inTransaction
+
+  test "saves inside a transaction defer after-success hooks until commit":
+    let app = makeApp()
+    defer: close(app.db)
+    setupPosts(app)
+    let c = app.collectionsById["posts_col_id"]
+    let log = new(seq[string])
+    hookLog(app, log)
+    var ids: seq[string]
+    app.db.transaction(proc () =
+      for i in 1..3:
+        let r = newRecord(c)
+        r.set("title", %("tx" & $i))
+        saveRecord(app, r)
+        ids.add r.id
+      # nothing fired yet
+      check log[].len == 0
+      # records are visible inside the tx
+      check countRecords(app, c) == 3
+    )
+    # hooks fired after the COMMIT, in save order
+    check log[] == @["createSuccess:tx1", "createSuccess:tx2", "createSuccess:tx3"]
+    check not app.db.inTransaction
+    check findRecordById(app, "posts", ids[0]) != nil
+
+  test "outer rollback fires after-error hooks instead and skips file deletion":
+    let app = makeApp()
+    defer: close(app.db)
+    registerCollection(app, makePostsCollection(), PostsSql)
+    let c = app.collectionsById["posts_col_id"]
+    c.fields.add FileField(id: "file_upload", name: "upload", maxSelect: 1)
+    discard app.db.exec("ALTER TABLE posts ADD COLUMN upload TEXT DEFAULT '' NOT NULL")
+    let log = new(seq[string])
+    hookLog(app, log)
+
+    proc fileKey(colId, recId, name: string): string =
+      colId & "/" & recId & "/" & name
+
+    # a committed record with an old file, updated (replacing the file)
+    # inside a transaction that rolls back: the old file must survive
+    let kept = newRecord(c)
+    kept.set("title", %"kept")
+    kept.addNewFiles("upload", @[UploadedFile(fieldName: "upload",
+      filename: "old.png", content: "OLD")])
+    saveRecord(app, kept)
+    let keptId = kept.id
+    let oldFile = kept.getStrings("upload")[0]
+    let oldKey = fileKey(c.id, keptId, oldFile)
+    check app.filesystem.exists(oldKey)
+    log[].setLen(0)
+
+    var newFileKey = ""
+    var doomedId = ""
+    var doomedFileKey = ""
+    try:
+      app.db.transaction(proc () =
+        # replace the committed file (old file deletion is deferred)
+        kept.addNewFiles("upload", @[UploadedFile(fieldName: "upload",
+          filename: "new.png", content: "NEW")], "replace")
+        saveRecord(app, kept)
+        let newFile = kept.getStrings("upload")[0]
+        newFileKey = fileKey(c.id, keptId, newFile)
+        check app.filesystem.exists(newFileKey)
+        check app.filesystem.exists(oldKey)
+
+        # a record created inside the doomed transaction with an upload
+        let doomed = newRecord(c)
+        doomed.set("title", %"doomed")
+        doomed.addNewFiles("upload", @[UploadedFile(fieldName: "upload",
+          filename: "doomed.png", content: "DOOMED")])
+        saveRecord(app, doomed)
+        doomedId = doomed.id
+        doomedFileKey = fileKey(c.id, doomedId, doomed.getStrings("upload")[0])
+        check app.filesystem.exists(doomedFileKey)
+
+        # nothing fired yet
+        check log[].len == 0
+        raise newException(ValueError, "rollback please")
+      )
+    except ValueError:
+      discard
+
+    # after-success hooks turned into after-error ones (in save order)
+    check log[] == @["updateError:kept", "createError:doomed"]
+    # the update was rolled back: the old file is untouched, the new
+    # upload was cleaned up
+    check findRecordById(app, "posts", keptId).getStrings("upload") == @[oldFile]
+    check app.filesystem.exists(oldKey)
+    check not app.filesystem.exists(newFileKey)
+    # the rolled back create lost both its row and its upload
+    check findRecordById(app, "posts", doomedId).isNil
+    check not app.filesystem.exists(doomedFileKey)
+
+
+  test "delete inside a transaction defers file cleanup and hooks until commit":
+    let app = makeApp()
+    defer: close(app.db)
+    registerCollection(app, makePostsCollection(), PostsSql)
+    let c = app.collectionsById["posts_col_id"]
+    c.fields.add FileField(id: "file_upload", name: "upload", maxSelect: 1)
+    discard app.db.exec("ALTER TABLE posts ADD COLUMN upload TEXT DEFAULT '' NOT NULL")
+    let log = new(seq[string])
+    hookLog(app, log)
+
+    let r = newRecord(c)
+    r.set("title", %"todelete")
+    r.addNewFiles("upload", @[UploadedFile(fieldName: "upload",
+      filename: "f.png", content: "F")])
+    saveRecord(app, r)
+    let key = recordFileKey(r, r.getStrings("upload")[0])
+    let rid = r.id
+    log[].setLen(0)
+
+    var sawDeletedInsideTx = false
+    app.db.transaction(proc () =
+      deleteRecord(app, r)
+      sawDeletedInsideTx = true
+      # record gone from the db, but files + hooks are still pending
+      check findRecordById(app, "posts", rid).isNil
+      check log[].len == 0
+      check app.filesystem.exists(key)
+    )
+    check sawDeletedInsideTx
+    check log[] == @["deleteSuccess:todelete"]
+    check not app.filesystem.exists(key)
+
+    # rollback keeps the record and its files
+    let r2 = newRecord(c)
+    r2.set("title", %"rollbackme")
+    r2.addNewFiles("upload", @[UploadedFile(fieldName: "upload",
+      filename: "g.png", content: "G")])
+    saveRecord(app, r2)
+    let key2 = recordFileKey(r2, r2.getStrings("upload")[0])
+    let rid2 = r2.id
+    log[].setLen(0)
+    try:
+      app.db.transaction(proc () =
+        deleteRecord(app, r2)
+        raise newException(ValueError, "nope")
+      )
+    except ValueError:
+      discard
+    check log[] == @["deleteError:rollbackme"]
+    check findRecordById(app, "posts", rid2) != nil
+    check app.filesystem.exists(key2)
+
+  test "nested savepoint rollback fails only the inner save's hooks":
+    let app = makeApp()
+    defer: close(app.db)
+    setupPosts(app)
+    let c = app.collectionsById["posts_col_id"]
+    let log = new(seq[string])
+    hookLog(app, log)
+
+    var outerId = ""
+    app.db.transaction(proc () =
+      # outer save: should succeed when the outer tx commits
+      let outer = newRecord(c)
+      outer.set("title", %"outer")
+      saveRecord(app, outer)
+      outerId = outer.id
+
+      # inner save inside a savepoint that gets rolled back
+      var innerDropped = false
+      try:
+        app.db.transaction(proc () =
+          let inner = newRecord(c)
+          inner.set("title", %"inner")
+          saveRecord(app, inner)
+          raise newException(ValueError, "inner boom")
+        )
+      except ValueError:
+        innerDropped = true
+      check innerDropped
+      # the inner save rolled back -> its error hook fired, the outer's
+      # success hook is still pending
+      check log[] == @["createError:inner"]
+      check findRecordById(app, "posts", outerId) != nil
+    )
+    check log[] == @["createError:inner", "createSuccess:outer"]
+    check findRecordById(app, "posts", outerId) != nil

@@ -4,7 +4,7 @@
 ## statement cache, nested transactions via savepoints, online backup and
 ## small convenience helpers used by the rest of NimBase.
 
-import std/[tables, options, json, base64, os, strutils]
+import std/[tables, options, json, base64, os, strutils, syncio]
 import ./sqlite3_ffi
 
 type
@@ -21,12 +21,18 @@ type
   Row* = object
     cols*: seq[string]            # column names (same order as vals)
     vals*: seq[DbValue]
+  TxCompleteCb* = proc (committed: bool) {.closure.}
+    ## Completion callback registered with `onTxComplete`.
   DbConn* = ref object            # owns the sqlite3 handle + prepared statement cache
     db: PSqlite3
     stmts: Table[string, PStmt]
     stmtOrder: seq[string]
     txDepth: int
     closed: bool
+    # One callback frame per open transaction nesting level (index 0 = the
+    # outermost transaction, 1 = the first savepoint, ...). Callbacks
+    # registered while at depth N are appended to txFrames[N-1].
+    txFrames: seq[seq[TxCompleteCb]]
   Params* = seq[(string, DbValue)]   # named params, names WITHOUT the leading ':'
 
 const DefaultPragmas* = [ "journal_mode = WAL", "synchronous = NORMAL",
@@ -555,6 +561,55 @@ proc inTransaction*(db: DbConn): bool =
 # Transactions
 # ---------------------------------------------------------------------------
 
+proc logTxCallbackError(e: ref CatchableError) =
+  try:
+    stderr.writeLine("[nimbase] transaction completion callback failed: ",
+      e.msg, "\n", e.getStackTrace())
+  except CatchableError:
+    discard
+
+proc runTxCallbacks(cbs: seq[TxCompleteCb], committed: bool) =
+  ## Runs the callbacks in order; exceptions are caught and logged so that
+  ## one failing callback cannot prevent the remaining ones from running.
+  for cb in cbs:
+    if cb == nil:
+      continue
+    try:
+      cb(committed)
+    except CatchableError as e:
+      logTxCallbackError(e)
+
+proc runAllTxCallbacks(db: DbConn, committed: bool) =
+  ## Runs (and clears) every pending completion frame, outermost first.
+  if db.txFrames.len == 0:
+    return
+  var frames: seq[seq[TxCompleteCb]] = @[]
+  swap(frames, db.txFrames)
+  for frame in frames:
+    runTxCallbacks(frame, committed)
+
+proc onTxComplete*(db: DbConn, cb: TxCompleteCb) =
+  ## Registers a callback that runs once the OUTERMOST `transaction` finishes.
+  ##
+  ## * Outside a transaction the callback runs immediately with `true`.
+  ## * Inside a transaction it is queued and runs - in registration order -
+  ##   after the outermost COMMIT (with `true`) or ROLLBACK (with `false`).
+  ## * Callbacks registered inside a nested (savepoint) transaction that gets
+  ##   rolled back run with `false` as soon as that savepoint is rolled back,
+  ##   and only the callbacks from that savepoint are affected; when the
+  ##   savepoint is released, its callbacks are merged into the parent frame.
+  ##
+  ## Exceptions raised by a callback are caught and logged to stderr.
+  checkOpen(db)
+  if cb == nil:
+    return
+  if db.txDepth == 0:
+    runTxCallbacks(@[cb], true)
+  else:
+    while db.txFrames.len < db.txDepth:
+      db.txFrames.add @[]
+    db.txFrames[db.txDepth - 1].add cb
+
 proc transaction*(db: DbConn, body: proc ()) =
   checkOpen(db)
   if db.txDepth == 0:
@@ -569,19 +624,30 @@ proc transaction*(db: DbConn, body: proc ()) =
         db.execScript("ROLLBACK")
       except CatchableError:
         discard
+      db.txDepth = 0
+      runAllTxCallbacks(db, false)
       if not saved.isNil:
         raise saved
       raise
     finally:
       db.txDepth = 0
+    runAllTxCallbacks(db, true)
   else:
     let depth = db.txDepth
     let sp = "sp" & $depth
     db.execScript("SAVEPOINT " & sp)
     db.txDepth = depth + 1
+    while db.txFrames.len < db.txDepth:
+      db.txFrames.add @[]
     try:
       body()
       db.execScript("RELEASE " & sp)
+      # The savepoint's writes become part of the parent transaction:
+      # merge its callbacks into the parent frame (keeps global run order).
+      let inner = db.txFrames[depth]
+      db.txFrames[depth] = @[]
+      if inner.len > 0:
+        db.txFrames[depth - 1].add inner
     except:
       let saved = getCurrentException()
       try:
@@ -592,6 +658,12 @@ proc transaction*(db: DbConn, body: proc ()) =
         db.execScript("RELEASE " & sp)
       except CatchableError:
         discard
+      # The savepoint was rolled back: fail ONLY the callbacks that were
+      # registered inside it; the parent transaction keeps going.
+      let inner = db.txFrames[depth]
+      db.txFrames[depth] = @[]
+      db.txDepth = depth
+      runTxCallbacks(inner, false)
       if not saved.isNil:
         raise saved
       raise

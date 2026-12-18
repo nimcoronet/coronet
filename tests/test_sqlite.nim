@@ -266,6 +266,99 @@ suite "sqlite":
     check not db.inTransaction
     check db.scalar("SELECT COUNT(*) FROM uq").getInt == 1
 
+  test "onTxComplete outside a transaction runs immediately":
+    let db = openDb(":memory:")
+    defer: close(db)
+    var calls: seq[bool]
+    db.onTxComplete(proc (committed: bool) = calls.add committed)
+    check calls == @[true]
+
+    # callback exceptions are swallowed (logged), not propagated
+    var secondRan = false
+    db.onTxComplete(proc (committed: bool) =
+      raise newException(ValueError, "boom"))
+    db.onTxComplete(proc (committed: bool) = secondRan = true)
+    check secondRan
+
+  test "onTxComplete deferred until the outermost commit, in order":
+    let db = openDb(":memory:")
+    defer: close(db)
+    db.execScript("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);")
+    var order: seq[string]
+    db.onTxComplete(proc (committed: bool) = order.add "before")
+    db.transaction(proc () =
+      db.onTxComplete(proc (committed: bool) = order.add "outer")
+      db.transaction(proc () =
+        db.onTxComplete(proc (committed: bool) = order.add "savepoint"))
+      db.onTxComplete(proc (committed: bool) = order.add "after-savepoint")
+      discard db.exec("INSERT INTO t (id, v) VALUES (?, ?)", dbValue(1), dbValue("a"))
+    )
+    check order == @["before", "outer", "savepoint", "after-savepoint"]
+    # ("before" was registered outside the transaction, so it ran immediately)
+    check db.scalar("SELECT COUNT(*) FROM t").getInt == 1
+
+  test "onTxComplete runs with false when the outermost transaction rolls back":
+    let db = openDb(":memory:")
+    defer: close(db)
+    var outcomes: seq[bool]
+    var sawRollback = false
+    try:
+      db.transaction(proc () =
+        db.onTxComplete(proc (committed: bool) = outcomes.add committed)
+        db.transaction(proc () =
+          db.onTxComplete(proc (committed: bool) = outcomes.add committed))
+        raise newException(ValueError, "outer boom")
+      )
+    except ValueError:
+      sawRollback = true
+    check sawRollback
+    check outcomes == @[false, false]
+
+  test "nested savepoint rollback fails only its own callbacks":
+    let db = openDb(":memory:")
+    defer: close(db)
+    db.execScript("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);")
+    var log: seq[string]
+    db.transaction(proc () =
+      db.onTxComplete(proc (committed: bool) =
+        log.add "outer:" & (if committed: "ok" else: "fail"))
+      discard db.exec("INSERT INTO t (id, v) VALUES (?, ?)", dbValue(1), dbValue("kept"))
+      var caught = false
+      try:
+        db.transaction(proc () =
+          db.onTxComplete(proc (committed: bool) =
+            log.add "inner:" & (if committed: "ok" else: "fail"))
+          discard db.exec("INSERT INTO t (id, v) VALUES (?, ?)", dbValue(2), dbValue("dropped"))
+          raise newException(ValueError, "inner boom")
+        )
+      except ValueError:
+        caught = true
+      check caught
+      # inner write rolled back, outer write still pending
+      check db.scalar("SELECT COUNT(*) FROM t WHERE id = 2").getInt == 0
+      db.onTxComplete(proc (committed: bool) =
+        log.add "late:" & (if committed: "ok" else: "fail"))
+    )
+    # outer transaction committed: inner callback failed, outer ones succeeded
+    check log == @["inner:fail", "outer:ok", "late:ok"]
+    check db.scalar("SELECT COUNT(*) FROM t").getInt == 1
+
+  test "onTxComplete callbacks may open new transactions":
+    let db = openDb(":memory:")
+    defer: close(db)
+    db.execScript("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT);")
+    var ran = false
+    db.transaction(proc () =
+      discard db.exec("INSERT INTO t (id, v) VALUES (?, ?)", dbValue(1), dbValue("a"))
+      db.onTxComplete(proc (committed: bool) =
+        ran = true
+        db.transaction(proc () =
+          discard db.exec("INSERT INTO t (id, v) VALUES (?, ?)", dbValue(2), dbValue("b")))
+        ))
+    check ran
+    check db.scalar("SELECT COUNT(*) FROM t").getInt == 2
+    check not db.inTransaction
+
   test "prepared statement cache reuse, eviction and clearing":
     let db = openDb(":memory:")
     check db.stmtCacheSize == 0

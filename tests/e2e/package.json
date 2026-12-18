@@ -1,0 +1,10 @@
+{
+  "name": "nimbase-e2e",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Differential end-to-end tests for NimBase against reference PocketBase",
+  "dependencies": {
+    "pocketbase": "^0.26.0"
+  }
+}
