@@ -8,6 +8,7 @@ import ../tools/[security, datetime, fexpr, dbindex, inflector]
 import types
 import fields
 import tablesync
+import resolver
 
 export types
 
@@ -81,9 +82,9 @@ const
                      "resetPasswordTemplate", "confirmEmailChangeTemplate"]
   KnownOAuth2Providers = [
     "apple", "bitbucket", "box", "discord", "facebook", "gitea", "gitee",
-    "github", "gitlab", "google", "instagram", "kakao", "lark", "linear",
+    "github", "gitlab", "google", "instagram2", "kakao", "lark", "linear",
     "livechat", "mailcow", "microsoft", "monday", "notion", "oidc", "oidc2",
-    "oidc3", "okta", "patreon", "planningcenter", "spotify", "strava",
+    "oidc3", "patreon", "planningcenter", "spotify", "strava",
     "trakt", "twitch", "twitter", "vk", "wakatime", "yandex"
   ]
 
@@ -1015,50 +1016,15 @@ proc dbHasTable(app: App, tableName: string): bool =
 
 proc validateRuleExpr(app: App, c: Collection, rule: string): JsonNode =
   if rule.len == 0: return nil
-  var groups: seq[ExprGroup]
+  # Mirror PocketBase `collectionValidator.checkRule`: resolve the whole rule
+  # with a record field resolver using an empty RequestInfo and hidden fields
+  # allowed. This validates field paths, @request/@collection paths, modifiers
+  # and function names/arities at collection save time.
   try:
-    groups = fexpr.parse(rule)
+    discard buildRuleFilter(app, c, rule, RequestInfo())
   except ValueError as e:
-    return fieldError("validation_invalid_rule", sentenize("Invalid rule. Raw error: " & e.msg))
-
-  proc validFieldName(name: string): bool =
-    if name.len == 0: return false
-    if name[0] == '@': return true
-    if name in ["true", "false", "null"]: return true
-    if name in ["collectionId", "collectionName", "expand", "id"]: return true
-    let first = name.split('.')[0]
-    if first in ["collectionId", "collectionName", "expand", "id"]: return true
-    for f in c.fields:
-      if f.name.toLowerAscii == first.toLowerAscii:
-        return true
-    false
-
-  proc validateToken(tok: Token): string =
-    if tok.kind == tkIdentifier:
-      if not validFieldName(tok.literal):
-        return "unknown field \"" & tok.literal & "\""
-    elif tok.kind == tkFunction:
-      for a in tok.args:
-        if a.kind == tkIdentifier and a.literal.len > 0 and a.literal[0] != '@':
-          if not validFieldName(a.literal):
-            return "unknown field \"" & a.literal & "\""
-    return ""
-
-  proc walk(gs: seq[ExprGroup]): string =
-    for g in gs:
-      if g.kind == ekGroup:
-        let err = walk(g.items)
-        if err.len > 0: return err
-      else:
-        var err = validateToken(g.left)
-        if err.len > 0: return err
-        err = validateToken(g.right)
-        if err.len > 0: return err
-    ""
-
-  let err = walk(groups)
-  if err.len > 0:
-    return fieldError("validation_invalid_rule", sentenize("Invalid rule. Raw error: " & err))
+    return fieldError("validation_invalid_rule",
+      sentenize("Invalid rule. Raw error: " & e.msg))
   nil
 
 proc optChanged(newOpt, oldOpt: Option[string]): bool =

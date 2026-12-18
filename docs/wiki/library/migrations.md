@@ -78,9 +78,10 @@ proc revertMigrations*(app: App, count = 1): seq[string]
   (errors roll back and propagate), then the `_migrations` row is deleted. The file
   name is added to the result.
 - **Important:** despite the source comment saying "that have a down proc", the code
-  does **not** skip migrations with `down = nil`. Such a migration is still removed
-  from `_migrations` (with no schema/data changes), so it would be re-applied on the
-  next `runMigrations`.
+  does **not** skip migrations with `down = nil`, matching PocketBase `MigrationsRunner.Down`
+  (which ignores an empty `Down` action but still saves the reverted migration entry).
+  Such a migration is still removed from `_migrations` (with no schema/data changes),
+  so it would be re-applied on the next `runMigrations`.
 - Migrations recorded in `_migrations` but no longer registered in the running
   program are ignored by `revertMigrations` (it only iterates registered migrations).
 

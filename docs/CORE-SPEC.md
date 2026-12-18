@@ -184,7 +184,7 @@ proc saveCollection*(app: App, c: Collection)
    # -> onCollectionCreate/Update(final= transaction{ upsert row, create/sync table } + cache update)
    # -> onCollectionAfterCreateSuccess/AfterUpdateSuccess. Sets created/updated.
    # Renaming a collection / changing relation targets must keep other collections consistent (ref 03).
-proc deleteCollection*(app: App, c: Collection)       # refuses system collections and ones referenced by relations (ValidationError like PB)
+proc deleteCollection*(app: App, c: Collection)       # refuses system collections and ones referenced by relations (plain ValueError like PB, not ValidationError)
 proc truncateCollection*(app: App, c: Collection)     # deletes all records via record delete logic (cascades/files)
 proc importCollections*(app: App, data: JsonNode, deleteMissing: bool)   # ref 03 import semantics
 ```
