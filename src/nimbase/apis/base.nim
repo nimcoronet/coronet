@@ -1,6 +1,8 @@
 ## Route registration, superuser installer and the `serve` entry point.
 
 import std/[asyncdispatch, json, os, strutils, times, options]
+when defined(posix):
+  import std/posix
 import ../core/[types, app, request, records, tokens, logs, collections_db]
 import ../tools/[security, mime, cron]
 import server, admin_ui, middlewares, health, collections, settings, logs as logsApi,
@@ -98,6 +100,25 @@ proc serve*(app: App, cfg = defaultServeConfig()) =
   ## HTTP server forever.
   app.bootstrap()
   registerApiRoutes(app, cfg)
+  # A restart request (e.g. after a backup restore swapped the data dir)
+  # re-executes the current process with the same arguments, like PocketBase.
+  # The re-exec is delayed briefly so the in-flight response is delivered.
+  app.onTerminate.bindFn(proc (e: TerminateEvent) =
+    e.next()
+    if e.isRestart:
+      proc reexec() {.async.} =
+        await sleepAsync(500)
+        when defined(posix):
+          let exe = getAppFilename()
+          var args = @[exe]
+          for i in 1 .. paramCount(): args.add paramStr(i)
+          let argv = allocCStringArray(args)
+          stdout.flushFile()
+          discard execv(exe.cstring, argv)
+          deallocCStringArray(argv)
+          stderr.writeLine("[nimbase] restart failed: ", osErrorMsg(osLastError()))
+        quit(1)
+      asyncCheck reexec())
   let ev = ServeEvent(app: app, router: app.router, address: cfg.httpAddr)
   app.onServe.trigger(ev, proc (e: ServeEvent) =
     let base = "http://" & (if cfg.httpAddr.startsWith(":"): "127.0.0.1" & cfg.httpAddr else: cfg.httpAddr)

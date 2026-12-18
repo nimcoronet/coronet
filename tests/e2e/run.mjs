@@ -1,0 +1,825 @@
+#!/usr/bin/env node
+/**
+ * Differential end-to-end harness for NimBase vs the reference PocketBase.
+ *
+ * Usage:
+ *   node tests/e2e/run.mjs          # reference (8191) vs NimBase (8192)
+ *   node tests/e2e/run.mjs --self   # reference (8191) vs reference (8193)
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import PocketBase, { BaseAuthStore, ClientResponseError } from 'pocketbase';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '../..');
+
+const SELF = process.argv.includes('--self');
+const ONLY = (() => {
+  const arg = process.argv.find((a) => a.startsWith('--only='));
+  return arg ? arg.slice('--only='.length) : null;
+})();
+
+const SUPERUSER_EMAIL = 'admin@example.com';
+const SUPERUSER_PASSWORD = '1234567890';
+
+const REF_BIN = path.join(ROOT, 'tmp/pocketbase-ref');
+const NB_BIN = path.join(ROOT, 'tmp/nimbase-dev');
+const REF_DIR = path.join(ROOT, 'tmp/e2e_ref');
+const NB_DIR = path.join(ROOT, 'tmp/e2e_nb');
+const REF2_DIR = path.join(ROOT, 'tmp/e2e_ref2');
+// PocketBase resolves its default migrations dir to <dataDir>/../pb_migrations.
+// Keep each test run isolated from any stale tmp/pb_migrations.
+const EMPTY_MIGRATIONS_DIR = path.join(ROOT, 'tmp/e2e_empty_migrations');
+const REPORT_PATH = path.join(ROOT, 'tmp/e2e_report.txt');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ---------------------------------------------------------------------------
+// Minimal EventSource polyfill (Node has fetch/streams but no global EventSource)
+// ---------------------------------------------------------------------------
+class MiniEventSource {
+  constructor(url) {
+    this.url = String(url);
+    this.readyState = 0;
+    this.listeners = new Map();
+    this.onopen = null;
+    this.onerror = null;
+    this.onmessage = null;
+    this.lastEventId = '';
+    this._closed = false;
+    this._abort = new AbortController();
+    this._connect();
+  }
+
+  addEventListener(type, listener) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(listener);
+  }
+
+  removeEventListener(type, listener) {
+    const list = this.listeners.get(type);
+    if (!list) return;
+    const idx = list.indexOf(listener);
+    if (idx >= 0) list.splice(idx, 1);
+  }
+
+  close() {
+    this._closed = true;
+    this.readyState = 2;
+    try {
+      this._abort.abort();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async _connect() {
+    try {
+      const res = await fetch(this.url, {
+        headers: { Accept: 'text/event-stream' },
+        signal: this._abort.signal,
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(`EventSource HTTP ${res.status}`);
+      }
+      this.readyState = 1;
+      if (this.onopen) this.onopen({ type: 'open' });
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (!this._closed) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        let idx;
+        while ((idx = buffer.indexOf('\n\n')) >= 0) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          this._dispatchFrame(frame);
+        }
+      }
+      if (!this._closed) this._fail(new Error('EventSource stream ended'));
+    } catch (err) {
+      if (!this._closed) this._fail(err);
+    }
+  }
+
+  _dispatchFrame(frame) {
+    let id = this.lastEventId;
+    let event = 'message';
+    const data = [];
+    for (const line of frame.split('\n')) {
+      if (!line || line.startsWith(':')) continue;
+      const colon = line.indexOf(':');
+      const field = colon < 0 ? line : line.slice(0, colon);
+      let value = colon < 0 ? '' : line.slice(colon + 1);
+      if (value.startsWith(' ')) value = value.slice(1);
+      if (field === 'id') id = value;
+      else if (field === 'event') event = value;
+      else if (field === 'data') data.push(value);
+    }
+    if (!data.length) return;
+    this.lastEventId = id;
+    const evt = { type: event, data: data.join('\n'), lastEventId: id, origin: this.url };
+    const listeners = [...(this.listeners.get(event) || [])];
+    if (event === 'message' && this.onmessage) {
+      try {
+        this.onmessage(evt);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    for (const fn of listeners) {
+      try {
+        fn(evt);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  }
+
+  _fail(err) {
+    this.readyState = 2;
+    const evt = { type: 'error', error: err };
+    if (this.onerror) {
+      try {
+        this.onerror(evt);
+      } catch {
+        /* ignore */
+      }
+    }
+    for (const fn of [...(this.listeners.get('error') || [])]) {
+      try {
+        fn(evt);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+if (typeof globalThis.EventSource === 'undefined') {
+  globalThis.EventSource = MiniEventSource;
+}
+
+// ---------------------------------------------------------------------------
+// Normalization
+// ---------------------------------------------------------------------------
+
+function deepSortAndSanitize(value) {
+  if (Array.isArray(value)) return value.map(deepSortAndSanitize);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      out[key] = deepSortAndSanitize(value[key]);
+    }
+    return out;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null;
+    if (Object.is(value, -0)) return 0;
+    return value;
+  }
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'undefined') return null;
+  return value;
+}
+
+function makeNormalizer() {
+  const maps = {
+    token: new Map(),
+    date: new Map(),
+    file: new Map(),
+    client: new Map(),
+    id: new Map(),
+  };
+  const counters = { token: 0, date: 0, file: 0, client: 0, id: 0 };
+
+  const placeholder = (kind, raw) => {
+    const map = maps[kind];
+    if (map.has(raw)) return map.get(raw);
+    counters[kind] += 1;
+    const tag = `__${kind.toUpperCase()}_${counters[kind]}__`;
+    map.set(raw, tag);
+    return tag;
+  };
+
+  const patterns = [
+    // JWT tokens (auth tokens, file tokens, verification tokens)
+    ['token', /eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g],
+    // PocketBase / ISO dates (UTC, optional milliseconds, optional offset)
+    [
+      'date',
+      /\b\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})?\b/g,
+    ],
+    // Stored upload filenames: <base>_<10 random alnum><ext>
+    ['file', /[A-Za-z0-9][A-Za-z0-9_-]*_[A-Za-z0-9]{10}(?:\.[A-Za-z0-9]{1,20}){1,2}/g],
+    // Realtime client ids (40 random alnum chars)
+    ['client', /(?<![A-Za-z0-9])[A-Za-z0-9]{40}(?![A-Za-z0-9])/g],
+  ];
+
+  const normalizeString = (input) => {
+    let s = input;
+    for (const [kind, re] of patterns) {
+      s = s.replace(re, (match) => placeholder(kind, match));
+    }
+    // Scaffold auth index random suffix (scaffold collection id is empty)
+    s = s.replace(/\b(idx_(?:tokenKey|email)_)([a-z0-9]{10})\b/g, (_m, prefix, suffix) => {
+      return prefix + placeholder('id', `scaffold:${suffix}`);
+    });
+    // View collection cloned field ids: _clone_<4 random chars>
+    s = s.replace(/_clone_[A-Za-z0-9]{4}\b/g, (match) => placeholder('id', match));
+    // Dry-run view temporary collection names: temp_view_<5 random chars>
+    s = s.replace(/\btemp_view_[A-Za-z0-9]{5}\b/g, (match) => placeholder('id', match));
+    // Collection ids (pbc_...)
+    s = s.replace(/pbc_[A-Za-z0-9]+/g, (match) => placeholder('id', match));
+    // UUID-like ids (e.g. some logs/backups)
+    s = s.replace(
+      /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g,
+      (match) => placeholder('id', match),
+    );
+    // Record/log ids (15 lowercase alphanumeric chars)
+    s = s.replace(/(?<![A-Za-z0-9_])[a-z0-9]{15}(?![A-Za-z0-9_])/g, (match) =>
+      placeholder('id', match),
+    );
+    return s;
+  };
+
+  const walk = (value, key) => {
+    if (typeof value === 'string') return normalizeString(value);
+    if (Array.isArray(value)) return value.map((item) => walk(item, key));
+    if (value && typeof value === 'object') {
+      const out = {};
+      for (const k of Object.keys(value)) {
+        if (k === 'execTime' && typeof value[k] === 'number') {
+          out[k] = 0;
+        } else {
+          out[k] = walk(value[k], k);
+        }
+      }
+      return out;
+    }
+    return value;
+  };
+
+  return (result) => {
+    let sanitized;
+    try {
+      sanitized = result === undefined ? null : JSON.parse(JSON.stringify(result));
+    } catch {
+      sanitized = deepSortAndSanitize(result);
+    }
+    sanitized = deepSortAndSanitize(sanitized);
+    return walk(sanitized, '');
+  };
+}
+
+function normalizeResult(result) {
+  return makeNormalizer()(result);
+}
+
+function errorToJson(err) {
+  if (err instanceof ClientResponseError || err?.name?.startsWith?.('ClientResponseError')) {
+    return { status: err.status, response: err.response };
+  }
+  throw err;
+}
+
+// ---------------------------------------------------------------------------
+// Unified diff (minimal LCS line diff)
+// ---------------------------------------------------------------------------
+
+function diffLines(aText, bText) {
+  const a = aText.split('\n');
+  const b = bText.split('\n');
+
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < a.length - prefix &&
+    suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const aMid = a.slice(prefix, a.length - suffix);
+  const bMid = b.slice(prefix, b.length - suffix);
+  const ops = []; // { type: '=', '-', '+', ai, bi, text }
+
+  for (let i = 0; i < prefix; i++) ops.push({ type: '=', ai: i, bi: i, text: a[i] });
+  ops.push(...lcsOps(aMid, bMid, prefix, prefix));
+  for (let i = 0; i < suffix; i++) {
+    ops.push({
+      type: '=',
+      ai: a.length - suffix + i,
+      bi: b.length - suffix + i,
+      text: a[a.length - suffix + i],
+    });
+  }
+
+  // Group into hunks with 3 lines of context.
+  const context = 3;
+  const changed = [];
+  ops.forEach((op, idx) => {
+    if (op.type !== '=') changed.push(idx);
+  });
+  if (!changed.length) return '';
+
+  const ranges = [];
+  for (const idx of changed) {
+    const start = Math.max(0, idx - context);
+    const end = Math.min(ops.length, idx + context + 1);
+    if (ranges.length && start <= ranges[ranges.length - 1][1]) {
+      ranges[ranges.length - 1][1] = Math.max(ranges[ranges.length - 1][1], end);
+    } else {
+      ranges.push([start, end]);
+    }
+  }
+
+  const out = ['--- reference', '+++ candidate'];
+  for (const [start, end] of ranges) {
+    const slice = ops.slice(start, end);
+    let aStart = 1;
+    let bStart = 1;
+    let aCount = 0;
+    let bCount = 0;
+    let seen = false;
+    for (const op of slice) {
+      if (!seen && op.type !== '+') {
+        aStart = op.ai + 1;
+        seen = true;
+        break;
+      }
+    }
+    if (!seen) aStart = (slice.find((o) => o.ai !== undefined)?.ai ?? 0) + 1;
+
+    let firstA = slice.find((op) => op.ai !== undefined);
+    let firstB = slice.find((op) => op.bi !== undefined);
+    aStart = firstA ? firstA.ai + 1 : 0;
+    bStart = firstB ? firstB.bi + 1 : 0;
+    for (const op of slice) {
+      if (op.type === '=') {
+        aCount++;
+        bCount++;
+      } else if (op.type === '-') aCount++;
+      else if (op.type === '+') bCount++;
+    }
+    out.push(`@@ -${aStart},${aCount} +${bStart},${bCount} @@`);
+    for (const op of slice) {
+      out.push(`${op.type}${op.text}`);
+    }
+  }
+  return out.join('\n');
+}
+
+function lcsOps(a, b, aOffset, bOffset) {
+  const n = a.length;
+  const m = b.length;
+  if (!n) return b.map((text, j) => ({ type: '+', bi: bOffset + j, text }));
+  if (!m) return a.map((text, i) => ({ type: '-', ai: aOffset + i, text }));
+
+  // Guard against pathological memory usage; fall back to replace-all.
+  if (n * m > 8_000_000) {
+    return [
+      ...a.map((text, i) => ({ type: '-', ai: aOffset + i, text })),
+      ...b.map((text, j) => ({ type: '+', bi: bOffset + j, text })),
+    ];
+  }
+
+  const dp = new Int32Array((n + 1) * (m + 1));
+  const width = m + 1;
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      if (a[i] === b[j]) {
+        dp[i * width + j] = dp[(i + 1) * width + j + 1] + 1;
+      } else {
+        const down = dp[(i + 1) * width + j];
+        const right = dp[i * width + j + 1];
+        dp[i * width + j] = down >= right ? down : right;
+      }
+    }
+  }
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      ops.push({ type: '=', ai: aOffset + i, bi: bOffset + j, text: a[i] });
+      i++;
+      j++;
+    } else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) {
+      ops.push({ type: '-', ai: aOffset + i, text: a[i] });
+      i++;
+    } else {
+      ops.push({ type: '+', bi: bOffset + j, text: b[j] });
+      j++;
+    }
+  }
+  while (i < n) ops.push({ type: '-', ai: aOffset + i, text: a[i++] });
+  while (j < m) ops.push({ type: '+', bi: bOffset + j, text: b[j++] });
+  return ops;
+}
+
+// ---------------------------------------------------------------------------
+// Server lifecycle
+// ---------------------------------------------------------------------------
+
+const children = [];
+let shuttingDown = false;
+
+function killChildrenSync() {
+  for (const child of children) {
+    if (child && child.exitCode === null && !child.killed) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+async function stopChildren() {
+  const alive = children.filter((c) => c && c.exitCode === null);
+  for (const child of alive) {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      /* ignore */
+    }
+  }
+  const deadline = Date.now() + 2500;
+  while (Date.now() < deadline && children.some((c) => c && c.exitCode === null)) {
+    await sleep(50);
+  }
+  for (const child of children) {
+    if (child && child.exitCode === null) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  await sleep(50);
+}
+
+function prepareDir(dir) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function runUpsert(bin, dir, isNimBase) {
+  const args = isNimBase
+    ? ['superuser', 'upsert', SUPERUSER_EMAIL, SUPERUSER_PASSWORD, `--dir=${dir}`]
+    : ['superuser', 'upsert', SUPERUSER_EMAIL, SUPERUSER_PASSWORD, '--dir', dir];
+  const res = spawnSync(bin, args, { cwd: ROOT, encoding: 'utf8' });
+  if (res.status !== 0) {
+    throw new Error(
+      `superuser upsert failed for ${bin}: exit=${res.status}\nstdout: ${res.stdout}\nstderr: ${res.stderr}`,
+    );
+  }
+}
+
+function startServer(label, bin, isNimBase, port, dir) {
+  const logPath = path.join(ROOT, `tmp/e2e_${label}.log`);
+  const logFd = fs.openSync(logPath, 'w');
+  const args = isNimBase
+    ? ['serve', `--http=127.0.0.1:${port}`, `--dir=${dir}`]
+    : [
+        'serve',
+        '--http',
+        `127.0.0.1:${port}`,
+        '--dir',
+        dir,
+        '--migrationsDir',
+        EMPTY_MIGRATIONS_DIR,
+      ];
+  const child = spawn(bin, args, {
+    cwd: ROOT,
+    stdio: ['ignore', logFd, logFd],
+    env: { ...process.env },
+  });
+  fs.closeSync(logFd);
+  children.push(child);
+  child.on('exit', (code, signal) => {
+    if (!shuttingDown) {
+      // Leave a note; waitForHealth also checks exitCode.
+      child._e2eExit = { code, signal };
+    }
+  });
+  return {
+    label,
+    binary: bin,
+    port,
+    dir,
+    url: `http://127.0.0.1:${port}`,
+    logPath,
+    child,
+  };
+}
+
+async function waitForHealth(server, timeoutMs = 30000) {
+  const start = Date.now();
+  let lastErr = null;
+  while (Date.now() - start < timeoutMs) {
+    if (server.child.exitCode !== null) {
+      let logTail = '';
+      try {
+        logTail = fs.readFileSync(server.logPath, 'utf8').slice(-2000);
+      } catch {
+        /* ignore */
+      }
+      throw new Error(
+        `Server ${server.label} exited early (code=${server.child.exitCode}, signal=${server.child.signalCode})\n${logTail}`,
+      );
+    }
+    try {
+      const res = await fetch(`${server.url}/api/health`);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        if (body && body.code === 200) return;
+      }
+      lastErr = new Error(`health HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    await sleep(100);
+  }
+  let logTail = '';
+  try {
+    logTail = fs.readFileSync(server.logPath, 'utf8').slice(-2000);
+  } catch {
+    /* ignore */
+  }
+  throw new Error(
+    `Timed out waiting for ${server.label} at ${server.url}/api/health: ${lastErr?.message}\n${logTail}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Clients and context
+// ---------------------------------------------------------------------------
+
+function makeClient(baseUrl) {
+  const pb = new PocketBase(baseUrl, new BaseAuthStore());
+  pb.autoCancellation(false);
+  // Ensure separate mutating requests get distinct millisecond timestamps, so
+  // first-seen date normalization is deterministic across fresh servers.
+  pb.beforeSend = async (url, options) => {
+    const method = (options?.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      await sleep(5);
+    }
+    return { url, options };
+  };
+  return pb;
+}
+
+function makeCtx(server) {
+  const ctx = {
+    baseUrl: server.url,
+    superuserEmail: SUPERUSER_EMAIL,
+    superuserPassword: SUPERUSER_PASSWORD,
+    sleep,
+    guest() {
+      return makeClient(server.url);
+    },
+    async newClient() {
+      return makeClient(server.url);
+    },
+    async superuser() {
+      const client = makeClient(server.url);
+      await client.collection('_superusers').authWithPassword(
+        SUPERUSER_EMAIL,
+        SUPERUSER_PASSWORD,
+      );
+      return client;
+    },
+    async capture(fn) {
+      try {
+        return await fn();
+      } catch (err) {
+        return errorToJson(err);
+      }
+    },
+    async waitFor(check, { timeout = 5000, interval = 50 } = {}) {
+      const start = Date.now();
+      let last;
+      while (Date.now() - start < timeout) {
+        last = await check();
+        if (last) return last;
+        await sleep(interval);
+      }
+      throw new Error(`waitFor timed out after ${timeout}ms`);
+    },
+    withTimeout(promise, ms, label = 'operation') {
+      let timer;
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      });
+      return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer));
+    },
+  };
+  return ctx;
+}
+
+// ---------------------------------------------------------------------------
+// Scenario execution
+// ---------------------------------------------------------------------------
+
+async function runOneSide(scenario, server) {
+  const normalized = { ok: false, text: null, error: null, raw: null };
+  let pb;
+  try {
+    pb = makeClient(server.url);
+    await pb.collection('_superusers').authWithPassword(SUPERUSER_EMAIL, SUPERUSER_PASSWORD);
+    const ctx = makeCtx(server);
+    const result = await Promise.race([
+      scenario.run(pb, ctx),
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error(`scenario timed out after ${scenario.timeoutMs || 30000}ms`)),
+          scenario.timeoutMs || 30000,
+        ),
+      ),
+    ]);
+    const sortedSanitized = deepSortAndSanitize(
+      result === undefined ? null : JSON.parse(JSON.stringify(result)),
+    );
+    normalized.raw = sortedSanitized;
+    normalized.text = JSON.stringify(normalizeResult(sortedSanitized), null, 2);
+    normalized.ok = true;
+  } catch (err) {
+    normalized.error = err instanceof Error ? `${err.name}: ${err.message}\n${err.stack || ''}` : String(err);
+  }
+  return normalized;
+}
+
+async function main() {
+  const startedAt = Date.now();
+  const refServerSpec = {
+    label: 'ref',
+    bin: REF_BIN,
+    isNimBase: false,
+    port: 8191,
+    dir: REF_DIR,
+  };
+  const secondSpec = SELF
+    ? { label: 'ref2', bin: REF_BIN, isNimBase: false, port: 8193, dir: REF2_DIR }
+    : { label: 'nb', bin: NB_BIN, isNimBase: true, port: 8192, dir: NB_DIR };
+
+  // Fresh directories and superusers before serving.
+  for (const spec of [refServerSpec, secondSpec]) {
+    prepareDir(spec.dir);
+  }
+  prepareDir(EMPTY_MIGRATIONS_DIR);
+
+  if (!fs.existsSync(REF_BIN)) throw new Error(`Missing reference binary: ${REF_BIN}`);
+  if (!SELF && !fs.existsSync(NB_BIN)) throw new Error(`Missing NimBase binary: ${NB_BIN}`);
+
+  runUpsert(refServerSpec.bin, refServerSpec.dir, refServerSpec.isNimBase);
+  runUpsert(secondSpec.bin, secondSpec.dir, secondSpec.isNimBase);
+
+  const servers = [
+    startServer(refServerSpec.label, refServerSpec.bin, refServerSpec.isNimBase, refServerSpec.port, refServerSpec.dir),
+    startServer(secondSpec.label, secondSpec.bin, secondSpec.isNimBase, secondSpec.port, secondSpec.dir),
+  ];
+  await Promise.all(servers.map((s) => waitForHealth(s)));
+
+  // Load scenarios sorted by filename.
+  const scenariosDir = path.join(__dirname, 'scenarios');
+  const files = fs
+    .readdirSync(scenariosDir)
+    .filter((f) => f.endsWith('.mjs'))
+    .sort();
+  const scenarios = [];
+  for (const file of files) {
+    const mod = await import(pathToFileURL(path.join(scenariosDir, file)).href);
+    if (typeof mod.name !== 'string' || !mod.name) {
+      throw new Error(`Scenario ${file} must export a non-empty string "name"`);
+    }
+    if (typeof mod.run !== 'function') {
+      throw new Error(`Scenario ${file} must export a "run" function`);
+    }
+    if (ONLY && !mod.name.includes(ONLY) && !file.includes(ONLY)) continue;
+    scenarios.push({ ...mod, file });
+  }
+  if (!scenarios.length) throw new Error('No scenarios found');
+
+  const results = [];
+  const compactLines = [];
+  const reportLines = [];
+
+  const serverNames = [servers[0].label, servers[1].label];
+  reportLines.push(`NimBase differential e2e report`);
+  reportLines.push(`mode: ${SELF ? 'self (ref vs ref)' : 'differential (ref vs nimbase)'}`);
+  reportLines.push(
+    `servers: ${servers[0].label}=${servers[0].url} (${REF_BIN}), ${servers[1].label}=${servers[1].url} (${secondSpec.bin})`,
+  );
+  reportLines.push(`scenarios: ${scenarios.length}`);
+  reportLines.push('');
+
+  for (let i = 0; i < scenarios.length; i++) {
+    const scenario = scenarios[i];
+    const idx = String(i + 1).padStart(2, '0');
+    const left = await runOneSide(scenario, servers[0]);
+    const right = await runOneSide(scenario, servers[1]);
+
+    let status;
+    let diff = '';
+    let errorText = '';
+
+    if (!left.ok || !right.ok) {
+      status = 'ERROR';
+      if (!left.ok) errorText += `[${serverNames[0]}] ${left.error}\n`;
+      if (!right.ok) errorText += `[${serverNames[1]}] ${right.error}\n`;
+    } else if (left.text === right.text) {
+      status = 'PASS';
+    } else {
+      status = 'DIFF';
+      diff = diffLines(left.text, right.text);
+    }
+
+    results.push({ scenario, status, diff, errorText, left, right });
+
+    const line = `${status.padEnd(5)} ${idx} ${scenario.name}`;
+    compactLines.push(line);
+    reportLines.push(line);
+    if (status === 'DIFF') {
+      const diffArr = diff.split('\n');
+      const shown = diffArr.slice(0, 40);
+      compactLines.push(...shown.map((l) => `      ${l}`));
+      if (diffArr.length > shown.length) {
+        compactLines.push(`      ... (${diffArr.length - shown.length} more diff lines in report)`);
+      }
+      reportLines.push(diff);
+    } else if (status === 'ERROR') {
+      const errLines = errorText.trimEnd().split('\n').slice(0, 20);
+      compactLines.push(...errLines.map((l) => `      ${l}`));
+      reportLines.push(errorText.trimEnd());
+    }
+    reportLines.push('');
+  }
+
+  const counts = { pass: 0, diff: 0, error: 0 };
+  for (const r of results) counts[r.status.toLowerCase()]++;
+
+  const summary = `${counts.pass} passed, ${counts.diff} diff, ${counts.error} error (${results.length} scenarios)`;
+  const summaryLine = `${SELF ? 'SELF-CHECK' : 'DIFFERENTIAL'} SUMMARY: ${summary}`;
+  compactLines.push('');
+  compactLines.push(summaryLine);
+  reportLines.push('SUMMARY');
+  reportLines.push(summaryLine);
+  reportLines.push(`elapsed: ${((Date.now() - startedAt) / 1000).toFixed(2)}s`);
+
+  fs.writeFileSync(REPORT_PATH, reportLines.join('\n') + '\n', 'utf8');
+  console.log(compactLines.join('\n'));
+  console.log(`Full report: ${path.relative(ROOT, REPORT_PATH)}`);
+
+  return counts;
+}
+
+let exitCode = 0;
+const shutdown = async (code, message) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (message) console.error(message);
+  await stopChildren();
+  process.exit(code);
+};
+
+process.on('exit', () => {
+  shuttingDown = true;
+  killChildrenSync();
+});
+process.on('SIGINT', () => {
+  shutdown(130, '\nInterrupted; stopping servers...');
+});
+process.on('SIGTERM', () => {
+  shutdown(143, '\nTerminated; stopping servers...');
+});
+process.on('uncaughtException', (err) => {
+  shutdown(1, `Uncaught exception: ${err?.stack || err}`);
+});
+process.on('unhandledRejection', (err) => {
+  shutdown(1, `Unhandled rejection: ${err?.stack || err}`);
+});
+
+try {
+  const counts = await main();
+  shuttingDown = true;
+  await stopChildren();
+  if (SELF && (counts.diff > 0 || counts.error > 0)) exitCode = 1;
+} catch (err) {
+  console.error(err?.stack || String(err));
+  shuttingDown = true;
+  await stopChildren();
+  exitCode = 1;
+}
+process.exit(exitCode);
