@@ -338,6 +338,14 @@ proc setAllowedFields*(r: RecordFieldResolver, newAllowedFields: seq[string]) =
   for f in newAllowedFields:
     r.allowedFieldsList.add f
 
+proc isNonFilterable(f: Field): bool =
+  ## Hidden fields, and (NimBase divergence from PocketBase) every password
+  ## field even when not hidden: filtering or sorting on a bcrypt hash would
+  ## let a client recover it character by character (`pin ~ "$2a$10$a%"`).
+  ## Only applies where hidden fields are not allowed (client filter/sort of
+  ## non-superusers); API rules and superusers are unaffected.
+  f.hidden or f of PasswordField
+
 proc allowHiddenFields*(r: RecordFieldResolver): bool =
   r.allowHiddenFieldsFlag
 
@@ -806,7 +814,7 @@ proc processActiveProps(r: Runner): ResolverResult =
 
     let field = collection.getField(prop)
 
-    if field != nil and field.hidden and not r.resolver.allowHiddenFieldsFlag:
+    if field != nil and field.isNonFilterable and not r.resolver.allowHiddenFieldsFlag:
       fail("non-filterable field " & goQuote(prop))
 
     if field != nil and
@@ -997,7 +1005,7 @@ proc finalizeActivePropsProcessing(r: Runner, collection: Collection,
       return ResolverResult(identifier: "NULL")
     fail("unknown field " & goQuote(name))
 
-  if field.hidden and not r.resolver.allowHiddenFieldsFlag:
+  if field.isNonFilterable and not r.resolver.allowHiddenFieldsFlag:
     fail("non-filterable field " & goQuote(name))
 
   let multiVal = isMultiValuer(field)
@@ -1148,7 +1156,10 @@ proc ruleWhere*(app: App, c: Collection, rule: string,
   buildRuleFilter(app, c, rule, requestInfo)
 
 proc recordMatchesRule*(app: App, c: Collection, recordId, rule: string,
-                        requestInfo: RequestInfo): bool =
+                        requestInfo: RequestInfo, allowHiddenFields = true): bool =
+  ## Whether the record matches `rule`. Pass `allowHiddenFields = false` for
+  ## client-supplied filters (e.g. realtime subscription options), so hidden
+  ## and password fields can't be used as an oracle.
   if app.isNil or app.db.isNil or c.isNil:
     return false
   var q = newSelect(quoteIdent(c.name))
@@ -1158,7 +1169,8 @@ proc recordMatchesRule*(app: App, c: Collection, recordId, rule: string,
     " = :" & idParam, @[(idParam, dbValue(recordId))])
 
   if rule.len > 0:
-    let (expr, params, resolver) = buildRuleFilter(app, c, rule, requestInfo)
+    let resolver = newRecordFieldResolver(app, c, requestInfo, allowHiddenFields)
+    let (expr, params) = buildFilterExpr(rule, resolver)
     if expr.len > 0:
       q.andWhere(expr, params)
     resolver.updateQuery(q)

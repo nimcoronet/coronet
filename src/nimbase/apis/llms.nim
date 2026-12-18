@@ -19,7 +19,7 @@
 ## another docs folder; `-d:nimbaseNoDocs` embeds nothing (the route then
 ## answers with a short note).
 
-import std/[os, strutils, json]
+import std/[os, strutils, json, tables, algorithm]
 import ../core/[types, request]
 
 const nimbaseDocsDir {.strdefine.} =
@@ -32,18 +32,18 @@ type DocPage = object
   path: string      ## relative to the docs dir, e.g. "wiki/concepts/fields.md"
   title: string
 
-proc isFence(line: string): bool {.compileTime.} =
+proc isFence(line: string): bool =
   let s = line.strip(trailing = false)
   s.startsWith("```") or s.startsWith("~~~")
 
-proc pageTitle(text, fallback: string): string {.compileTime.} =
+proc pageTitle(text, fallback: string): string =
   var inCode = false
   for line in text.splitLines:
     if line.isFence: inCode = not inCode
     elif not inCode and line.startsWith("# "): return line[2 .. ^1].strip
   fallback
 
-proc resolveLink(fromPath, target: string): string {.compileTime.} =
+proc resolveLink(fromPath, target: string): string =
   ## "wiki/api/records.md" + "../concepts/fields.md#x" -> "docs/wiki/concepts/fields.md#x"
   var t = target
   var frag = ""
@@ -61,7 +61,7 @@ proc resolveLink(fromPath, target: string): string {.compileTime.} =
     else: parts.add seg
   "docs/" & parts.join("/") & frag
 
-proc rewriteLinks(line, fromPath: string): string {.compileTime.} =
+proc rewriteLinks(line, fromPath: string): string =
   ## Rewrites `](relative.md...)` links; absolute URLs and anchors stay.
   result = ""
   var i = 0
@@ -84,7 +84,7 @@ proc rewriteLinks(line, fromPath: string): string {.compileTime.} =
     result.add ')'
     i = k + 1
 
-proc renderPage(text, path: string, level: int): string {.compileTime.} =
+proc renderPage(text, path: string, level: int): string =
   ## The page with its `# Title` as a heading of `level` and the rest of its
   ## headings shifted the same amount (capped at 6), code blocks untouched.
   let shift = level - 1
@@ -106,7 +106,7 @@ proc renderPage(text, path: string, level: int): string {.compileTime.} =
     lines.add(if inCode: line else: line.rewriteLinks(path))
   result = lines.join("\n").strip(leading = false) & "\n"
 
-proc parseHome(text: string): seq[(string, seq[DocPage])] {.compileTime.} =
+proc parseHome(text: string): seq[(string, seq[DocPage])] =
   ## Sections ("## 1. Title") and their linked pages, in order. A section
   ## heading that is itself a link ("## 7. [Contributing](contributing.md)")
   ## becomes a section with that one page.
@@ -133,45 +133,64 @@ proc parseHome(text: string): seq[(string, seq[DocPage])] {.compileTime.} =
       result[^1][1].add DocPage(path: "wiki/" & s[lb + 2 ..< close],
                                 title: s[3 ..< lb])
 
-proc buildLlmText(dir: string): string {.compileTime.} =
+proc collectDocs(dir: string): seq[(string, string)] {.compileTime.} =
+  ## The raw Markdown files, embedded at compile time (cheap: no processing
+  ## in the compile-time VM, so the docs can grow without hitting its limits).
   when defined(nimbaseNoDocs):
-    return ""
+    discard
   else:
-    if not dirExists(dir): return ""
+    if not dirExists(dir): return
+    for sub in ["wiki", "proposals"]:
+      if dirExists(dir / sub):
+        for f in walkDirRec(dir / sub, relative = true):
+          if f.endsWith(".md"):
+            result.add (sub & "/" & f.replace('\\', '/'), staticRead(dir / sub / f))
+    for f in SpecFiles:
+      if fileExists(dir / f): result.add (f, staticRead(dir / f))
+
+const embeddedDocs = collectDocs(nimbaseDocsDir)
+
+proc buildLlmText(docs: openArray[(string, string)]): string =
+  ## Builds the nested document from the embedded files (runs once, at runtime).
+  var files = initTable[string, string]()
+  for (k, v) in docs: files[k] = v
+  if files.len == 0: return ""
+  block:
     var sections: seq[(string, seq[DocPage])]
     var listed: seq[string]
-    if fileExists(dir / "wiki" / "Home.md"):
-      let home = staticRead(dir / "wiki" / "Home.md")
+    if files.hasKey("wiki/Home.md"):
+      let home = files["wiki/Home.md"]
       sections = parseHome(home)
       for sec in mitems(sections):
         var present: seq[DocPage]
         for p in sec[1]:
           listed.add p.path
-          if fileExists(dir / p.path): present.add p
+          if files.hasKey(p.path): present.add p
         sec[1] = present
     # wiki pages that Home.md does not link
     var others: seq[DocPage]
-    if dirExists(dir / "wiki"):
-      var found: seq[string]
-      for f in walkDirRec(dir / "wiki", relative = true):
-        let rel = "wiki/" & f.replace('\\', '/')
-        if rel.endsWith(".md") and rel != "wiki/Home.md" and rel notin listed: found.add rel
-      for rel in found: others.add DocPage(path: rel)
+    var found: seq[string]
+    for (rel, _) in docs:
+      if rel.startsWith("wiki/") and rel != "wiki/Home.md" and rel notin listed: found.add rel
+    found.sort()
+    for rel in found: others.add DocPage(path: rel)
     if others.len > 0: sections.add ("Other wiki pages", others)
     # specifications and design records
     var specs: seq[DocPage]
     for f in SpecFiles:
-      if fileExists(dir / f): specs.add DocPage(path: f)
-    if dirExists(dir / "proposals"):
-      for f in walkDirRec(dir / "proposals", relative = true):
-        if f.endsWith(".md"): specs.add DocPage(path: "proposals/" & f.replace('\\', '/'))
+      if files.hasKey(f): specs.add DocPage(path: f)
+    var props: seq[string]
+    for (rel, _) in docs:
+      if rel.startsWith("proposals/"): props.add rel
+    props.sort()
+    for rel in props: specs.add DocPage(path: rel)
     if specs.len > 0: sections.add ("Specifications and design records", specs)
 
     var texts: seq[seq[string]]
     for sec in mitems(sections):
       var t: seq[string]
       for p in mitems(sec[1]):
-        let text = staticRead(dir / p.path)
+        let text = files[p.path]
         t.add text
         if p.title.len == 0: p.title = pageTitle(text, p.path)
       texts.add t
@@ -195,7 +214,8 @@ proc buildLlmText(dir: string): string {.compileTime.} =
       for j, p in sec[1]:
         result.add "\n" & renderPage(texts[i][j], p.path, 3)
 
-const llmText = buildLlmText(nimbaseDocsDir)
+var llmTextCache: string      # built on first use (single-threaded server)
+var llmTextBuilt = false
 
 const missingDocs = "# NimBase\n\nThe documentation was not embedded in this build " &
   "(compiled with -d:nimbaseNoDocs or without the docs/ folder). See the NimBase repository's " &
@@ -203,7 +223,10 @@ const missingDocs = "# NimBase\n\nThe documentation was not embedded in this bui
 
 proc llmDocument*(): string =
   ## The embedded documentation (what `/llm.txt` serves).
-  if llmText.len > 0: llmText else: missingDocs
+  if not llmTextBuilt:
+    llmTextCache = buildLlmText(embeddedDocs)
+    llmTextBuilt = true
+  if llmTextCache.len > 0: llmTextCache else: missingDocs
 
 proc llmTextEnabled*(app: App): bool =
   ## The `llms.enabled` setting (Settings > Application in the admin UI);

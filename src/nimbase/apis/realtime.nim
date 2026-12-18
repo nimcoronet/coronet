@@ -443,7 +443,8 @@ proc broadcastRecord*(app: App, action: string, record: Record,
             continue
           let matchedFilter =
             try:
-              recordMatchesRule(checkApp, collection, record.id, filter, requestInfo)
+              recordMatchesRule(checkApp, collection, record.id, filter, requestInfo,
+                                allowHiddenFields = isSuperuserInfo(requestInfo))
             except CatchableError:
               false
           if not matchedFilter:
