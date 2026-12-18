@@ -22,7 +22,7 @@ Matching rules:
 
 - Static segments beat parameter segments, which beat wildcards; comparison is lexicographic by segment specificity (static 3, param 2, wildcard 1), so registration order does not matter for specificity. For equal specificity, exact method match beats implicit HEAD→GET, which beats an any-method (`""`) route.
 - `HEAD` matches `GET` routes as a fallback quality (2 vs 3 for exact method). `any` routes have empty `httpMethod`.
-- Middlewares bound to groups along the matched route's chain (root → nested groups → route) are flattened. Each middleware has an `id` and `priority`; flattened chains are stable-sorted ascending by priority (equal priorities preserve group/route order). Any middleware id in the route's or a group's `excludedMiddlewares` is removed. `unbindMw` removes from the relevant group/route and adds the id to excluded lists (recursively for groups); `bindMw` clears that id from excluded list when re-binding.
+- Middlewares bound to groups along the matched route's chain (root → nested groups → route) are flattened using PocketBase's `Hook.Bind` semantics: a named middleware (`id != ""`) with the same id as an inherited middleware replaces it in place, while anonymous middlewares always append. Each middleware has an `id` and `priority`; flattened chains are stable-sorted ascending by priority (equal priorities preserve the resulting order). Middleware ids excluded at the route or relevant group level are removed. `unbindMw` removes from the relevant group/route and adds the id to excluded lists (recursively for groups); `bindMw` clears that id from excluded list when re-binding.
 - A path match with no compatible method sets `methodMismatch = true`. `dispatch` then still runs the **root middlewares** only, with a final handler that raises 405 `"Method Not Allowed."`; if no route path matched at all, the same root chain runs and the final handler raises 404 `"The requested resource wasn't found."`. If a route matched, the chain is `matched.middlewares` + route action.
 
 `runChain(e, middlewares, action)` uses the same continuation mechanism as hooks: every middleware receives the event and must call `e.next()` to continue; not calling `next()` stops the chain and prevents the action from running. Exceptions propagate out to `dispatch`. `e.nextFn` is saved/restored so nested chains work.
@@ -40,7 +40,7 @@ Matching rules:
 | 5 | Superuser IP whitelist (`superuserIPsWhitelist()`) | `pbSuperuserIPsWhitelist` | -1015 | If `e.auth` is a superuser and `settings.superuserIPs` is non-empty and `realIp(e)` is not in the list (IP or CIDR), raises 403 `"You are not allowed to perform this request."`. |
 | 6 | Security headers (`securityHeaders()`) | `pbSecurityHeaders` | -1010 | Sets `X-XSS-Protection: 1; mode=block`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Cross-Origin-Opener-Policy: same-origin`, then `next()`. |
 | 7 | Rate limit (`rateLimit()`) | `pbRateLimit` | -1000 | When `settings.rateLimits.enabled` and the request is not superuser-authenticated and the client IP is not in `excludedIPs`: searches rules by labels `["<METHOD> <path>", "<path>"]` with audience list `["", "@auth"]` for authenticated records or `["", "@guest"]` for guests. Uses the first exact label match or prefix rule (label ending `/` matches against the first search label with trailing slash prefix check). Consumes one token per `(label, audience)` limiter in `app.store["__pbRateLimiters__"]` keyed by client IP; fixed window resets when `now - start >= duration`; when exhausted raises 429 `"Too Many Requests."`. |
-| 8 | Body limit (`bodyLimit(32 * 1024 * 1024)`) | `pbBodyLimit` | -990 | If `request.body.len > 32 MiB`, raises 413 `"Request entity too large."` |
+| 8 | Body limit (`bodyLimit(32 * 1024 * 1024)`) | `pbBodyLimit` | -990 | If `request.body.len > 32 MiB`, raises 413 `"Request entity too large."`. A route-level `pbBodyLimit` (same id) replaces this inherited middleware. |
 | 9 | Reject unknown token (`rejectUnknownToken()`) | `pbRejectUnknownToken` | 9999 | After all normal middleware/handler levels? It runs near the end of the chain (priority 9999), before the route action and route-level middlewares with lower priorities. If `e.auth` is nil and an `Authorization` header token is present (non-empty `bearerToken`), raises 401 `"Missing or invalid authentication."`. |
 
 Notes:
@@ -48,7 +48,7 @@ Notes:
 - The `pbRateLimit` middleware is **excluded** on the record CRUD route group (`/api/collections/{collection}/records`), because per-collection rate limiting (collection tag rules like `collection:create` and `*:auth` etc.) is implemented inside record/auth handlers and their route middlewares. Auth routes additionally bind `collectionRateLimitMw` with tags like `authWithPassword`, `auth`, etc. and route restrictions (for example `requireSameCollectionContextAuthMw` on auth-refresh and request-email-change; `requireSuperuserAuthMw` on impersonate). All share the limiter store.
 - `/api/backups/upload` unbinds the global body limit (`unbindMw("pbBodyLimit")`) to match PocketBase's `BodyLimit(0)`.
 - `/api/batch` also unbinds the global `pbBodyLimit` because batch enforces its own body limit internally.
-- POST and PATCH `/api/collections/{collection}/records` bind an additional `pbBodyLimit` middleware (id `pbBodyLimit`, priority -990) that computes a collection-specific limit: 32 MiB base plus for each file field `maxSize` (default 5 MiB) × `maxSelect` (default 1), plus JSON field maxSize (default 1 MiB) or editor field maxSize (default 5 MiB). Missing collections return 404 `"Missing or invalid collection context."` unless the request context is batch; exceeding limit raises 413 `"Request entity too large."`.
+- POST and PATCH `/api/collections/{collection}/records` bind a route-level `pbBodyLimit` middleware (same id, priority -990) that replaces the inherited global 32 MiB middleware and computes a collection-specific limit: 32 MiB base plus for each file field `maxSize` (default 5 MiB) × `maxSelect` (default 1), plus JSON field maxSize (default 1 MiB) or editor field maxSize (default 5 MiB). Missing collections return 404 `"Missing or invalid collection context."` unless the request context is batch; exceeding limit raises 413 `"Request entity too large."`.
 - Route groups bind authorization middlewares at priority 0: `/api/collections` (superuser check), `/api/settings`, `/api/logs`, `/api/crons` require a superuser (`401 "The request requires valid record authorization token."` for guests, `403 "The authorized record is not allowed to perform this action."` for non-superusers); `/api/files/token` binds `requireAuth()`; `/api/backups` routes use `requireSuperuserAuth()` except download; `/api/records` auth routes are public except impersonate; realtime GET binds a skip-success-log middleware.
 
 `requireAuth(collections...)` raises 401 when unauthenticated and 403 if an allowed collection list is supplied and the auth record's collection name is not in it. `requireSuperuserOrOwnerAuth` (auth record id must equal path param, default `id`) and `requireSameCollectionContextAuth` (auth record must belong to the `{collection}` path param's collection) raise the corresponding 401/403 messages.
@@ -65,14 +65,15 @@ The `trustedProxy` settings are used for rate limiting, superuser IP restriction
 
 ## Body parsing and request info
 
-`RequestEvent` lazily parses the body once on first `e.body` / `e.files` access (`parseBody`):
+`RequestEvent` lazily parses the body once on first `e.body` / `e.files` access (`parseBody`), mirroring PocketBase's `router.Event.BindBody`:
 
-- `Content-Type` is taken before `;`, trimmed and lower-cased.
-- Empty body → empty `bodyData` object.
-- JSON when content type is `application/json`, or when content type is empty and the body starts with `{` or `[`. Parsed with `std/json`; invalid JSON or a non-object top-level value raises 400 `"Failed to load the submitted data due to invalid formatting."`.
-- `multipart/form-data`: boundary from `Content-Type`; malformed multipart raises the same 400. Form fields become string values in `bodyData` (repeated keys become arrays). Multiple uploaded files are stored in `bodyFiles` with their field name, filename, content type and content. A form field named `@jsonPayload` is parsed as JSON (must be an object) and its keys are merged into `bodyData` (PocketBase/JS SDK batch format).
-- `application/x-www-form-urlencoded`: parsed with `+`/`%XX` decoding into repeated-key-aware string values.
-- Other content types leave `bodyData` as an empty object (record handlers perform their own content-type validation; see [Records API](../api/records.md)).
+- The raw `Content-Type` header is matched by prefix (case-sensitive, as Go `strings.HasPrefix`), not split/lower-cased.
+- Empty body → empty `bodyData` object for any content type.
+- `application/json` prefix: parsed with `std/json`; invalid JSON or a non-object top-level value raises 400 `"Failed to load the submitted data due to invalid formatting."`.
+- `multipart/form-data` prefix: boundary from `Content-Type`; malformed multipart raises the same 400. Form fields become string values in `bodyData` (repeated keys become arrays). Multiple uploaded files are stored in `bodyFiles` with their field name, filename, content type and content. A form field named `@jsonPayload` is parsed as JSON (must be an object) and its keys are merged into `bodyData` (PocketBase/JS SDK batch format).
+- `application/x-www-form-urlencoded` prefix: parsed with `+`/`%XX` decoding into repeated-key-aware string values.
+- `text/xml` / `application/xml` prefix: XML is parsed into a JSON object for struct-form endpoints. Child elements whose names match exported Go field names (capitalized, mapped to their lower-camel form keys, plus the explicit `mfaId` tag) become keys; lowercase elements are ignored. Nested elements become nested objects; repeated elements become arrays. This does not affect record `RequestInfo` map binding, which rejects XML with the default 400 (see [Records API](../api/records.md)).
+- Any other non-empty body raises 400 `"Unsupported Content-Type."` and sets `e.store["__pbUnsupportedContentType"]`. Handlers wrap or preserve this ApiError like PocketBase's `firstApiError` (record CRUD and most auth routes preserve it; settings/backups/collections/batch use their own bind-error message).
 
 `requestInfo(e)` builds the `@request.*` context used by API rules:
 
@@ -82,7 +83,7 @@ The `trustedProxy` settings are used for rate limiting, superuser IP restriction
 | `context` | Defaults to `"default"` (auth flows set values like `"oauth2"`, `"otp"`, `"password"`, protected files `"protectedFile"`, realtime `"realtime"`) |
 | `query` | First value per query parameter (decoded) |
 | `headers` | All headers keyed by lower-cased name with `-` replaced by `_` (first value per key) |
-| `body` | Parsed body object; parse errors (`ApiError`) are ignored leaving empty body; uploaded files add their field name with the filename string (repeated keys arrays) |
+| `body` | Parsed body object; parse errors (`ApiError`) are ignored leaving empty body; a non-empty XML body raises the default 400 map-bind error; uploaded files add their field name with the filename string (repeated keys arrays) |
 | `auth` | `e.auth` record or nil |
 
 `bearerToken(e)` returns the `Authorization` header trimmed, removing a leading case-insensitive `Bearer ` prefix (if length > 7). `isSuperuserAuth(e)` is `e.auth.isSuperuser`.
@@ -93,7 +94,7 @@ Response helpers on `RequestEvent` (`core/request.nim`):
 
 | Helper | Behavior |
 |---|---|
-| `json(e, status, data)` | Applies `?fields=` picking to **every** 2xx JSON response when the query param is present. If `data` looks like a paginated search result (an object with exactly 5 keys `page`, `perPage`, `totalItems`, `totalPages` as integers and `items` as an array), only `items` is passed through `pickFields`; otherwise the whole object is picked. Sets status, `Content-Type: application/json`, writes `$data` (or `"null"` for nil), marks written. |
+| `json(e, status, data)` | Applies `?fields=` picking exactly once to **every** 2xx JSON response when the query param is present. If `data` looks like a paginated search result (an object with exactly 5 keys `page`, `perPage`, `totalItems`, `totalPages` as integers and `items` as an array), only `items` is passed through `pickFields`; otherwise the whole object is picked. Picker errors raise the default 400 ApiError. Sets status, `Content-Type: application/json`, writes `$data` (or `"null"` for nil), marks written. |
 | `str(e, status, data)` | Sets status/body; sets `Content-Type: text/plain; charset=utf-8` if not already set. |
 | `html(e, status, data)` | Sets `Content-Type: text/html; charset=utf-8` then writes via `str`. |
 | `blob(e, status, contentType, data)` | Sets `Content-Type` then writes via `str`. |
@@ -107,12 +108,12 @@ When `dispatch` finishes and `response.written` is still false, it sets `respons
 
 ## Error conversion
 
-`writeError(e, status, message, data)` clears any `stream` callback and writes JSON `{"data": data or {}, "message": message, "status": status}` using `e.json` (so error responses bypass 2xx `?fields=` picking).
+`writeError(e, status, message, data)` clears any `stream` callback and writes JSON `{"data": data or {}, "message": message, "status": status}` using `e.json` (so error responses bypass 2xx `?fields=` picking). `errorJson` normalizes the top-level message and every nested `message` string in `data` with `sentenize` (trim, uppercase first character, append `.` unless the text ends with `.`, `?` or `!`), matching PocketBase's `NewApiError` and validation-leaf serialization.
 
 `handleException(e, err)` in `dispatch`:
 
-- `ApiError`: status from the error, message with first character upper-cased if lowercase, data from the error.
-- `ValidationError`: 400, `"An error occurred while validating the submitted data."`, data = `err.errors`.
+- `ApiError`: status from the error, message normalized by `errorJson`/`sentenize`, data from the error. When `e.store["__pbUnsupportedContentType"]` is set and the path is an auth route whose PocketBase handler uses `firstApiError`, the 400 `"Unsupported Content-Type."` message is preserved even for handlers that wrap bind errors.
+- `ValidationError`: 400, `"An error occurred while validating the submitted data."`, data = `err.errors` (nested messages sentenized by `errorJson`).
 - Anything else (including `Defect` caught separately in `dispatch`): prints details to stderr only when `app.config.isDev`, and writes 500 `"Something went wrong while processing your request."`.
 
 If a handler raises after writing part of a response, `writeError` replaces the body/status; note the `stream` field is cleared so the server sends JSON instead.

@@ -282,6 +282,21 @@ suite "api body limit middleware":
     check app.testRequest("POST", "/route-limited", "12345").status == 200
     check app.testRequest("POST", "/route-limited", "123456").status == 413
 
+  test "route middleware with same id replaces inherited body limit":
+    let app = freshApp()
+    defer: app.close()
+    app.router.bindMw(bodyLimit(10))
+    let route = app.router.post("/override", proc (e: RequestEvent) =
+      e.str(200, $e.request.body.len))
+    route.bindMw(bodyLimit(20))
+    let ok = app.testRequest("POST", "/override", "123456789012345")
+    check ok.status == 200
+    check ok.body == "15"
+    let tooBig = app.testRequest("POST", "/override",
+      "123456789012345678901")
+    check tooBig.status == 413
+    check bodyJson(tooBig)["message"].getStr == "Request entity too large."
+
 suite "api auth middlewares":
   test "loadAuthToken and rejectUnknownToken":
     let app = freshApp()

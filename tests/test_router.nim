@@ -199,6 +199,36 @@ suite "router":
       "ga1", "route2"
     ]
 
+  test "named child middleware replaces inherited same-id in place":
+    let r = newRouter[string]()
+    r.bindMw(mkMw("x", 0))
+    r.bindMw(mkMw("a", 0))
+    r.bindMw(mkMw("b", 0))
+    let g = r.group("/g")
+    let rt = g.get("/x", actStr)
+    rt.bindMw(Middleware[string](id: "x", priority: 0,
+      fn: proc (e: string) = discard))
+    let m = r.match("GET", "/g/x")
+    check m.found
+    # Hook.Bind replacement keeps the original slot order for equal priorities.
+    check mwIds(m.middlewares) == @["x", "a", "b"]
+
+  test "named replacement adopts new priority and keeps anonymous distinct":
+    let r = newRouter[string]()
+    r.bindMw(mkMw("x", 5))
+    r.bindMw(Middleware[string](id: "", priority: 0,
+      fn: proc (e: string) = discard))
+    r.bindMw(Middleware[string](id: "", priority: 0,
+      fn: proc (e: string) = discard))
+    let rt = r.get("/x", actStr)
+    rt.bindMw(Middleware[string](id: "x", priority: -1,
+      fn: proc (e: string) = discard))
+    let m = r.match("GET", "/x")
+    check m.found
+    check m.middlewares.len == 3
+    check m.middlewares[0].id == "x" and m.middlewares[0].priority == -1
+    check m.middlewares[1].id == "" and m.middlewares[2].id == ""
+
   test "bindFn anonymous priority 0 and chainable returns":
     let r = newRouter[string]()
     let rt = r.get("/x", actStr)
@@ -274,7 +304,8 @@ suite "router":
     g.bindMw(mkMw("m", 0))
     let rt = g.get("/x", actStr)
     rt.bindMw(mkMw("m", 0))
-    check mwIds(r.match("GET", "/g/x").middlewares) == @["m", "m", "m"]
+    # A child middleware with the same id replaces the inherited one (PB Hook.Bind semantics).
+    check mwIds(r.match("GET", "/g/x").middlewares) == @["m"]
     r.unbindMw("m")
     check mwIds(r.match("GET", "/g/x").middlewares).len == 0
 

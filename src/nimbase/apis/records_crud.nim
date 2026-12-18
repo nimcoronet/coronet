@@ -161,18 +161,17 @@ proc buildRequestInfo(e: RequestEvent): RequestInfo =
 proc prepareRequestInfo(e: RequestEvent): RequestInfo =
   ## Mirrors `RequestInfo()` / `BindBody()` error handling for the record API.
   if e.request.body.len > 0:
-    let ct = e.header("Content-Type").toLowerAscii
-    let accepted = ct.startsWith("application/json") or
-      ct.startsWith("multipart/form-data") or
-      ct.startsWith("application/x-www-form-urlencoded") or
-      ct.startsWith("text/xml") or
-      ct.startsWith("application/xml")
-    # An empty Content-Type header with a body is treated as unsupported by Go,
-    # except when our in-process test helper defaults it to application/json.
-    if not accepted:
-      raise badRequestError("Unsupported Content-Type.")
+    let ct = e.header("Content-Type")
+    # Go's xml decoder cannot unmarshal into RequestInfo.Body map[string]any,
+    # so record endpoints answer with the generic 400 for XML bodies.
+    if ct.startsWith("text/xml") or ct.startsWith("application/xml"):
+      raise badRequestError()
   try:
     discard e.body
+  except ApiError as ae:
+    if ae.msg == "Unsupported Content-Type.":
+      raise ae
+    raise badRequestError()
   except CatchableError:
     raise badRequestError()
   buildRequestInfo(e)
@@ -669,19 +668,9 @@ proc enrichRecord*(e: RequestEvent, record: Record,
 # ---------------------------------------------------------------------------
 # Response writer + fields picker
 
-proc applyFieldsPicker(data: JsonNode, fields: string): JsonNode =
-  if fields.len == 0: return data
-  try:
-    result = pickFields(data, fields)
-  except CatchableError:
-    raise badRequestError()
-
 proc jsonResponse(e: RequestEvent, status: int, data: JsonNode) =
-  var outNode = data
-  let fieldsParam = e.queryParam("fields")
-  if status >= 200 and status <= 299 and fieldsParam.len > 0:
-    outNode = applyFieldsPicker(data, fieldsParam)
-  e.json(status, outNode)
+  # The ?fields= picker is applied exactly once by e.json().
+  e.json(status, data)
 
 # ---------------------------------------------------------------------------
 # Rate limits (inline collection-action checks)
@@ -1210,17 +1199,7 @@ proc recordsList*(e: RequestEvent) =
         newItems.add recordJson(rec)
       outResult["items"] = newItems
 
-    let fieldsParam = e.queryParam("fields")
-    if fieldsParam.len > 0:
-      var picked = outResult.copy()
-      if picked.hasKey("items"):
-        try:
-          picked["items"] = pickFields(picked["items"], fieldsParam)
-        except CatchableError:
-          raise badRequestError()
-      e.json(200, picked)
-    else:
-      e.json(200, outResult)
+    e.json(200, outResult)
   )
 
 proc recordView*(e: RequestEvent) =

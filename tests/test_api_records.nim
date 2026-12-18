@@ -897,7 +897,7 @@ suite "records CRUD API":
         raise badRequestError("TX_ERROR")))
     res = request(app, "GET", "/api/collections/posts/records")
     check res.status == 400
-    check bodyJson(res)["message"].getStr == "TX_ERROR"
+    check bodyJson(res)["message"].getStr == "TX_ERROR."
     app.onRecordsListRequest.unbind("listTxError")
 
   test "rate limit collection action":

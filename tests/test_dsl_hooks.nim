@@ -745,7 +745,7 @@ suite "dsl typed hooks: requests":
     let res = request(app, "POST", "/api/collections/hook_articles/records", "",
       """{"title":"Blocked","slug":"blocked1"}""")
     check res.status == 403
-    check bodyJson(res)["message"].getStr.toLowerAscii == "login first"
+    check bodyJson(res)["message"].getStr.toLowerAscii == "login first."
     check called
     check modelCreateCalls == 0
     check app.findHookArticles().len == before

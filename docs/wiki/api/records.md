@@ -14,7 +14,7 @@ Records live under `/api/collections/{collection}/records`. `{collection}` may b
 | `PATCH` | `/api/collections/{collection}/records/{id}` | `200` updated record | `updateRule` | `update` | `onRecordUpdateRequest` |
 | `DELETE` | `/api/collections/{collection}/records/{id}` | `204` empty | `deleteRule` | `delete` | `onRecordDeleteRequest` |
 
-No `PUT` record route is registered on the REST API (batch calls record create/update internally). `POST` and `PATCH` also bind the dynamic collection body limit middleware (see [overview](overview.md#body-limits)). The records group unbinds the global rate-limit middleware; each handler performs the collection rate-limit check inline.
+No `PUT` record route is registered on the REST API (batch calls record create/update internally). `POST` and `PATCH` also bind the dynamic collection body limit middleware, which replaces the inherited global `pbBodyLimit` middleware with the same id (see [overview](overview.md#body-limits)). The records group unbinds the global rate-limit middleware; each handler performs the collection rate-limit check inline.
 
 Errors common to all record endpoints:
 
@@ -68,7 +68,7 @@ Query parameters (all optional; see [overview](overview.md) for shared paginatio
 Handler order and details:
 
 1. Resolve collection (`404 "Missing collection context."` if missing), then check collection rate limit tag `list`.
-2. Prepare request info (rejects unsupported Content-Type with `400 "Unsupported Content-Type."` when a body is present; body parse errors become `400` default). Note this means a body on `GET` is parsed and validated for Content-Type.
+2. Prepare request info (`BindBody` into the request-info map): a non-empty body with unsupported Content-Type returns `400 "Unsupported Content-Type."`; a non-empty XML body (or malformed JSON/form) returns `400` default because XML cannot bind into the map; other parse errors become `400` default. This means a body on `GET` is parsed and validated for Content-Type too.
 3. If `listRule` is `null` and caller is not superuser → `403 "Only superusers can perform this action."`.
 4. For non-superusers, reject `@collection.`/`@request.` in `filter`/`sort` with `403`.
 5. Build base query `SELECT "<collection>".* FROM "<collection>"`; AND the non-empty `listRule` for non-superusers. Client filter/sort resolver disallows hidden fields unless superuser.
@@ -105,7 +105,7 @@ With `?fields=id,title`:
 {"items":[{"id":"a1zm2u658cb9ijt","title":"Field test"}],"page":1,"perPage":30,"totalItems":1,"totalPages":1}
 ```
 
-Hooks fired: `onRecordsListRequest` (default finalizer), then `onRecordEnrich` for every returned record and for expanded related records. If a hook replaces `result`, it is used as-is (unless the same object was the default result, in which case `items` is rebuilt from `ev.records`). `?fields=` in the list handler catches picker errors and returns `400`.
+Hooks fired: `onRecordsListRequest` (default finalizer), then `onRecordEnrich` for every returned record and for expanded related records. If a hook replaces `result`, it is used as-is (unless the same object was the default result, in which case `items` is rebuilt from `ev.records`). `?fields=` picking is applied once by `e.json()`; picker errors return `400` with the default message.
 
 ## View record
 

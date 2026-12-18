@@ -101,6 +101,11 @@ proc installerUrl*(app: App, baseUrl: string): string =
   let token = newStaticAuthToken(app, rec, 30 * 60)
   baseUrl & "/_/#/pbinstall/" & token
 
+proc showStartBanner*(app: App, cfg: ServeConfig): bool =
+  ## AppConfig.hideStartBanner mirrors PocketBase's app.HideStartBanner
+  ## (the CLI passes ShowStartBanner = !hideStartBanner to serve).
+  cfg.showStartBanner and (app.isNil or not app.config.hideStartBanner)
+
 proc serve*(app: App, cfg = defaultServeConfig()) =
   ## Bootstraps (if needed), registers routes, triggers onServe and runs the
   ## HTTP server forever.
@@ -128,7 +133,7 @@ proc serve*(app: App, cfg = defaultServeConfig()) =
   let ev = ServeEvent(app: app, router: app.router, address: cfg.httpAddr)
   app.onServe.trigger(ev, proc (e: ServeEvent) =
     let base = "http://" & (if cfg.httpAddr.startsWith(":"): "127.0.0.1" & cfg.httpAddr else: cfg.httpAddr)
-    if cfg.showStartBanner:
+    if showStartBanner(app, cfg):
       echo "NimBase server started at ", base
       echo "├─ REST API:  ", base, "/api/"
       echo "└─ Dashboard: ", base, "/_/"

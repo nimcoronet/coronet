@@ -6,25 +6,64 @@ import std/[asyncdispatch, asyncnet, json, strutils, uri, httpcore,
             algorithm, nativesockets]
 import std/asynchttpserver except Request
 import ../core/[types, request]
+import ../tools/inflector
 
 export request
 
 const DefaultMaxBody* = 256 * 1024 * 1024   ## hard socket-level cap; per-route limits are enforced by middleware
 
+proc sentenizeErrorData(node: JsonNode): JsonNode =
+  ## PocketBase Sentenizes every serialized validation error leaf message.
+  if node.isNil:
+    return nil
+  case node.kind
+  of JObject:
+    result = newJObject()
+    for k, v in node.pairs:
+      if k == "message" and not v.isNil and v.kind == JString:
+        result[k] = newJString(sentenize(v.str))
+      else:
+        result[k] = sentenizeErrorData(v)
+  of JArray:
+    result = newJArray()
+    for item in node.elems:
+      result.add sentenizeErrorData(item)
+  else:
+    result = node
+
 proc errorJson*(status: int, message: string, data: JsonNode): JsonNode =
-  %*{"data": (if data.isNil: newJObject() else: data), "message": message, "status": status}
+  %*{"data": sentenizeErrorData(if data.isNil: newJObject() else: data),
+     "message": sentenize(message), "status": status}
 
 proc writeError*(e: RequestEvent, status: int, message: string, data: JsonNode = nil) =
   e.response.stream = nil
   e.json(status, errorJson(status, message, data))
+
+proc authPreservesUnsupported(path: string): bool =
+  ## Auth handlers wrapping BindBody with firstApiError return PB's
+  ## ErrUnsupportedContentType ApiError directly (unlike the two handlers
+  ## that explicitly replace its message).
+  const suffixes = [
+    "/request-otp", "/request-verification", "/request-password-reset",
+    "/request-email-change", "/confirm-verification", "/confirm-email-change",
+    "/auth-with-password", "/auth-with-otp", "/auth-with-oauth2"
+  ]
+  for suffix in suffixes:
+    if path.endsWith(suffix):
+      return true
+  false
 
 proc handleException*(e: RequestEvent, err: ref Exception) =
   ## Converts any exception into the PocketBase error JSON response.
   if err of ApiError:
     let a = (ref ApiError)(err)
     var msg = a.msg
-    if msg.len > 0 and msg[0].isLowerAscii: msg[0] = msg[0].toUpperAscii
-    e.writeError(a.status, msg, a.data)
+    var data = a.data
+    if not e.isNil and e.store.hasKey("__pbUnsupportedContentType") and
+       not e.request.isNil and authPreservesUnsupported(e.request.path):
+      msg = "Unsupported Content-Type."
+      data = newJObject()
+    e.writeError(a.status, msg, data)
   elif err of ValidationError:
     let v = (ref ValidationError)(err)
     e.writeError(400, "An error occurred while validating the submitted data.", v.errors)

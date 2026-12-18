@@ -1,4 +1,4 @@
-import std/[unittest, os, json, strutils, options, tables, times, uri]
+import std/[unittest, os, json, strutils, options, tables, times, uri, sequtils]
 import nimbase/core/[types, app, collections, collections_db, records, tokens,
                     mails]
 import nimbase/tools/[security, datetime]
@@ -173,6 +173,18 @@ suite "records auth API":
     check b["emailPassword"].getBool == true
     check b["usernamePassword"].getBool == false
     check b["authProviders"].kind == JArray
+
+    # PocketBase ?fields= picker strips the legacy fields
+    res = req(app, "GET",
+      "/api/collections/users/auth-methods?fields=mfa,otp,password,oauth2")
+    check res.status == 200
+    b = bodyJson(res)
+    check b.len == 4
+    check b.hasKey("password") and b.hasKey("oauth2") and
+      b.hasKey("mfa") and b.hasKey("otp")
+    check not b.hasKey("authProviders")
+    check not b.hasKey("emailPassword")
+    check not b.hasKey("usernamePassword")
 
     res = req(app, "GET", "/api/collections/missing/auth-methods")
     check res.status == 404
@@ -576,7 +588,7 @@ suite "records auth API":
     res = req(app, "POST", "/api/collections/users/auth-with-otp",
               body = """{"otpId":"missing","password":"123456"}""")
     check res.status == 400
-    check bodyJson(res)["message"].getStr == "Invalid or expired OTP"
+    check bodyJson(res)["message"].getStr == "Invalid or expired OTP."
     check bodyJson(res)["data"].len == 0
 
     let expired = makeOtp(app, user, "123456", createdOldSeconds = 1000)
@@ -584,14 +596,14 @@ suite "records auth API":
               body = """{"otpId":""" & escapeJson(expired.id) &
                        ""","password":"123456"}""")
     check res.status == 400
-    check bodyJson(res)["message"].getStr == "Invalid or expired OTP"
+    check bodyJson(res)["message"].getStr == "Invalid or expired OTP."
 
     let wrong = makeOtp(app, user, "123456")
     res = req(app, "POST", "/api/collections/users/auth-with-otp",
               body = """{"otpId":""" & escapeJson(wrong.id) &
                        ""","password":"999999"}""")
     check res.status == 400
-    check bodyJson(res)["message"].getStr == "Invalid or expired OTP"
+    check bodyJson(res)["message"].getStr == "Invalid or expired OTP."
 
     # valid OTP with sentTo marks verified and resets password (MFA disabled)
     let oldTokenKey = user.tokenKey()
@@ -842,6 +854,61 @@ suite "records auth API":
     let extCount = app.db.query("SELECT * FROM `_externalAuths` WHERE recordRef = :r",
                                 @[("r", dbValue(user.id))]).len
     check extCount == 0
+
+  test "resend throttling keys expire after 2 minutes":
+    let user = makeUser(app, email = "throttle@example.com")
+
+    let resetKey = "@limitPasswordResetEmail_" & user.collection.id & user.id
+    var res = req(app, "POST", "/api/collections/users/request-password-reset",
+                  body = """{"email":"throttle@example.com"}""")
+    check res.status == 204
+    check captured.len == 1
+    check app.store.hasKey(resetKey)
+    check resendKeyActive(app, resetKey)
+    check app.store[resetKey].kind == JObject
+    check app.store[resetKey].hasKey("__expiresAt")
+    let resetExp = app.store[resetKey]["__expiresAt"].getFloat()
+    let now = epochTime()
+    check resetExp >= now + float(ResendThrottleSeconds) - 5.0
+    check resetExp <= now + float(ResendThrottleSeconds) + 5.0
+
+    # expired key is dropped and a new email can be sent
+    setResendThrottle(app, resetKey, -1.0)
+    check not resendKeyActive(app, resetKey)
+    check not app.store.hasKey(resetKey)
+    res = req(app, "POST", "/api/collections/users/request-password-reset",
+              body = """{"email":"throttle@example.com"}""")
+    check res.status == 204
+    check captured.len == 2
+    check resendKeyActive(app, resetKey)
+
+    let verificationKey = "@limitVerificationEmail_" &
+      user.collection.id & user.id
+    res = req(app, "POST", "/api/collections/users/request-verification",
+              body = """{"email":"throttle@example.com"}""")
+    check res.status == 204
+    check captured.len == 3
+    check app.store.hasKey(verificationKey)
+    check resendKeyActive(app, verificationKey)
+    check app.store[verificationKey].kind == JObject
+    check app.store[verificationKey].hasKey("__expiresAt")
+    let verifyExp = app.store[verificationKey]["__expiresAt"].getFloat()
+    let now2 = epochTime()
+    check verifyExp >= now2 + float(ResendThrottleSeconds) - 5.0
+    check verifyExp <= now2 + float(ResendThrottleSeconds) + 5.0
+
+    setResendThrottle(app, verificationKey, -1.0)
+    check not resendKeyActive(app, verificationKey)
+    res = req(app, "POST", "/api/collections/users/request-verification",
+              body = """{"email":"throttle@example.com"}""")
+    check res.status == 204
+    check captured.len == 4
+    check resendKeyActive(app, verificationKey)
+
+    # an already-expired key value is also rejected lazily
+    app.store[verificationKey] = %*{"__expiresAt": 0.0}
+    check not resendKeyActive(app, verificationKey)
+    check not app.store.hasKey(verificationKey)
 
   test "email change request and confirmation":
     let user = makeUser(app, email = "user@example.com")
@@ -1409,6 +1476,82 @@ suite "records auth API":
     check res2.status == 403
     check bodyJson(res2)["message"].getStr ==
       "You are not allowed to perform this request."
+
+  test "OAuth2 redirect live client id, HTML shell and message send hook":
+    let clientId = "s".repeat(40)
+    let client = RealtimeClient(
+      id: clientId,
+      subscriptions: {"@oauth2": newJObject()}.toTable,
+      context: {"pbRealtimeClientIP": newJString("127.0.0.1")}.toTable,
+      pending: @[],
+    )
+    app.realtimeClients[clientId] = client
+
+    var hookFired = 0
+    discard app.onRealtimeMessageSend.bindFn(proc (e: RealtimeMessageEvent) =
+      inc hookFired
+      e.next())
+
+    var res = req(app, "GET",
+      "/api/oauth2-redirect?state=" & clientId & "&code=x")
+    check res.status == 200
+    check hookFired == 1
+    check client.pending.len == 1
+    let frame = client.pending[0]
+    check frame.startsWith("id:" & clientId & "\n")
+    check "event:@oauth2\n" in frame
+    let dataLine = frame.split('\n').filterIt(
+      it.startsWith("data:"))[0][5..^1]
+    let msg = parseJson(dataLine)
+    check msg["state"].getStr == clientId
+    check msg["code"].getStr == "x"
+    check not msg.hasKey("error")
+    check not ("@oauth2" in client.subscriptions)
+
+    # HTML matches PocketBase systemui layout (title, blank lines + CSS link)
+    check res.body.startsWith(
+      "<!DOCTYPE html>\n<html>\n<head>\n" &
+      "    <meta charset=\"utf-8\">\n" &
+      "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" &
+      "    <title>Authentication completed</title>\n\n")
+    check "\n    \n    \n    <link rel=\"stylesheet\" type=\"text/css\" href=\"/_/assets/index-" in res.body
+    check "\n</head>\n<body>\n    \n<div class=\"wrapper p-base txt-center\">\n" &
+      "    <h3>Authentication completed</h3>\n" in res.body
+    check "        <p>You can close this window and go back to the app.</p>" in res.body
+    check "</div>\n\n</body>\n</html>\n" in res.body
+
+    let failRes = req(app, "GET",
+      "/api/oauth2-redirect?state=missing&code=x")
+    check failRes.status == 400
+    check failRes.body.startsWith(
+      "<!DOCTYPE html>\n<html>\n<head>\n" &
+      "    <meta charset=\"utf-8\">\n" &
+      "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" &
+      "    <title>Authentication failed</title>\n\n")
+    check "\n    \n    \n    <link rel=\"stylesheet\" type=\"text/css\" href=\"/_/assets/index-" in failRes.body
+    check "    <h3>Authentication failed</h3>\n" &
+      "    <main class=\"m-t-base txt-lg\">\n" &
+      "        <p>You can close this window and go back to the app to try again.</p>\n" in failRes.body
+    check "</div>\n\n</body>\n</html>\n" in failRes.body
+    check hookFired == 1
+
+    # confirmation page mirrors PB template (including its literal </nav>)
+    let confirmClient = RealtimeClient(
+      id: "confirm-live",
+      subscriptions: {"@oauth2": newJObject()}.toTable,
+      context: {"pbRealtimeClientIP": newJString("127.0.0.1")}.toTable,
+      pending: @[],
+    )
+    app.realtimeClients["confirm-live"] = confirmClient
+    app.settings["trustedProxy"]["headers"] = %*["x-test-ip"]
+    res = req(app, "GET",
+      "/api/oauth2-redirect?state=confirm-live&code=c",
+      headers = @[("x-test-ip", "127.0.0.2")])
+    check res.status == 200
+    check "<title>Confirm authentication</title>" in res.body
+    check "    <h3>Confirm authentication</h3>\n\n" in res.body
+    check "    </nav>\n</div>\n" in res.body
+    check confirmClient.pending.len == 0
 
   test "OAuth2 Apple name workaround and superuser signup rejection":
     discard oauthCollection(app)

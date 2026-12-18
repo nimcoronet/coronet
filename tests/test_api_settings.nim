@@ -266,7 +266,7 @@ suite "settings API":
     check res.status == 400
     let body = parseBody(res)
     check body["message"].str ==
-      "Failed to test the S3 filesystem. Raw error: \nupload failed"
+      "Failed to test the S3 filesystem. Raw error: \nupload failed."
 
   test "test/s3 real implementation and filesystem refresh":
     let fake = startFakeS3()
@@ -398,4 +398,4 @@ suite "settings API":
     check res.status == 400
     body = parseBody(res)
     check body["message"].str ==
-      "Failed to send the test email. Raw error: \nsmtp connect failed"
+      "Failed to send the test email. Raw error: \nsmtp connect failed."

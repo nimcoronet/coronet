@@ -77,7 +77,7 @@ handler, triggers `app.onServe` (routes added by hooks, start cron scheduler, st
 flush loop, start the HTTP server) and runs forever.
 
 Startup output (from `ServeConfig.showStartBanner`, true for the CLI; a library can turn it off with
-`ServeConfig.showStartBanner = false`):
+`ServeConfig.showStartBanner = false` or `AppConfig.hideStartBanner = true`):
 
 ```
 NimBase server started at http://127.0.0.1:8090

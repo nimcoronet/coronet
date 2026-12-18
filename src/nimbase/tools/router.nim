@@ -192,21 +192,43 @@ proc removeMwById[T](list: var seq[Middleware[T]], id: string) =
       kept.add mw
   list = kept
 
+proc bindHandler[T](all: var seq[Middleware[T]], mw: Middleware[T]) =
+  ## Like PocketBase's hook.Hook.Bind: a named middleware replaces an
+  ## existing middleware with the same id in place; anonymous ones append.
+  if mw.id.len > 0:
+    for i in 0 ..< all.len:
+      if all[i].id == mw.id:
+        all[i] = mw
+        return
+  all.add mw
+
 proc flattenMiddlewares[T](chain: seq[RouterGroup[T]],
                            route: Route[T]): seq[Middleware[T]] =
   var all: seq[Middleware[T]] = @[]
-  var excluded: seq[string] = @[]
-  for g in chain:
-    for mw in g.middlewares:
-      all.add mw
-    for ex in g.excludedMiddlewares:
-      if ex.len > 0 and not isExcluded(excluded, ex):
-        excluded.add ex
+  if chain.len > 0:
+    let own = chain[^1]
+    # inherited parent group middlewares
+    for gi in 0 ..< chain.len - 1:
+      let p = chain[gi]
+      for mw in p.middlewares:
+        if mw.id.len > 0 and
+           (isExcluded(p.excludedMiddlewares, mw.id) or
+            isExcluded(own.excludedMiddlewares, mw.id) or
+            isExcluded(route.excludedMiddlewares, mw.id)):
+          continue
+        bindHandler(all, mw)
+    # current group middlewares
+    for mw in own.middlewares:
+      if mw.id.len > 0 and
+         (isExcluded(own.excludedMiddlewares, mw.id) or
+          isExcluded(route.excludedMiddlewares, mw.id)):
+        continue
+      bindHandler(all, mw)
+  # route middlewares
   for mw in route.middlewares:
-    all.add mw
-  for ex in route.excludedMiddlewares:
-    if ex.len > 0 and not isExcluded(excluded, ex):
-      excluded.add ex
+    if mw.id.len > 0 and isExcluded(route.excludedMiddlewares, mw.id):
+      continue
+    bindHandler(all, mw)
 
   # Stable sort by priority (insertion sort preserves original order on ties).
   if all.len > 1:
@@ -217,12 +239,7 @@ proc flattenMiddlewares[T](chain: seq[RouterGroup[T]],
         all[j + 1] = all[j]
         dec j
       all[j + 1] = cur
-
-  result = @[]
-  for mw in all:
-    if mw.id.len > 0 and isExcluded(excluded, mw.id):
-      continue
-    result.add mw
+  result = all
 
 proc collectCandidates[T](g: RouterGroup[T], reqMethod: string,
                           pathSegs: seq[string], prefix: string,

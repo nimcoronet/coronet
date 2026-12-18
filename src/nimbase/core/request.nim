@@ -1,6 +1,10 @@
 ## RequestEvent helpers: response writers, body parsing, request info.
 
 import std/[json, strutils, uri, httpcore]
+{.push warning[Deprecated]: off.}
+import std/xmlparser
+import std/xmltree
+{.pop.}
 import types
 import ../tools/[multipart, picker]
 
@@ -27,13 +31,18 @@ proc json*(e: RequestEvent, status: int, data: JsonNode) =
   var data = data
   let rawFields = e.queryParam("fields")
   if rawFields.len > 0 and status >= 200 and status <= 299 and not data.isNil:
-    if isSearchResult(data):
-      # like PocketBase: paginated results keep their envelope, only the
-      # items are picked
-      data = data.copy
-      data["items"] = pickFields(data["items"], rawFields)
-    else:
-      data = pickFields(data, rawFields)
+    try:
+      if isSearchResult(data):
+        # like PocketBase: paginated results keep their envelope, only the
+        # items are picked
+        data = data.copy
+        data["items"] = pickFields(data["items"], rawFields)
+      else:
+        data = pickFields(data, rawFields)
+    except CatchableError:
+      # PocketBase's Event.JSON returns picker errors and the router maps
+      # them to the default 400 response.
+      raise badRequestError()
   e.response.status = status
   e.response.headers["Content-Type"] = "application/json"
   e.response.body = if data.isNil: "null" else: $data
@@ -113,18 +122,72 @@ proc addFormValue(obj: JsonNode, key, value: string) =
   else:
     obj[key] = %value
 
+proc xmlFieldKey(name: string): string =
+  ## Approximates Go's encoding/xml field matching for PocketBase's form
+  ## structs (exported Go field names map to their lower-camel form keys).
+  if name.len == 0:
+    return ""
+  if name == "mfaId":
+    return "mfaId"
+  if name[0] notin {'A'..'Z'}:
+    return ""
+  if name == "OTPId":
+    return "otpId"
+  result = name
+  result[0] = toLowerAscii(result[0])
+
+proc xmlNodeValue(node: XmlNode): JsonNode
+
+proc xmlChildrenObject(node: XmlNode): JsonNode =
+  result = newJObject()
+  if node.isNil:
+    return
+  for child in node:
+    if child.kind != xnElement:
+      continue
+    let key = xmlFieldKey(child.tag)
+    if key.len == 0:
+      continue
+    let val = xmlNodeValue(child)
+    if result.hasKey(key):
+      let existing = result[key]
+      if existing.kind == JArray:
+        existing.add val
+      else:
+        result[key] = %*[existing, val]
+    else:
+      result[key] = val
+
+proc xmlNodeValue(node: XmlNode): JsonNode =
+  if node.isNil:
+    return newJNull()
+  var hasElementChild = false
+  for child in node:
+    if child.kind == xnElement:
+      hasElementChild = true
+      break
+  if hasElementChild:
+    return xmlChildrenObject(node)
+  result = newJString(node.innerText)
+
+proc parseXmlBody(body: string): JsonNode =
+  let root = parseXml(body)
+  if root.isNil or root.kind != xnElement:
+    raise newException(ValueError, "invalid xml body")
+  result = xmlChildrenObject(root)
+
 proc parseBody*(e: RequestEvent) =
   ## Lazily parses the request body into e.bodyData (JObject) and e.bodyFiles.
-  ## JSON bodies must be objects; multipart/urlencoded values are strings
-  ## (repeated keys -> arrays). A multipart "@jsonPayload" value is parsed as JSON
-  ## and merged into the data (PocketBase compatible).
+  ## Mirrors PocketBase's router.Event.BindBody content-type handling:
+  ## JSON objects, multipart/urlencoded forms and XML (for struct endpoints).
+  ## Unsupported content types raise PB's 400 "Unsupported Content-Type.".
   if e.parsedBodyFlag: return
   e.parsedBodyFlag = true
   e.bodyData = newJObject()
   let body = e.request.body
   if body.len == 0: return
-  let ct = e.contentType
-  if ct == "application/json" or (ct == "" and body.len > 0 and body[0] in {'{', '['}):
+  let rawCt = e.header("Content-Type")
+  if rawCt.startsWith("application/json"):
     var node: JsonNode
     try:
       node = parseJson(body)
@@ -133,8 +196,8 @@ proc parseBody*(e: RequestEvent) =
     if node.kind != JObject:
       raise badRequestError("Failed to load the submitted data due to invalid formatting.")
     e.bodyData = node
-  elif ct == "multipart/form-data":
-    let boundary = boundaryFromContentType(e.header("Content-Type"))
+  elif rawCt.startsWith("multipart/form-data"):
+    let boundary = boundaryFromContentType(rawCt)
     var form: FormData
     try:
       form = parseMultipart(body, boundary)
@@ -151,9 +214,24 @@ proc parseBody*(e: RequestEvent) =
       else:
         e.bodyData.addFormValue(k, v)
     e.bodyFiles = form.files
-  elif ct == "application/x-www-form-urlencoded":
+  elif rawCt.startsWith("application/x-www-form-urlencoded"):
     for (k, v) in parseUrlEncoded(body):
       e.bodyData.addFormValue(k, v)
+  elif rawCt.startsWith("text/xml") or rawCt.startsWith("application/xml"):
+    try:
+      e.bodyData = parseXmlBody(body)
+    except CatchableError:
+      raise badRequestError("Failed to load the submitted data due to invalid formatting.")
+    if e.request.httpMethod.toUpperAscii == "POST" and
+       e.request.path == "/api/collections":
+      # PocketBase's collectionCreate calls BindBody twice; its XML decoder
+      # stops before EOF so the rereadable body isn't reset and the second
+      # bind into the Collection model fails. Make collectionFromJson reject
+      # the body so the handler reports the same second-bind error.
+      e.bodyData = %*{"fields": "invalid xml collection binding"}
+  else:
+    e.store["__pbUnsupportedContentType"] = %true
+    raise badRequestError("Unsupported Content-Type.")
 
 proc body*(e: RequestEvent): JsonNode =
   e.parseBody()
@@ -175,6 +253,11 @@ proc normalizeHeaderKey(k: string): string =
 proc requestInfo*(e: RequestEvent): RequestInfo =
   ## Data used by API rules (@request.*). Built fresh on each call
   ## (cheap; the body is parsed only once).
+  if not e.request.isNil and e.request.body.len > 0:
+    let rawCt = e.header("Content-Type")
+    if rawCt.startsWith("text/xml") or rawCt.startsWith("application/xml"):
+      # Go's xml decoder cannot unmarshal into RequestInfo.Body map[string]any.
+      raise badRequestError()
   var info = RequestInfo(
     httpMethod: e.request.httpMethod,
     context: RequestContextDefault,

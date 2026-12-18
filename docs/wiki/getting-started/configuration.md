@@ -31,7 +31,7 @@ cron are initialized. Its fields (`core/types.nim`):
 | `isDev` | `bool` | `false` | Set by `--dev`; prints accepted logs and unhandled exception stack traces to stderr and changes OTP request behavior. |
 | `encryptionEnv` | `string` | `""` | Name of the environment variable holding the settings encryption key (not the key itself). |
 | `queryTimeoutMs` | `int` | `0` | Declared in `AppConfig`, but not read anywhere in the current code. |
-| `hideStartBanner` | `bool` | `false` | Declared in `AppConfig`, but not read anywhere in the current code. Use `ServeConfig.showStartBanner` instead. |
+| `hideStartBanner` | `bool` | `false` | Suppresses the startup banner when true (mirrors PocketBase `AppConfig.HideStartBanner`); `serve` combines it with `ServeConfig.showStartBanner`, so either flag set to hide suppresses the banner. |
 
 `ServeConfig` (`apis/base.nim`, returned by `defaultServeConfig()`):
 

@@ -48,7 +48,7 @@ All JSON API errors use one envelope:
 ```
 
 - `status` is the HTTP status code.
-- `message` is a string; when an internal `ApiError` message starts with a lowercase ASCII letter, NimBase uppercases the first letter. Unlike PocketBase's `Sentenize`, NimBase does **not** trim or append a trailing period; messages that do not end with punctuation are returned as-is (for example `"Invalid or expired OTP"` from `auth-with-otp`).
+- `message` is a string normalized with PocketBase's `Sentenize()`: surrounding whitespace is trimmed, the first character is uppercased when lowercase, and a trailing `.` is appended when the message does not already end with `.`, `?` or `!` (for example `"Invalid or expired OTP"` from `auth-with-otp` is returned as `"Invalid or expired OTP."`). Validation leaf `message` values in `data` are normalized the same way.
 - `data` is always a JSON object. For validation failures it contains field-keyed error objects:
 
 ```json
@@ -98,7 +98,7 @@ NimBase-specific exceptions to the error envelope:
 - The OAuth2 redirect endpoints (`/api/oauth2-redirect` and `/api/oauth2-redirect/confirm`) return HTML success/confirmation/failure pages with `Content-Type: text/html; charset=utf-8`; failure pages use HTTP `400`.
 - In development mode (`--dev`), unhandled exceptions are also written to stderr with a stack trace.
 
-Known picker-error difference: record CRUD handlers catch field-picker errors and return `400` with the default message `Something went wrong while processing your request.`; other routes call `e.json` directly, where a picker exception is unhandled and becomes `500` with the same default message (PocketBase returns `400`). See [Field picker](#field-picker-fields) below.
+Field-picker errors (invalid modifiers, invalid `excerpt` arguments, etc.) are caught by `e.json()` on every route and return `400` with the default message `Something went wrong while processing your request.`. See [Field picker](#field-picker-fields) below.
 
 ## Request bodies and Content-Type
 
@@ -106,11 +106,13 @@ Body parsing is lazy (`e.body`). The parsed values are available to rules and ho
 
 | Content-Type | Behaviour |
 |---|---|
-| `application/json` (or empty Content-Type with a body starting with `{` or `[`) | Parsed as JSON. The top-level value must be a JSON object; an array/primitive or malformed JSON fails with `400` `Failed to load the submitted data due to invalid formatting.` (record create/update wraps this as `Something went wrong while processing your request.`; auth endpoints return `An error occurred while loading the submitted data.`). |
-| `multipart/form-data` | Form values are strings; repeated keys become arrays. Every part named `@jsonPayload` is parsed as a JSON object and its keys are merged/overlaid onto the data in order. Uploaded file parts are stored separately and exposed by field name. |
-| `application/x-www-form-urlencoded` | Form values are strings; repeated keys become arrays. |
-| `text/xml`, `application/xml` | Record create/update accepts these Content-Types (the check in `records_crud.nim` allows them), but NimBase's body parser has no XML branch: the parsed body is an empty object. XML request bodies therefore do not populate record fields. |
-| Anything else | Record create/update with a non-empty body returns `400 "Unsupported Content-Type."`. Other endpoints (including auth `bindBody`) silently treat the body as an empty object and then usually fail validation with `validation_required` errors. |
+| `application/json` prefix | Parsed as JSON. The top-level value must be a JSON object; an array/primitive or malformed JSON fails with `400` `Failed to load the submitted data due to invalid formatting.` Handlers map bind failures to their own message (record create/update returns the default `Something went wrong while processing your request.`; most auth endpoints return `An error occurred while loading the submitted data.`). |
+| `multipart/form-data` prefix | Form values are strings; repeated keys become arrays. Every part named `@jsonPayload` is parsed as a JSON object and its keys are merged/overlaid onto the data in order. Uploaded file parts are stored separately and exposed by field name. |
+| `application/x-www-form-urlencoded` prefix | Form values are strings; repeated keys become arrays. |
+| `text/xml` or `application/xml` prefix | Decoded like PocketBase's `BindBody` for struct forms: XML child elements matching exported Go field names (capitalized, e.g. `<Name>`, `<Email>`, `<Query>`) populate the corresponding lower-camel form keys; lowercase elements are ignored. Record CRUD and other `RequestInfo` map bindings cannot decode XML, so a non-empty XML body on those routes returns `400` with the default message. Invalid XML is a parse error wrapped by the handler's bind-error message. |
+| Anything else | Any non-empty body with an unsupported Content-Type raises `400 "Unsupported Content-Type."`. Handlers using `firstApiError` (record CRUD, most auth endpoints) return that message directly; handlers with an explicit bind-error message (settings, backups, batch, collection create/import, etc.) wrap it in their own message. |
+
+Content-Type matching uses the raw header prefix (case-sensitive, as in PocketBase's `strings.HasPrefix` on `BindBody`). An empty body is always accepted as an empty object regardless of the header.
 
 Notes:
 
@@ -201,20 +203,10 @@ curl 'http://127.0.0.1:8431/api/collections/posts/records?fields=id,title:excerp
 {"items":[{"id":"a1zm2u658cb9ijt","title":"Field..."}],"page":1,"perPage":30,"totalItems":1,"totalPages":1}
 ```
 
-NimBase edge cases:
+Picker behaviour notes:
 
-- **Double picking on record endpoints.** The record list/view/create/update handlers apply the picker themselves and then call `e.json()`, which applies it again (for lists, to `items`). For `:excerpt(..., true)` this can apply the excerpt twice. Captured from a running server for a post whose `body` was `<p>Some <b>html</b> body text here</p>`:
-
-  ```bash
-  curl 'http://127.0.0.1:8431/api/collections/posts/records/1kbudtncyxvbwos?fields=id,body:excerpt(10,true)'
-  ```
-
-  ```json
-  {"id":"1kbudtncyxvbwos","body":"Some html...."}
-  ```
-
-  The inner excerpt produced `Some html...`, and the outer pick applied `excerpt(10,true)` again to produce `Some html....`.
-- **Error status for invalid expressions.** Record handlers catch picker errors and return `400` with message `Something went wrong while processing your request.`; other routes let the picker exception escape `e.json()`, so an invalid expression such as `?fields=name:unknown(1)` returns `500` with the same message.
+- `?fields=` is applied exactly once per response, centrally inside `e.json()`; record handlers do not pre-pick the data. For example a post body `<p>Some <b>html</b> body text here</p>` with `?fields=id,body:excerpt(10,true)` returns `"body":"Some html..."`.
+- Invalid expressions (for example `?fields=name:unknown(1)` or a bad `excerpt` argument) return `400` with message `Something went wrong while processing your request.` on every JSON route.
 
 ## Expanding relations (`?expand=`)
 
@@ -327,8 +319,7 @@ Behaviour:
 ## Body limits
 
 - Global middleware body limit: **32 MiB** (`32 * 1024 * 1024` bytes), applied to every route before route middlewares. Requests larger than the limit return `413 {"data":{},"message":"Request entity too large.","status":413}`.
-- Record `POST` and `PATCH` routes also bind a dynamic collection body limit with id `pbBodyLimit`: base 32 MiB plus, for non-view collections, each file field's `maxSize * maxSelect` (defaults `5 MiB * 1`), each JSON field's `maxSize` (default 1 MiB), and each editor field's `maxSize` (default 5 MiB). View collections use 32 MiB.
-  - **NimBase discrepancy:** the router does not replace a parent middleware with the same id, so the global 32 MiB check still runs first; a body above 32 MiB is rejected even if the collection's dynamic limit is larger. (Verified with a 34 MiB body to a collection whose computed dynamic limit was > 32 MiB: `413`.)
+- Record `POST` and `PATCH` routes bind a dynamic collection body limit with the same middleware id `pbBodyLimit`: base 32 MiB plus, for non-view collections, each file field's `maxSize * maxSelect` (defaults `5 MiB * 1`), each JSON field's `maxSize` (default 1 MiB), and each editor field's `maxSize` (default 5 MiB). View collections use 32 MiB. Because a child middleware with the same id replaces the inherited global one (PocketBase's router/Hook.Bind semantics), the collection's computed limit is the effective limit and bodies above 32 MiB are accepted when it is larger.
 - The HTTP server also has a socket-level hard cap (`DefaultMaxBody` = 256 MiB).
 - Exactly `limit` bytes is allowed; the check is `body.len > limit`.
 

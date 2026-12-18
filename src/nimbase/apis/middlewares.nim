@@ -3,6 +3,7 @@
 import std/[json, strutils, times, uri, algorithm]
 import ../core/[types, request, tokens, collections_db]
 import ../core/logs as coreLogs
+import ../tools/inflector
 import ./helpers
 
 export types
@@ -512,7 +513,8 @@ proc logRequest(e: RequestEvent, err: ref Exception, started: float) =
   data["userAgent"] = %cutStr(headerValue(e, "User-Agent"), 2000)
 
   if not err.isNil:
-    var errMsg = err.msg
+    # PocketBase ApiError messages are Sentenized when constructed.
+    var errMsg = if isApiErr: sentenize(err.msg) else: err.msg
     if isOKState:
       errMsg.add " (often benign, see #8361)"
     data["error"] = %errMsg
