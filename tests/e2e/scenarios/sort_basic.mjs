@@ -7,6 +7,7 @@ export async function run(pb) {
     fields: [
       { name: 'name', type: 'text' },
       { name: 'n', type: 'number' },
+      { name: 'created', type: 'autodate', onCreate: true },
     ],
   });
   const rows = [

@@ -27,10 +27,10 @@ export async function run(pb) {
   await pb.collection('flt_back_posts').create({ title: 'B1', author: bob.id });
 
   const filters = [
-    "posts_via_author.title ?= 'A1'",
-    "posts_via_author.title = 'A1'",
-    "posts_via_author.title ~ 'B'",
-    "posts_via_author.title ?~ 'A'",
+    "flt_back_posts_via_author.title ?= 'A1'",
+    "flt_back_posts_via_author.title = 'A1'",
+    "flt_back_posts_via_author.title ~ 'B'",
+    "flt_back_posts_via_author.title ?~ 'A'",
   ];
   const out = {};
   for (const filter of filters) {

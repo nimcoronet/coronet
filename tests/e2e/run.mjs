@@ -31,9 +31,11 @@ const NB_BIN = path.join(ROOT, 'tmp/nimbase-dev');
 const REF_DIR = path.join(ROOT, 'tmp/e2e_ref');
 const NB_DIR = path.join(ROOT, 'tmp/e2e_nb');
 const REF2_DIR = path.join(ROOT, 'tmp/e2e_ref2');
-// PocketBase resolves its default migrations dir to <dataDir>/../pb_migrations.
-// Keep each test run isolated from any stale tmp/pb_migrations.
-const EMPTY_MIGRATIONS_DIR = path.join(ROOT, 'tmp/e2e_empty_migrations');
+// PocketBase resolves its default migrations dir to <dataDir>/../pb_migrations
+// and writes auto-migrations there while serving. Give each reference server
+// its own freshly-cleared directory to stay isolated from stale test state.
+const REF_MIGRATIONS_DIR = path.join(ROOT, 'tmp/e2e_ref_migrations');
+const REF2_MIGRATIONS_DIR = path.join(ROOT, 'tmp/e2e_ref2_migrations');
 const REPORT_PATH = path.join(ROOT, 'tmp/e2e_report.txt');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -486,7 +488,7 @@ function runUpsert(bin, dir, isNimBase) {
   }
 }
 
-function startServer(label, bin, isNimBase, port, dir) {
+function startServer(label, bin, isNimBase, port, dir, migrationsDir) {
   const logPath = path.join(ROOT, `tmp/e2e_${label}.log`);
   const logFd = fs.openSync(logPath, 'w');
   const args = isNimBase
@@ -498,7 +500,7 @@ function startServer(label, bin, isNimBase, port, dir) {
         '--dir',
         dir,
         '--migrationsDir',
-        EMPTY_MIGRATIONS_DIR,
+        migrationsDir,
       ];
   const child = spawn(bin, args, {
     cwd: ROOT,
@@ -640,15 +642,30 @@ async function runOneSide(scenario, server) {
     pb = makeClient(server.url);
     await pb.collection('_superusers').authWithPassword(SUPERUSER_EMAIL, SUPERUSER_PASSWORD);
     const ctx = makeCtx(server);
-    const result = await Promise.race([
-      scenario.run(pb, ctx),
-      new Promise((_, reject) =>
-        setTimeout(
-          () => reject(new Error(`scenario timed out after ${scenario.timeoutMs || 30000}ms`)),
-          scenario.timeoutMs || 30000,
-        ),
-      ),
-    ]);
+    let result;
+    let timeoutId;
+    try {
+      result = await Promise.race([
+        scenario.run(pb, ctx),
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error(`scenario timed out after ${scenario.timeoutMs || 30000}ms`)),
+            scenario.timeoutMs || 30000,
+          );
+        }),
+      ]);
+    } catch (err) {
+      // A scenario call can legitimately fail with an API error on one server
+      // and succeed on the other. Record it as {status, response} so it is a
+      // comparable DIFF instead of a harness ERROR.
+      if (err instanceof ClientResponseError || err?.name?.startsWith?.('ClientResponseError')) {
+        result = { status: err.status, response: err.response };
+      } else {
+        throw err;
+      }
+    } finally {
+      clearTimeout(timeoutId);
+    }
     const sortedSanitized = deepSortAndSanitize(
       result === undefined ? null : JSON.parse(JSON.stringify(result)),
     );
@@ -669,16 +686,31 @@ async function main() {
     isNimBase: false,
     port: 8191,
     dir: REF_DIR,
+    migrationsDir: REF_MIGRATIONS_DIR,
   };
   const secondSpec = SELF
-    ? { label: 'ref2', bin: REF_BIN, isNimBase: false, port: 8193, dir: REF2_DIR }
-    : { label: 'nb', bin: NB_BIN, isNimBase: true, port: 8192, dir: NB_DIR };
+    ? {
+        label: 'ref2',
+        bin: REF_BIN,
+        isNimBase: false,
+        port: 8193,
+        dir: REF2_DIR,
+        migrationsDir: REF2_MIGRATIONS_DIR,
+      }
+    : {
+        label: 'nb',
+        bin: NB_BIN,
+        isNimBase: true,
+        port: 8192,
+        dir: NB_DIR,
+        migrationsDir: null,
+      };
 
   // Fresh directories and superusers before serving.
   for (const spec of [refServerSpec, secondSpec]) {
     prepareDir(spec.dir);
+    if (spec.migrationsDir) prepareDir(spec.migrationsDir);
   }
-  prepareDir(EMPTY_MIGRATIONS_DIR);
 
   if (!fs.existsSync(REF_BIN)) throw new Error(`Missing reference binary: ${REF_BIN}`);
   if (!SELF && !fs.existsSync(NB_BIN)) throw new Error(`Missing NimBase binary: ${NB_BIN}`);
@@ -687,8 +719,22 @@ async function main() {
   runUpsert(secondSpec.bin, secondSpec.dir, secondSpec.isNimBase);
 
   const servers = [
-    startServer(refServerSpec.label, refServerSpec.bin, refServerSpec.isNimBase, refServerSpec.port, refServerSpec.dir),
-    startServer(secondSpec.label, secondSpec.bin, secondSpec.isNimBase, secondSpec.port, secondSpec.dir),
+    startServer(
+      refServerSpec.label,
+      refServerSpec.bin,
+      refServerSpec.isNimBase,
+      refServerSpec.port,
+      refServerSpec.dir,
+      refServerSpec.migrationsDir,
+    ),
+    startServer(
+      secondSpec.label,
+      secondSpec.bin,
+      secondSpec.isNimBase,
+      secondSpec.port,
+      secondSpec.dir,
+      secondSpec.migrationsDir,
+    ),
   ];
   await Promise.all(servers.map((s) => waitForHealth(s)));
 

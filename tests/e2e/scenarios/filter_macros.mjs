@@ -7,6 +7,7 @@ export async function run(pb) {
     fields: [
       { name: 'title', type: 'text' },
       { name: 'n', type: 'number' },
+      { name: 'created', type: 'autodate', onCreate: true },
     ],
   });
   await pb.collection('flt_macros').create({ title: 'one', n: 1 });

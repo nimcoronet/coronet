@@ -13,16 +13,16 @@ export async function run(pb) {
   await pb.collection('flt_req_auth').create({ title: 'mine', owner: ownerId });
   await pb.collection('flt_req_auth').create({ title: 'other', owner: 'someoneelse123' });
 
-  const filters = [
-    pb.filter('owner = {:id}', { id: ownerId }),
-    "@request.auth.email = 'admin@example.com'",
-    "@request.method = 'GET'",
-    "@request.auth.id != ''",
+  const cases = [
+    ['owner = auth id', pb.filter('owner = {:id}', { id: ownerId })],
+    ['request auth email', "@request.auth.email = 'admin@example.com'"],
+    ['request method', "@request.method = 'GET'"],
+    ['request auth id nonempty', "@request.auth.id != ''"],
   ];
   const out = {};
-  for (const filter of filters) {
+  for (const [label, filter] of cases) {
     const list = await pb.collection('flt_req_auth').getFullList({ filter, sort: 'title' });
-    out[filter] = list.map((r) => r.title);
+    out[label] = list.map((r) => r.title);
   }
   const withQuery = await pb.collection('flt_req_auth').getFullList({
     filter: "@request.query.q = 'yes'",

@@ -7,6 +7,7 @@ export async function run(pb, ctx) {
     fields: [
       { name: 'title', type: 'text' },
       { name: 'loc', type: 'geoPoint' },
+      { name: 'created', type: 'autodate', onCreate: true },
     ],
   });
   await pb.collection('flt_funcs').create({ title: 'origin', loc: { lon: 0, lat: 0 } });
