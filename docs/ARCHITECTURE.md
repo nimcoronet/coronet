@@ -16,7 +16,7 @@ NimBase is a re-implementation of [PocketBase](https://pocketbase.io) in Nim 2.x
 4. Data in a data directory (default `./data`, never committed): `data.db`,
    `auxiliary.db` (logs), `storage/` (uploaded files), `backups/`.
 
-**Non-goals for v1**: the JS hooks VM (jsvm), S3 storage (planned), Go-specific plugins
+**Non-goals for v1**: the JS hooks VM (jsvm), Go-specific plugins
 (ghupdate). Nim hooks replace JS hooks.
 
 ## Runtime model
@@ -59,9 +59,9 @@ src/nimbase/
   core/...                      models, persistence, validation, table sync, migrations, settings
   apis/...                      HTTP route handlers, one file per area, + server.nim
   cli.nim                       command line (serve, superuser, migrate)
-src/nimbase_main.nim -> bin nimbase (thin: calls cli.runCli(newApp()))
+src/nimbase_main.nim -> bin nimbase (thin: `let app = newApp(); app.runCli()`)
 ui/                             Vite + React + Bootstrap 5 admin UI, uses the `pocketbase` npm SDK
-tests/                          std/unittest tests: tests/test_<module>.nim; tests/runall.nim
+tests/                          std/unittest tests: tests/test_<module>.nim; tests/run_all.sh runs them all
 tests/e2e/                      node scripts using the official pocketbase JS SDK against a live server
 vendor/sqlite/                  sqlite3.c / sqlite3.h amalgamation (3.55.0)
 ```

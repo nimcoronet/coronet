@@ -163,4 +163,4 @@ Docs:
 
 ## Not implemented yet
 
-S3 storage, image thumbnails, and the JS hooks VM (`pb_hooks`). See `docs/DECISIONS.md` for the full list.
+The JS hooks VM (`pb_hooks`; use Nim hooks instead). S3 storage is implemented but has only been tested against a fake S3 server, not a real bucket. See `docs/DECISIONS.md` and `docs/wiki/internals/compatibility.md` for every known gap and divergence.

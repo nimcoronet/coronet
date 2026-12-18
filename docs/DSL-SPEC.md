@@ -132,7 +132,8 @@ There is no down migration. It never drops anything.
 
 The migration calls `syncDslCollection(app, postsCollection)`, which is idempotent:
 - **The collection does not exist:** it is built exactly as the admin UI builds a new collection.
-  1. Start from the server scaffold for the type.
+  1. Start from the system fields of the type (`id`; plus the auth fields for auth collections),
+     as `collectionFromJson` + normalization fill them in.
   2. Add the declared fields in order.
   3. Add `created` (`onCreate`) and `updated` (`onCreate` + `onUpdate`) autodate fields at the
      end, unless they are declared or `timestamps = false`.

@@ -1,6 +1,7 @@
 tmp/
 data/
-.envui/node_modules/
+.env
+ui/node_modules/
 ui/dist/
 /nimbase
 *.exe

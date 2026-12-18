@@ -3,7 +3,6 @@
 ##   nimbase serve [--http=127.0.0.1:8090] [--dir=data] [--dev] [--origins=*] [--publicDir=public]
 ##   nimbase superuser upsert|create|update EMAIL PASS
 ##   nimbase superuser delete EMAIL
-##   nimbase superuser otp EMAIL
 ##   nimbase migrate [up|down [N]|history]
 ##   nimbase version
 
