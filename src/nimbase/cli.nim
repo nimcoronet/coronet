@@ -98,12 +98,18 @@ proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
       of "dir": app.config.dataDir = val
       of "http": cfg.httpAddr = val
       of "origins": cfg.allowedOrigins = val.split(',')
-      of "publicDir": (cfg.publicDir = val; publicDirSet = true)
+      of "publicDir":
+        cfg.publicDir = val
+        publicDirSet = true
       of "indexFallback": cfg.indexFallback = val.len == 0 or val == "true"
       of "dev": app.config.isDev = true
       of "encryptionEnv": app.config.encryptionEnv = val
-      of "h", "help": (echo usage(); quit(0))
-      of "v", "version": (echo "NimBase v", NimbaseVersion; quit(0))
+      of "h", "help":
+        echo usage()
+        quit(0)
+      of "v", "version":
+        echo "NimBase v", NimbaseVersion
+        quit(0)
       else: fail("unknown flag --" & key)
     of cmdEnd: discard
   if not publicDirSet and dirExists("public"): cfg.publicDir = "public"

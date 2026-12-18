@@ -2,7 +2,7 @@
 
 import std/[asyncdispatch, json, os, strutils, times, options]
 import ../core/[types, app, request, records, tokens, logs, collections_db]
-import ../tools/[security, mime]
+import ../tools/[security, mime, cron]
 import server, admin_ui, middlewares, health, collections, settings, logs as logsApi,
        crons, records_crud, records_auth, realtime, files, batch, backups
 
