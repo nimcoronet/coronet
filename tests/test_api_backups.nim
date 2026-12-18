@@ -4,6 +4,7 @@ import nimbase/core/[types, app, collections, collections_db, records,
 import nimbase/db/sqlite
 import nimbase/tools/zip
 import nimbase/apis/[server, middlewares, backups]
+import fakes3
 
 proc newTestApp(dir = "tmp/test_api_backups"): App =
   removeDir(dir)
@@ -395,3 +396,134 @@ suite "backups restore":
     check app.hasSuperuser()
     app.close()
     removeDir(dir)
+
+suite "backups API with S3":
+  var app: App
+  var fake: FakeS3
+  var su: Record
+  var suToken: string
+  var suFileToken: string
+
+  setup:
+    fake = startFakeS3()
+    app = newTestApp()
+    su = makeSuperuser(app)
+    suToken = newAuthToken(app, su)
+    suFileToken = newFileToken(app, su)
+    app.settings["backups"]["s3"] = %*{
+      "enabled": true,
+      "bucket": "testbucket",
+      "region": "us-east-1",
+      "endpoint": "http://127.0.0.1:" & $fake.port,
+      "accessKey": "test_access",
+      "secret": "test_secret",
+      "forcePathStyle": true
+    }
+
+  teardown:
+    stopFakeS3(fake)
+    app.close()
+    removeDir("tmp/test_api_backups")
+
+  test "create, list, upload, download and delete use S3":
+    let created = request(app, "POST", "/api/backups", suToken,
+      """{"name":"s3backup.zip"}""")
+    check created.status == 204
+    check fake.f3Exists("s3backup.zip")
+    check not fileExists(app.dataPath("backups", "s3backup.zip"))
+    let stored = fake.f3Get("s3backup.zip")
+    check stored.data.len > 4
+    check stored.data[0 .. 3] == "PK\x03\x04"
+
+    # list shows the S3 object with PB's field order
+    let listed = request(app, "GET", "/api/backups", suToken)
+    check listed.status == 200
+    let items = bodyJson(listed)
+    check items.kind == JArray
+    check items.elems.len == 1
+    let item = items.elems[0]
+    check item["key"].str == "s3backup.zip"
+    check item["size"].getInt == stored.data.len
+    check item["modified"].str.endsWith("Z")
+    check toSeq(item.keys) == @["modified", "key", "size"]
+
+    # download
+    var res = request(app, "GET", "/api/backups/s3backup.zip?token=" & suFileToken)
+    check res.status == 200
+    check res.body == stored.data
+    check res.headers.getOrDefault("Content-Type").toString == "application/zip"
+    check res.headers.getOrDefault("Content-Disposition").toString ==
+      "attachment; filename=\"s3backup.zip\""
+
+    # upload a backup through the API
+    let tmpZip = "tmp/test_api_backups_upload_s3.zip"
+    writeZip(tmpZip, @[("data.db", "uploaded fake db")])
+    let zipContent = readFile(tmpZip)
+    removeFile(tmpZip)
+    let goodMp = multipartBody("nimbaseboundary", @[],
+      @[("file", "uploaded_s3.zip", "application/zip", zipContent)])
+    res = request(app, "POST", "/api/backups/upload", suToken, goodMp,
+      @[("Content-Type", MpHeader)])
+    check res.status == 204
+    check fake.f3Exists("uploaded_s3.zip")
+    check fake.f3Get("uploaded_s3.zip").data == zipContent
+    check not fileExists(app.dataPath("backups", "uploaded_s3.zip"))
+
+    # duplicate upload rejected
+    res = request(app, "POST", "/api/backups/upload", suToken, goodMp,
+      @[("Content-Type", MpHeader)])
+    check res.status == 400
+    let dup = bodyJson(res)
+    check dup["data"]["file"]["code"].str == "validation_backup_name_exists"
+
+    # duplicate create rejected
+    res = request(app, "POST", "/api/backups", suToken,
+      """{"name":"uploaded_s3.zip"}""")
+    check res.status == 400
+    check bodyJson(res)["data"]["name"]["code"].str ==
+      "validation_backup_name_exists"
+
+    # delete
+    res = request(app, "DELETE", "/api/backups/uploaded_s3.zip", suToken)
+    check res.status == 204
+    check not fake.f3Exists("uploaded_s3.zip")
+    check not fileExists(app.dataPath("backups", "uploaded_s3.zip"))
+
+    # S3 DeleteObject is idempotent: deleting a missing key still succeeds
+    res = request(app, "DELETE", "/api/backups/uploaded_s3.zip", suToken)
+    check res.status == 204
+    check not fake.f3Exists("uploaded_s3.zip")
+
+  test "restore downloads the backup from S3 and swaps the data dir":
+    let dir = "tmp/test_api_backups"
+    let usersCol = app.findCollection("users")
+    var extra = newRecord(usersCol)
+    extra.set(FieldNameEmail, newJString("s3extra@example.com"))
+    extra.setPassword("1234567890")
+    saveRecord(app, extra)
+
+    let created = request(app, "POST", "/api/backups", suToken,
+      """{"name":"s3restore.zip"}""")
+    check created.status == 204
+    check fake.f3Exists("s3restore.zip")
+
+    deleteRecord(app, extra)
+    check findAuthRecordByEmail(app, "users", "s3extra@example.com").isNil
+
+    let restored = request(app, "POST", "/api/backups/s3restore.zip/restore",
+      suToken)
+    check restored.status == 204
+    check app.store.hasKey(RestartRequestedStoreKey)
+    check app.store[RestartRequestedStoreKey].getBool
+    check app.db.isNil
+
+    # the S3 backup object survives the restore
+    check fake.f3Exists("s3restore.zip")
+    check not fileExists(app.dataPath("backups", "s3restore.zip"))
+
+    var app2 = newApp(AppConfig(dataDir: dir))
+    app2.bootstrap()
+    check findAuthRecordByEmail(app2, "users", "s3extra@example.com") != nil
+    check findAuthRecordByEmail(app2, CollectionNameSuperusers,
+      "admin@example.com") != nil
+    app2.close()

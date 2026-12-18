@@ -249,7 +249,9 @@ suite "security: JWT":
     let token = sec.newJwt(%*{"name": "x"}, secret, 60)
     var parts = token.split('.')
     var sig = parts[2]
-    if sig[^1] == 'A': sig[^1] = 'B' else: sig[^1] = 'A'
+    # alter the FIRST char: the last one carries unused padding bits, so
+    # changing it can decode to the same (valid) signature
+    if sig[0] == 'A': sig[0] = 'B' else: sig[0] = 'A'
     parts[2] = sig
     let bad = parts.join(".")
     expect sec.JwtError:

@@ -5,7 +5,7 @@
 
 import std/[json, os, strutils, net]
 import types
-import ../tools/[security, datetime, cron, inflector]
+import ../tools/[security, datetime, cron, inflector, hook]
 
 const
   ParamsTable = "_params"
@@ -744,7 +744,12 @@ proc saveSettings*(app: App, s: JsonNode) =
         ("created", dbValue(now)),
         ("updated", dbValue(now))])
 
-  app.settings = s.copy()
+  let saved = s.copy()
+  let assign = proc (e: SettingsReloadEvent) = e.app.settings = saved
+  if app.onSettingsReload.isNil:
+    assign(SettingsReloadEvent(app: app))
+  else:
+    app.onSettingsReload.trigger(SettingsReloadEvent(app: app), assign)
 
 proc loadSettings*(app: App) =
   ## Loads the settings from `_params` id `"settings"`. If missing, the current
@@ -779,4 +784,9 @@ proc loadSettings*(app: App) =
 
   if parsed.isNil or parsed.kind != JObject:
     raise newException(ValueError, "invalid settings db data")
-  app.settings = mergeDeep(defaultSettings(), parsed)
+  let loaded = mergeDeep(defaultSettings(), parsed)
+  let assign = proc (e: SettingsReloadEvent) = e.app.settings = loaded
+  if app.onSettingsReload.isNil:
+    assign(SettingsReloadEvent(app: app))
+  else:
+    app.onSettingsReload.trigger(SettingsReloadEvent(app: app), assign)

@@ -7,6 +7,54 @@ import ../tools/[cron, datetime]
 
 export types
 
+proc dataPath*(app: App, parts: varargs[string]): string =
+  result = app.config.dataDir
+  for p in parts: result = result / p
+
+const FilesystemRefreshHookId* = "__nimbaseFilesystemRefresh__"
+
+proc s3ConfigEnabled(cfg: JsonNode): bool =
+  if cfg.isNil or cfg.kind != JObject:
+    return false
+  let enabled = cfg.getOrDefault("enabled")
+  not enabled.isNil and enabled.kind == JBool and enabled.bval
+
+proc s3ConfigNode(app: App, backups: bool): JsonNode =
+  if app.isNil or app.settings.isNil or app.settings.kind != JObject:
+    return nil
+  if backups:
+    let b = app.settings.getOrDefault("backups")
+    if b.isNil or b.kind != JObject: return nil
+    b.getOrDefault("s3")
+  else:
+    app.settings.getOrDefault("s3")
+
+proc newFilesystem*(app: App): FileSystem =
+  ## Creates a local or S3 filesystem for regular app files based on the
+  ## current app settings (PocketBase `NewFilesystem`).
+  let cfg = s3ConfigNode(app, backups = false)
+  if s3ConfigEnabled(cfg):
+    return newS3FileSystem(cfg)
+  newLocalFileSystem(app.dataPath("storage"))
+
+proc newBackupsFilesystem*(app: App): FileSystem =
+  ## Creates a local or S3 filesystem for app backups based on the current app
+  ## settings (PocketBase `NewBackupsFilesystem`).
+  let cfg = s3ConfigNode(app, backups = true)
+  if s3ConfigEnabled(cfg):
+    return newS3FileSystem(cfg)
+  newLocalFileSystem(app.dataPath("backups"))
+
+proc rebuildFilesystem(app: App) =
+  try:
+    app.filesystem = newFilesystem(app)
+  except CatchableError as ex:
+    try:
+      app.logWarn("Failed to refresh filesystem after settings update",
+                  %*{"error": ex.msg})
+    except CatchableError:
+      discard
+
 proc newApp*(config = AppConfig(dataDir: "data")): App =
   ## Creates an App with all hooks initialised. No I/O happens until bootstrap.
   var cfg = config
@@ -19,6 +67,7 @@ proc newApp*(config = AppConfig(dataDir: "data")): App =
   result.onBootstrap = newHook[BootstrapEvent]()
   result.onServe = newHook[ServeEvent]()
   result.onTerminate = newHook[TerminateEvent]()
+  result.onSettingsReload = newHook[SettingsReloadEvent]()
 
   result.onRecordEnrich = newHook[RecordEnrichEvent]()
   result.onRecordValidate = newHook[RecordEvent]()
@@ -81,9 +130,15 @@ proc newApp*(config = AppConfig(dataDir: "data")): App =
   result.onFileDownloadRequest = newHook[FileDownloadRequestEvent]()
   result.onBatchRequest = newHook[BatchRequestEvent]()
 
-proc dataPath*(app: App, parts: varargs[string]): string =
-  result = app.config.dataDir
-  for p in parts: result = result / p
+  # Keep app.filesystem in sync with the settings, whichever way they were
+  # saved or reloaded (HTTP API, library code, restore).
+  result.onSettingsReload.bind(HookHandler[SettingsReloadEvent](
+    id: FilesystemRefreshHookId,
+    priority: 1_000_000,
+    fn: proc (e: SettingsReloadEvent) =
+      e.next()
+      if not e.app.db.isNil:
+        rebuildFilesystem(e.app)))
 
 proc deleteExpiredAuthRecords*(app: App, systemCollection, section: string,
                                defaultDuration: int64) =
@@ -138,7 +193,7 @@ proc bootstrap*(app: App) =
     runSystemMigrations(app)
     app.loadSettings()
     app.reloadCollections()
-    app.filesystem = newLocalFileSystem(app.dataPath("storage"))
+    app.filesystem = newFilesystem(app)
     registerSystemCrons(app)
     discard runMigrations(app)
     app.bootstrapped = true)

@@ -4,6 +4,7 @@ import nimbase/core/[types, app, collections, collections_db, records, tokens,
                       fields, filesystem]
 import nimbase/apis/[server, files, middlewares]
 import nimbase/tools/security
+import fakes3
 
 proc newTestApp(): App =
   let dir = "tmp/test_api_files"
@@ -478,3 +479,89 @@ suite "files API":
     res = request(app, "GET", fileUrl(pub, pubRec, pubName))
     check res.status == 200
     check res.body == "pub"
+
+suite "files API with S3 storage":
+  var app: App
+  var fake: FakeS3
+  var su: Record
+  var suToken: string
+
+  setup:
+    fake = startFakeS3()
+    app = newTestApp()
+    app.settings["s3"] = %*{
+      "enabled": true,
+      "bucket": "testbucket",
+      "region": "us-east-1",
+      "endpoint": "http://127.0.0.1:" & $fake.port,
+      "accessKey": "test_access",
+      "secret": "test_secret",
+      "forcePathStyle": true
+    }
+    app.filesystem = newFilesystem(app)
+    check app.filesystem of S3FileSystem
+    su = makeSuperuser(app)
+    suToken = newAuthToken(app, su)
+
+  teardown:
+    stopFakeS3(fake)
+    app.close()
+    removeDir("tmp/test_api_files")
+
+  test "upload, download, thumbs and delete go through S3 only":
+    let c = makeFileCollection(app, "pics", thumbs = @["50x50t"])
+    let pngBytes = decode(TestPngBase64)
+    let (rec, stored) = uploadRecord(app, c, "doc", "pixel.png", pngBytes,
+                                     "image/png")
+    let key = c.id & "/" & rec.id & "/" & stored
+    check fake.f3Exists(key)
+    check fake.f3Get(key).data == pngBytes
+    check not fileExists(app.dataPath("storage", key))
+    for k in fake.f3Keys():
+      check not k.startsWith("/")
+
+    # download
+    var res = request(app, "GET", fileUrl(c, rec, stored))
+    check res.status == 200
+    check res.body == pngBytes
+    check res.headers["Content-Type"] == "image/png"
+    check res.headers["Content-Disposition"].startsWith("inline; filename=")
+
+    # thumbnail: generated, uploaded to S3 and served from there
+    let thumbKey = c.id & "/" & rec.id & "/thumbs_" & stored &
+                   "/100x100_" & stored
+    check not fake.f3Exists(thumbKey)
+    res = request(app, "GET", fileUrl(c, rec, stored) & "?thumb=100x100")
+    check res.status == 200
+    check res.headers["Content-Type"] == "image/png"
+    check res.headers["Content-Disposition"] ==
+      "inline; filename=\"100x100_" & stored & "\""
+    check pngDimensions(res.body) == (100, 100)
+    check fake.f3Exists(thumbKey)
+    check fake.f3Get(thumbKey).data == res.body
+    check not fileExists(app.dataPath("storage", thumbKey))
+
+    # second request is served from the cached S3 thumb
+    res = request(app, "GET", fileUrl(c, rec, stored) & "?thumb=100x100")
+    check res.status == 200
+    check pngDimensions(res.body) == (100, 100)
+
+    # deleting the record removes the file and its thumbs prefix from S3
+    deleteRecord(app, rec)
+    check not fake.f3Exists(key)
+    check not fake.f3Exists(thumbKey)
+    for k in fake.f3Keys():
+      check not k.startsWith(c.id & "/" & rec.id & "/")
+
+  test "large record files are read from S3":
+    let c = makeFileCollection(app, "bigs")
+    let big = "B".repeat(1200 * 1024)
+    let (rec, stored) = uploadRecord(app, c, "doc", "big.txt", big)
+    let key = c.id & "/" & rec.id & "/" & stored
+    check fake.f3Exists(key)
+    check fake.f3Get(key).data.len == big.len
+    let res = request(app, "GET", fileUrl(c, rec, stored))
+    check res.status == 200
+    check res.stream != nil
+    check res.headers["Content-Length"] == $big.len
+    check not fileExists(app.dataPath("storage", key))

@@ -4,9 +4,10 @@
 ## redacted settings shape (secrets omitted).
 
 import std/[json, strutils]
-import ../core/[types, request]
+import ../core/[types, request, filesystem]
 from ../core/settings import saveSettings, redactedSettings
 from ../core/collections_db import findCollection
+from ../tools/security import pseudorandomString
 
 export request
 
@@ -90,8 +91,44 @@ type
   SettingsTestS3Proc* = proc (app: App, config: JsonNode): string {.closure.}
   SettingsTestEmailProc* = proc (app: App, body: JsonNode): string {.closure.}
 
-var testS3Impl*: SettingsTestS3Proc = proc (app: App, config: JsonNode): string =
-  "S3 storage filesystem is not configured."
+proc s3CfgStr(cfg: JsonNode, key: string): string =
+  if cfg.isNil or cfg.kind != JObject: return ""
+  let n = cfg.getOrDefault(key)
+  if not n.isNil and n.kind == JString: n.str else: ""
+
+proc s3CfgBool(cfg: JsonNode, key: string): bool =
+  if cfg.isNil or cfg.kind != JObject: return false
+  let n = cfg.getOrDefault(key)
+  if not n.isNil and n.kind == JBool: n.bval else: false
+
+proc defaultTestS3(app: App, config: JsonNode): string =
+  ## Port of `forms/test_s3_filesystem.go`: upload a test file and then
+  ## delete it together with its prefix (exercises list + delete).
+  var fsys: FileSystem
+  try:
+    fsys = newS3FileSystem(
+      s3CfgStr(config, "bucket"),
+      s3CfgStr(config, "region"),
+      s3CfgStr(config, "endpoint"),
+      s3CfgStr(config, "accessKey"),
+      s3CfgStr(config, "secret"),
+      s3CfgBool(config, "forcePathStyle"),
+    )
+  except CatchableError as err:
+    return "failed to initialize the S3 filesystem: " & err.msg
+
+  let testPrefix = "pb_settings_test_" & pseudorandomString(5)
+  let testFileKey = testPrefix & "/test.txt"
+  try:
+    fsys.upload("test", testFileKey)
+  except CatchableError as err:
+    return "failed to upload a test file: " & err.msg
+  try:
+    fsys.deletePrefix(testPrefix)
+  except CatchableError as err:
+    return "failed to delete a test file: " & err.msg
+
+var testS3Impl*: SettingsTestS3Proc = defaultTestS3
 
 var testEmailImpl*: SettingsTestEmailProc = proc (app: App, body: JsonNode): string =
   "SMTP is not configured."

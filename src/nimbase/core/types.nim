@@ -255,6 +255,9 @@ type
   TerminateEvent* = ref object of HookEvent
     app*: App
     isRestart*: bool
+  SettingsReloadEvent* = ref object of HookEvent
+    ## Fired every time `app.settings` is (re)loaded or saved.
+    app*: App
 
   RecordEvent* = ref object of HookEvent
     app*: App
@@ -370,6 +373,7 @@ type
     onBootstrap*: Hook[BootstrapEvent]
     onServe*: Hook[ServeEvent]
     onTerminate*: Hook[TerminateEvent]
+    onSettingsReload*: Hook[SettingsReloadEvent]
 
     # record model hooks (tags: collection id and name)
     onRecordEnrich*: Hook[RecordEnrichEvent]

@@ -1,6 +1,8 @@
 import std/[unittest, os, json, strutils]
-import nimbase/core/[types, app, collections, collections_db, records, tokens]
+import nimbase/core/[types, app, collections, collections_db, records, tokens,
+                    filesystem]
 import nimbase/apis/[server, settings as settingsApi]
+import fakes3
 
 proc authMiddleware(app: App): proc (e: RequestEvent) {.closure.} =
   result = proc (e: RequestEvent) =
@@ -243,14 +245,6 @@ suite "settings API":
       """{"s3":{"enabled":true,"bucket":"b","region":"r","endpoint":"https://s3.example.com","accessKey":"a","secret":"s"}}""")
     check res.status == 200
 
-    # default impl fails with 400
-    res = request(app, "POST", "/api/settings/test/s3", suToken,
-      """{"filesystem":"storage"}""")
-    check res.status == 400
-    var body = parseBody(res)
-    check "Raw error:" in body["message"].str
-    check "not configured" in body["message"].str
-
     # override impl to succeed
     let original = settingsApi.testS3Impl
     defer: settingsApi.testS3Impl = original
@@ -270,9 +264,64 @@ suite "settings API":
     res = request(app, "POST", "/api/settings/test/s3", suToken,
       """{"filesystem":"storage"}""")
     check res.status == 400
-    body = parseBody(res)
+    let body = parseBody(res)
     check body["message"].str ==
       "Failed to test the S3 filesystem. Raw error: \nupload failed"
+
+  test "test/s3 real implementation and filesystem refresh":
+    let fake = startFakeS3()
+    defer: stopFakeS3(fake)
+    let cfg = %*{
+      "enabled": true,
+      "bucket": "testbucket",
+      "region": "us-east-1",
+      "endpoint": "http://127.0.0.1:" & $fake.port,
+      "accessKey": "test_access",
+      "secret": "test_secret",
+      "forcePathStyle": true
+    }
+    var res = request(app, "PATCH", "/api/settings", suToken,
+      $(%*{"s3": cfg, "backups": {"s3": cfg}}))
+    check res.status == 200
+    check app.filesystem of S3FileSystem
+
+    res = request(app, "POST", "/api/settings/test/s3", suToken,
+      """{"filesystem":"storage"}""")
+    check res.status == 204
+    check fake.f3Keys().len == 0
+    res = request(app, "POST", "/api/settings/test/s3", suToken,
+      """{"filesystem":"backups"}""")
+    check res.status == 204
+    check fake.f3Keys().len == 0
+    check fake.f3SigFailures == 0
+
+    # bad credentials -> 400 with the raw S3 error
+    var badCfg = cfg.copy()
+    badCfg["secret"] = %"wrong_secret"
+    res = request(app, "PATCH", "/api/settings", suToken,
+      $(%*{"s3": badCfg}))
+    check res.status == 200
+    check app.filesystem of S3FileSystem
+    let sigBefore = fake.f3SigFailures
+    res = request(app, "POST", "/api/settings/test/s3", suToken,
+      """{"filesystem":"storage"}""")
+    check res.status == 400
+    var body = parseBody(res)
+    check body["message"].str.startsWith(
+      "Failed to test the S3 filesystem. Raw error: \n")
+    check "failed to upload a test file" in body["message"].str
+    check fake.f3SigFailures > sigBefore
+    check fake.f3Keys().len == 0
+
+    # disabling S3 rebuilds the app filesystem back to local
+    res = request(app, "PATCH", "/api/settings", suToken,
+      """{"s3":{"enabled":false}}""")
+    check res.status == 200
+    check app.filesystem of LocalFileSystem
+    res = request(app, "POST", "/api/settings/test/s3", suToken,
+      """{"filesystem":"storage"}""")
+    check res.status == 400
+    check "not enabled" in parseBody(res)["message"].str
 
   test "test/email validation":
     var res = request(app, "POST", "/api/settings/test/email", suToken, "{}")
