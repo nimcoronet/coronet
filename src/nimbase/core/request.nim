@@ -1,6 +1,6 @@
 ## RequestEvent helpers: response writers, body parsing, request info.
 
-import std/[json, strutils, uri, tables, httpcore, options]
+import std/[json, strutils, uri, httpcore]
 import types
 import ../tools/multipart
 
@@ -151,10 +151,8 @@ proc normalizeHeaderKey(k: string): string =
   k.toLowerAscii.replace('-', '_')
 
 proc requestInfo*(e: RequestEvent): RequestInfo =
-  ## Data used by API rules (@request.*). Cached per request.
-  const key = "__requestInfo"
-  if e.store.hasKey(key) and e.store.hasKey("__requestInfoCtx"):
-    discard
+  ## Data used by API rules (@request.*). Built fresh on each call
+  ## (cheap; the body is parsed only once).
   var info = RequestInfo(
     httpMethod: e.request.httpMethod,
     context: RequestContextDefault,
