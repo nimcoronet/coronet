@@ -13,8 +13,8 @@ requires "nim >= 2.2.0"
 requires "nimcrypto >= 0.7.0"
 requires "regex >= 0.26.0"
 
-task test, "Run all unit tests":
-  exec "nim r --hints:off tests/runall.nim"
+task test, "Run all unit test suites (tests/test_*.nim)":
+  exec "bash tests/run_all.sh"
 
 task ui, "Build the admin UI (requires node)":
   exec "cd ui && npm install && npm run build"
