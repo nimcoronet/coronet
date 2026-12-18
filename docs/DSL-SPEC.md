@@ -43,6 +43,7 @@ Each body line is one of:
   - auth only: `authRule`, `manageRule`.
   - `indexes = ["CREATE INDEX ..."]`.
   - `timestamps = false`: don't add the default `created`/`updated` fields (see below).
+  - `hooks = false`: don't generate typed hook binders (see "Typed hooks").
 
 ### Field kinds and options
 
@@ -150,6 +151,58 @@ The migration calls `syncDslCollection(app, postsCollection)`, which is idempote
     win).
 - Running it twice changes nothing.
 
+## Typed hooks
+
+Unless the declaration sets `hooks = false`, each collection also gets typed hook binders. For
+`collection posts, base:`:
+
+```nim
+app.onPostCreate(proc (e: PostEvent) =
+  if e.post.slug.len == 0:
+    e.post.slug = e.post.title.toLowerAscii.replace(" ", "-")
+  e.next()                       # writes the change back, then continues the chain
+  echo "saved as ", e.post.id)   # re-read after the chain: id, autodates, other handlers' changes
+
+app.onPostCreateRequest(proc (e: PostRequestEvent) =
+  if e.auth.isNil: raise forbiddenError("login first")
+  e.next(), priority = -10)
+```
+
+### Generated names
+
+| Generated | Meaning |
+|---|---|
+| `PostEvent`, `PostErrorEvent`, `PostEnrichEvent`, `PostRequestEvent` (auth collections also `…AuthRequestEvent`) | Aliases of `DslEvent[Post, E]` for the untyped events `RecordEvent`, `RecordErrorEvent`, `RecordEnrichEvent`, `RecordRequestEvent`, `RecordAuthRequestEvent` |
+| `e.post` | The typed value (`var Post`): the type name with a lowercase first letter |
+| `onPost<Hook>(app, fn, priority = 0, id = ""): string` | Binds `fn` on `app.onRecord<Hook>` tagged with the collection name; returns the handler id (for `unbind`); `id` replaces a handler with the same id |
+
+`<Hook>` is one of: `Validate`, `Create`, `CreateExecute`, `AfterCreateSuccess`,
+`AfterCreateError`, `Update`, `UpdateExecute`, `AfterUpdateSuccess`, `AfterUpdateError`,
+`Delete`, `DeleteExecute`, `AfterDeleteSuccess`, `AfterDeleteError`, `Enrich`, `ViewRequest`,
+`CreateRequest`, `UpdateRequest`, `DeleteRequest`, plus `AuthRequest` for auth collections.
+
+Other event accessors: `e.base` (the untyped event, e.g. for `e.base.json(...)` in request
+hooks), `e.app`, `e.record` (the underlying `Record`), `e.auth` (request hooks; nil for guests and
+for model hooks), `e.requestInfo`, and `e.error` on error events.
+
+### Semantics
+
+1. Before the handler runs, the record is converted with `toPost` (passwords read as `""`).
+2. `e.next()` first writes the typed value back with `apply` if it changed (autodates are ignored,
+   an empty password means unchanged), then continues the chain. Later handlers, typed or untyped,
+   and the save itself see the change.
+3. After `next()` returns, `e.post` is re-read from the record, so it shows the id, autodates and
+   whatever later handlers changed.
+4. Changes made without calling `next()` are not written back (the chain stops anyway).
+5. After-success and after-error hooks are read-only: the record is already saved, so changing
+   `e.post` and calling `next()` raises `ValueError`. Errors in deferred after-success hooks are
+   logged by the transaction layer, like any other after-hook error.
+6. Request hooks that run before a record exists (none today) pass through untouched.
+
+A type name whose accessor would clash with an event accessor (`base`, `app`, `record`, `error`,
+`auth`, `requestInfo`, `next`) is a compile-time error: pick another type name or set
+`hooks = false`.
+
 ## Compile-time errors
 
 The macro rejects, with a message naming the collection, field and line:
@@ -176,4 +229,6 @@ The macro rejects, with a message naming the collection, field and line:
   UI are not reflected back into Nim types. Fields added in the UI are still available through
   `Record`.
 - `number` is always `float`, even with `onlyInt`.
-- Typed hooks (`onCreate(posts): ...`) are not part of this step (proposed as the next step).
+- Typed hooks cover record model hooks and the view/create/update/delete/auth request hooks;
+  the list request, auth-flow requests (OTP, password reset, ...) and file download hooks stay
+  untyped.
