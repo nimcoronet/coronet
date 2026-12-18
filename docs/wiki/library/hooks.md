@@ -249,6 +249,15 @@ overload).
 |---|---|---|---|---|
 | `onBatchRequest` | `BatchRequestEvent` | no | `POST /api/batch` after settings/form validation, before executing the batch | `next()` runs the sub-requests in one transaction and responds 200 with results (`400 "Batch transaction failed."` on failure/timeout). Without `next()` the batch is not executed and dispatch responds 204 |
 
+## Typed hooks for DSL collections
+
+Collections declared with the `collection` macro of `nimbase/dsl` also get typed binders such as
+`app.onPostCreate(proc (e: PostEvent) = e.post.slug = ...; e.next())`. They are bound on the
+same `onRecord*` hooks listed above (tagged with the collection name), so they share the chain,
+priorities and ids with untyped handlers. `e.next()` writes typed changes back to the record
+before the rest of the chain runs. The full list of binders and their semantics is in
+[Typed collections (DSL): Typed hooks](dsl.md#typed-hooks).
+
 ## Built-in hooks registered by NimBase
 
 For completeness, these handlers are bound to the same `App` hooks by NimBase:
@@ -1068,7 +1077,8 @@ generates `const <name>Collection*: DslCollection`, the type `<TypeName>*`, and
 `find<TypeName>*(app: App, id: string): Option[<TypeName>]`, `find<Collection>s*(app: App, filter = "", sort = "", limit = 0, offset = 0, params: JsonNode = nil): seq[<TypeName>]`
 (or `find<TypeName>List` when the plural name would collide),
 `save*(app: App, p: var <TypeName>, uploads: openArray[(string, seq[UploadedFile])] = [])`
-and `delete*(app: App, p: <TypeName>)`; see [Typed collections (DSL)](dsl.md).
+and `delete*(app: App, p: <TypeName>)`, plus typed hook binders (`on<TypeName>Create` ...,
+see below); see [Typed collections (DSL)](dsl.md).
 
 ## See also
 

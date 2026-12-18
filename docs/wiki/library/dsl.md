@@ -49,6 +49,7 @@ Body lines are either:
     accepted as a rule string in any other context.
   - auth collections only: `authRule`, `manageRule`.
   - `indexes = ["CREATE INDEX ...", ...]`.
+  - `hooks = false`: do not generate the typed hook binders (see [Typed hooks](#typed-hooks)).
   - `timestamps = false`: do not append the default `created`/`updated` autodate
     fields. Default is `true`.
 - **Collection kind:** only `base` and `auth`; `view` is rejected at compile time.
@@ -228,6 +229,98 @@ The `collection` macro reports errors with the collection/field/line context:
 Compile with `-d:nimbaseDslDebug` to print the generated code for every declaration at
 compile time.
 
+## Typed hooks
+
+Unless a declaration sets `hooks = false`, it also generates typed binders for the record hooks
+of its collection. They are thin wrappers over the untyped `app.onRecord*` hooks (see
+[Hooks reference](hooks.md)), bound with `tagged(<collection name>)`, so they run in the same
+chain as untyped handlers and follow the same priority rules.
+
+```nim
+import std/strutils
+import nimbase, nimbase/dsl
+
+collection posts, base:
+  title: text(required = true)
+  slug:  text
+
+let app = newApp()
+
+app.onPostCreate(proc (e: PostEvent) =
+  if e.post.slug.len == 0:
+    e.post.slug = e.post.title.toLowerAscii.replace(" ", "-")
+  e.next()                       # writes the change back, then continues the chain
+  echo "saved as ", e.post.id)   # re-read after the chain: id, autodates, later handlers' changes
+
+app.onPostCreateRequest(proc (e: PostRequestEvent) =
+  if e.auth.isNil:
+    raise forbiddenError("Log in to create posts.")
+  e.next(), priority = -10)
+```
+
+### Generated names
+
+For a type `Post` (collection `posts`):
+
+| Generated | Description |
+|---|---|
+| `PostEvent` | `DslEvent[Post, RecordEvent]` |
+| `PostErrorEvent` | `DslEvent[Post, RecordErrorEvent]` (after-error hooks) |
+| `PostEnrichEvent` | `DslEvent[Post, RecordEnrichEvent]` |
+| `PostRequestEvent` | `DslEvent[Post, RecordRequestEvent]` |
+| `PostAuthRequestEvent` | `DslEvent[Post, RecordAuthRequestEvent]` (auth collections only) |
+| `e.post` | the typed value, `var Post`: the type name with a lowercase first letter |
+| `onPost<Hook>*(app: App, fn: proc (e: DslEvent[Post, E]), priority = 0, id = ""): string` | binds `fn` on `app.onRecord<Hook>`; returns the handler id (discardable) |
+
+| `<Hook>` | Untyped hook | Event alias | After-hook (read-only) |
+|---|---|---|---|
+| `Validate` | `onRecordValidate` | `PostEvent` | no |
+| `Create`, `CreateExecute` | `onRecordCreate`, `onRecordCreateExecute` | `PostEvent` | no |
+| `AfterCreateSuccess` | `onRecordAfterCreateSuccess` | `PostEvent` | yes |
+| `AfterCreateError` | `onRecordAfterCreateError` | `PostErrorEvent` | yes |
+| `Update`, `UpdateExecute` | `onRecordUpdate`, `onRecordUpdateExecute` | `PostEvent` | no |
+| `AfterUpdateSuccess` | `onRecordAfterUpdateSuccess` | `PostEvent` | yes |
+| `AfterUpdateError` | `onRecordAfterUpdateError` | `PostErrorEvent` | yes |
+| `Delete`, `DeleteExecute` | `onRecordDelete`, `onRecordDeleteExecute` | `PostEvent` | no |
+| `AfterDeleteSuccess` | `onRecordAfterDeleteSuccess` | `PostEvent` | yes |
+| `AfterDeleteError` | `onRecordAfterDeleteError` | `PostErrorEvent` | yes |
+| `Enrich` | `onRecordEnrich` | `PostEnrichEvent` | no |
+| `ViewRequest`, `CreateRequest`, `UpdateRequest`, `DeleteRequest` | `onRecord<X>Request` | `PostRequestEvent` | no |
+| `AuthRequest` (auth collections) | `onRecordAuthRequest` | `PostAuthRequestEvent` | no |
+
+Other accessors on every typed event:
+
+| Accessor | Type | Description |
+|---|---|---|
+| `e.base` | the untyped event (`E`) | e.g. `e.base.json(...)` or `e.base.collection` in request hooks |
+| `e.app` | `App` | |
+| `e.record` | `Record` | the underlying record |
+| `e.auth` | `Record` | the authenticated record in request hooks; `nil` for guests and in model hooks |
+| `e.requestInfo` | `RequestInfo` | `nil` when the event has none |
+| `e.error` | `ref Exception` | error events only |
+| `e.next()` | | see below |
+
+### Semantics
+
+1. Before the handler runs, the record is converted with `to<Type>`; passwords read as `""`.
+2. `e.next()` first writes the typed value back with `apply` if it changed (autodate fields are
+   ignored, an empty password means unchanged), then continues the chain. Later handlers, typed
+   or untyped, and the save itself see the change.
+3. When `next()` returns, the typed value is re-read from the record, so it shows the id,
+   autodates and whatever later handlers changed.
+4. Changes made without calling `next()` are not written back (the chain stops anyway).
+5. After-success and after-error hooks are read-only: the record is already saved, so changing
+   the typed value and calling `next()` raises `ValueError`. After-success hooks of a save run
+   deferred after the transaction commits; their errors are logged
+   (`[nimbase] transaction completion callback failed: ...`) and the save stands.
+6. Handler ids and priorities work as on untyped hooks: binding again with the same `id`
+   replaces the handler, and `app.onRecordCreate.unbind(id)` removes a typed `onPostCreate`
+   handler.
+
+A type name whose accessor would clash with an event accessor (`base`, `app`, `record`, `error`,
+`auth`, `requestInfo`, `next`) is a compile-time error; pick another type name with the third
+argument (`collection things, base, Item:`) or set `hooks = false`.
+
 ## Limits and behavior notes
 
 - Only `base` and `auth` collections; view collections stay untyped and use
@@ -244,8 +337,9 @@ compile time.
 - `save` always uses the record layer's default validation (`validate = true`).
 - Autodate fields are never written by `apply`; they are refreshed from the saved
   record.
-- There are no typed hooks in this module (`onRecord*` hooks remain untyped on
-  `RecordEvent`).
+- Typed hooks cover the record model hooks and the view/create/update/delete/auth request
+  hooks. The list request, the auth-flow requests (OTP, password reset, verification, email
+  change, OAuth2) and file downloads stay untyped.
 
 ## Complete example
 
