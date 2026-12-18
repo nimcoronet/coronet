@@ -1,5 +1,5 @@
 # Routing and middlewares
-Source: `src/nimbase/tools/router.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/core/request.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/helpers.nim`, `src/nimbase/core/types.nim`
+Source: `src/nimbase/tools/router.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/llms.nim`, `src/nimbase/core/request.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/helpers.nim`, `src/nimbase/core/types.nim`
 
 NimBase's HTTP layer is a synchronous request pipeline on top of one
 `std/asyncdispatch` event loop. `app.router` is a generic `Router[RequestEvent]`:
@@ -73,11 +73,15 @@ type
   matched (for example `POST /api/health` when only GET/HEAD exist); `dispatch` turns
   that into `405 "Method Not Allowed."`. Otherwise unmatched paths become
   `404 "The requested resource wasn't found."`.
-- Middleware chain order: for a matched route, collect every middleware from the root
-  router through the nested groups to the route, then stable-sort by ascending
-  `priority` (group nesting order, then route middlewares, for equal priorities).
-  Remove any middleware whose `id` appears in any group's or the route's excluded
-  list. Empty ids cannot be excluded.
+- Middleware chain order: collect root router -> nested groups -> route middlewares.
+  Named middlewares (`id != ""`) follow PocketBase `loadMux`/`Hook.Bind` semantics:
+  the same `id` **replaces** the earlier middleware in place (e.g. route-level
+  `pbBodyLimit` replaces the global one); anonymous middlewares append. Parent
+  middleware is skipped if excluded by its own, the innermost group's, or the
+  route's excluded list; innermost-group middleware if excluded by that group or
+  the route; route middleware if excluded by the route. Empty ids cannot be
+  excluded. The result is stable-sorted by ascending `priority`. See
+  `flattenMiddlewares` in `src/nimbase/tools/router.nim`.
 
 ## Request dispatch and errors
 
@@ -94,8 +98,8 @@ type
 
 | Exception | Response |
 |---|---|
-| `ApiError` | `e.writeError(err.status, message, err.data)`; the first ASCII letter of the message is upper-cased if lowercase. Body shape: `{"data": ..., "message": ..., "status": <int>}` |
-| `ValidationError` | HTTP 400, `"An error occurred while validating the submitted data."`, `data = err.errors` |
+| `ApiError` | `e.writeError(err.status, message, data)`; `errorJson` `sentenize`s the message and every nested `message` in `data` (trim, uppercase first char, append `.` unless ending `.?!`). Body: `{"data": ..., "message": ..., "status": <int>}` |
+| `ValidationError` | HTTP 400, `"An error occurred while validating the submitted data."`, `data = err.errors` (leaf messages sentenized) |
 | any other exception/defect | HTTP 500, `"Something went wrong while processing your request."`; when `app.config.isDev`, prints the error message and stack trace to stderr |
 
 `errorJson(status, message, data)` builds the error object; `writeError(e, status,
@@ -117,7 +121,7 @@ Derived events add the fields listed in [Hooks reference](hooks.md).
 | Proc | Behaviour |
 |---|---|
 | `setHeader*(e, key, value: string)` | Sets `e.response.headers[key] = value` |
-| `json*(e, status: int, data: JsonNode)` | Applies `?fields=` when `status` is 200–299 and `data` is non-nil. Paginated objects shaped exactly `{page, perPage, totalItems, totalPages, items}` have `fields` applied to `items` only; other values are picked directly. Sets `Content-Type: application/json`, body `$data` (`"null"` when nil), `written = true` |
+| `json*(e, status: int, data: JsonNode)` | Applies `?fields=` once for 2xx non-nil `data`; paginated shapes (exact keys `page`, `perPage`, `totalItems`, `totalPages`, `items`) pick `items` only, others pick directly. Picker errors raise `badRequestError()` (400 default). Sets `Content-Type: application/json`, body `$data` (`"null"` when nil), `written = true` |
 | `str*(e, status: int, data: string)` | Sets body, `written = true`; sets `Content-Type: text/plain; charset=utf-8` only if no header is already set |
 | `html*(e, status: int, data: string)` | Sets `Content-Type: text/html; charset=utf-8`, then `str` |
 | `blob*(e, status: int, contentType: string, data: string)` | Sets `Content-Type: contentType`, then `str` |
@@ -126,12 +130,10 @@ Derived events add the fields listed in [Hooks reference](hooks.md).
 | `stream*(e, status: int, contentType: string, fn: StreamProc)` | Sets status, optional `Content-Type`, `response.stream = fn`, `written = true`. The server writes status + headers (adding `Connection: close` if absent), awaits `fn(sock)`, and closes the socket. `StreamProc = proc (sock: AsyncSocket): Future[void] {.closure, gcsafe.}` |
 
 The `?fields=` picker (`nimbase/tools/picker.nim`) supports comma-separated dot paths,
-a `*` wildcard per level, and the modifier `field:excerpt(max, withEllipsis?)` which
-strips HTML tags (dropping excluded tags such as `script`, `style`, `svg`, `img`,
-`form`) and truncates to `max` Unicode runes, appending `"..."` when the second
-argument is truthy. Invalid fields/modifiers raise `ValueError` inside `pickFields`;
-the record API handlers catch it and return 400, while calling `e.json` directly with
-an invalid `fields` parameter lets it become a 500 unless you catch it.
+`*` wildcards, and `field:excerpt(max, withEllipsis?)` (strips HTML tags such as
+`script`, `style`, `svg`, `img`, `form`, truncates to `max` runes, appends `"..."` when
+truthy). `e.json()` catches picker errors and raises `badRequestError()` (default 400
+`"Something went wrong while processing your request."`) on every JSON route.
 
 ### Request accessors and body parsing
 
@@ -153,21 +155,30 @@ an invalid `fields` parameter lets it become a 500 unless you catch it.
 
 Body parsing details (`parseBody`):
 
-- Empty body: `bodyData = {}` and no files.
-- JSON: when `Content-Type` is `application/json` or the content type is empty and
-  the body starts with `{` or `[`. The body must parse to a JSON **object**; invalid
-  JSON or a non-object raises `badRequestError("Failed to load the submitted data due
-  to invalid formatting.")` (400).
-- `multipart/form-data`: parses with `boundaryFromContentType`; malformed bodies raise
-  the same 400 error. Scalar fields become string values; repeated keys become JSON
-  arrays of strings; a field named `@jsonPayload` is parsed as JSON and, if it is an
-  object, its keys are merged into `bodyData`; files are collected into `bodyFiles`
-  as `UploadedFile(fieldName, filename, contentType, content, originalName)`.
-- `application/x-www-form-urlencoded`: decoded `key=value` pairs become string values
-  (repeated keys become arrays).
-- Any other content type is not parsed by `parseBody` (`bodyData` stays `{}`); the
-  record API's `prepareRequestInfo` explicitly rejects unsupported content types on
-  non-empty bodies with 400 `"Unsupported Content-Type."`.
+- Empty body: `bodyData = {}`, no files, any content type. Non-empty bodies match the
+  **raw** `Content-Type` by case-sensitive prefix (like PocketBase `BindBody`), not
+  lower-cased or split at `;`.
+- `application/json` prefix: body must be a JSON **object**; invalid JSON or a
+  non-object raises 400 `"Failed to load the submitted data due to invalid formatting."`.
+  Non-empty body with empty `Content-Type` is unsupported, not JSON.
+- `multipart/form-data` prefix: parses with `boundaryFromContentType`; malformed
+  bodies raise the same 400. Scalar fields become strings; repeated keys become
+  arrays; `@jsonPayload` is parsed as a JSON object and merged (invalid JSON → same
+  400); files go to `bodyFiles` as `UploadedFile(fieldName, filename, contentType,
+  content, originalName)`.
+- `application/x-www-form-urlencoded` prefix: decoded string values, repeated keys
+  become arrays.
+- `text/xml` / `application/xml` prefix: parsed with `std/xmlparser` into an object;
+  capitalized child tags map to lower-camel keys (`OTPId`→`otpId`, `mfaId` special),
+  lowercase tags are ignored, nested/repeated elements become objects/arrays. Invalid
+  XML → same 400. For `POST /api/collections`, `bodyData` is replaced with `{"fields":
+  "invalid xml collection binding"}` to mimic PocketBase's second-bind failure.
+- Any other non-empty body raises 400 `"Unsupported Content-Type."` and sets
+  `e.store["__pbUnsupportedContentType"] = true`. Record CRUD and most auth handlers
+  preserve that message; settings/backups/batch/collection import wrap it; the auth
+  paths using `firstApiError` have it preserved by `handleException`. Record
+  `prepareRequestInfo`/`requestInfo` reject non-empty XML with default 400 before
+  `parseBody` (the map body cannot decode XML).
 
 `remoteIp(e)` returns the normalized direct socket peer IP (IPv6 expanded to full
 groups; stripped port/brackets). `realIp(e)` honors
@@ -185,6 +196,9 @@ once per `App`:
 - Binds every API module under the `/api` route group: health, settings, collections,
   record CRUD, record auth/OAuth2, realtime, files, logs, crons, batch, backups; see
   the HTTP API reference in the wiki index.
+- Binds root documentation routes `GET /llm.txt`, `/llms.txt`, `/llms-full.txt`
+  (`bindLlmText`), controlled by `settings.llms.enabled` (see
+  [HTTP API overview](../api/overview.md#documentation-routes)).
 - Binds the admin UI at `GET /_/{path...}` (`/_` redirects 307 to `/_/`; assets under
   `assets/` are cached; other unmatched paths fall back to `index.html`; when no UI
   is embedded it serves an informational HTML page).

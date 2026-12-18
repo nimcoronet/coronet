@@ -1,6 +1,6 @@
 # Installation and building
 
-Source: `nimbase.nimble`, `config.nims`, `src/nimbase_main.nim`, `src/nimbase/apis/admin_ui.nim`, `src/nimbase/dsl.nim`, `ui/package.json`, `ui/vite.config.js`, `tests/run_all.sh`, `tests/config.nims`
+Source: `nimbase.nimble`, `config.nims`, `src/nimbase_main.nim`, `src/nimbase/apis/admin_ui.nim`, `src/nimbase/apis/llms.nim`, `src/nimbase/dsl.nim`, `ui/package.json`, `ui/vite.config.js`, `tests/run_all.sh`, `tests/config.nims`
 
 NimBase is a single Nim executable, `nimbase`. It embeds SQLite (the amalgamation in
 `vendor/sqlite/` is compiled into the binary) and, unless disabled, the built admin dashboard
@@ -79,8 +79,14 @@ The nimble package sets `srcDir = "src"`, installs `nimbase_main` under the bina
 | `--opt:speed` | off | Optimized code generation (used by `nimble release`). |
 | `-d:nimbaseUiDir=/abs/path` | `ui/dist` relative to `src/nimbase/apis/admin_ui.nim` | String define replacing the directory whose files are embedded as the admin UI. Use an absolute path. The directory is walked at compile time and each file is read with `staticRead`. If it does not exist, no UI is embedded. |
 | `-d:nimbaseNoUi` | off | Skips UI embedding entirely. `GET /_/` still exists and answers `200` with a small HTML page saying the admin UI was not embedded and how to build it; `GET /_` still redirects `307` to `/_/`. |
+| `-d:nimbaseDocsDir=/abs/path` | repo `docs/` | Directory read at compile time (`staticRead`) for `/llm.txt`, `/llms.txt`, `/llms-full.txt`; use an absolute path. Includes the wiki (Home order then unlisted pages), fixed specs (`ARCHITECTURE`, `CORE-SPEC`, `API-SPEC`, `UI-SPEC`, `S3-SPEC`, `DSL-SPEC`, `DECISIONS`) and `proposals/*.md`; excludes `pocketbase-ref/` and `queued/`. Missing/empty dir serves the short not-embedded notice. Rebuild after changing docs. |
+| `-d:nimbaseNoDocs` | off | Embeds no docs (`buildLlmText` returns `""`); the three routes still answer `200` with a short not-embedded note when `llms.enabled` is true. |
 | `-d:ssl` | on via `config.nims` | Enables TLS in the Nim standard library. Required for outbound SMTP STARTTLS/implicit TLS (the mailer otherwise raises `IOError: STARTTLS/implicit TLS requires compiling with -d:ssl`) and for HTTPS endpoints used by the S3 client (`std/httpclient`). If you compile outside the repository's `config.nims`, pass `-d:ssl` yourself. This flag does **not** make the NimBase HTTP server serve HTTPS; the server itself is plain HTTP only (see [Deployment](deployment.md)). |
 | `-d:nimbaseDslDebug` | off | When using the optional typed-collections DSL (`import nimbase/dsl`), prints the code generated for every `collection` declaration at compile time. |
+
+## Documentation embedding
+
+`src/nimbase/apis/llms.nim` serves `GET /llm.txt` (also `/llms.txt`, `/llms-full.txt`) from docs embedded at compile time with `staticRead` and assembled once on first use (relative links rewritten to `docs/...`, each page gets a `Path:` line; `pocketbase-ref/` and `queued/` excluded), controlled by `settings.llms.enabled` (default true; see [Settings](../concepts/settings.md#llms)). `-d:nimbaseDocsDir=/absolute/path` embeds another folder; `-d:nimbaseNoDocs` (or a missing dir) embeds nothing and serves a short notice `200` reply when enabled. Rebuild after editing docs. See [HTTP API overview](../api/overview.md#documentation-routes).
 
 ## Admin UI embedding
 
@@ -116,5 +122,7 @@ The Vite config uses `base: './'` so the dashboard works under `/_/`, and its de
 - [Configuration and the data directory](configuration.md)
 - [Deployment](deployment.md)
 - [Developing the dashboard](../admin-ui/development.md)
+- [Settings](../concepts/settings.md)
+- [HTTP API overview](../api/overview.md)
 - [Embedding NimBase](../library/embedding.md)
 - [Contributing](../contributing.md)

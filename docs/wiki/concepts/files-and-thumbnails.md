@@ -88,7 +88,7 @@ Routes in `apis/files.nim`:
 
 ### File token
 
-`POST /api/files/token` requires any authenticated auth record (`requireAuth`), otherwise `401 "The request requires valid record authorization token."`. It returns `200 {"token": "<fileToken JWT>"}`. The token uses the collection's `fileToken` config (default duration 180 s, secret combined with the record `tokenKey`), has JWT type `"file"`, and is validated by `findRecordByToken(..., TokenTypeFile)`. Creating a token fails with `500` `"Failed to generate file token"` if signing fails. A file token is not accepted as an auth token (type must be `auth`) and cannot itself call `/api/files/token` (that route requires auth token via `loadAuthToken`).
+`POST /api/files/token` requires any authenticated auth record (`requireAuth`), otherwise `401 "The request requires valid record authorization token."`. It returns `200 {"token": "<fileToken JWT>"}`: HS256 JWT with type `"file"`, signed with `record.tokenKey + collection.fileToken.secret`, duration from `authOptions.fileToken.duration` (default 180 s), validated by `findRecordByToken(..., TokenTypeFile)`. Signing failure → `500 "Failed to generate file token."`. Before responding it fires `onFileTokenRequest` (`FileTokenRequestEvent(record, token)`, tagged by record collection id/name); the finalizer writes `{"token": ev.token}` and a handler may replace `ev.token` before `e.next()`. A file token is not an auth token and cannot call `/api/files/token` (which requires auth via `loadAuthToken`).
 
 ### Download
 

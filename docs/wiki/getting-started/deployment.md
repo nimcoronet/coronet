@@ -194,20 +194,20 @@ rest of the data directory except `backups/`, `.pb_temp_to_delete/`, `.pb_notify
 
 Important operational details:
 
-- **No automatic scheduled backups are implemented.** `settings.backups.cron` and
-  `settings.backups.cronMaxKeep` exist and are validated, but NimBase registers only four system
-  cron jobs: `__pbMFACleanup__` (`0 * * * *`), `__pbOTPCleanup__` (`0 * * * *`),
-  `__pbLogsCleanup__` (`0 */6 * * *`) and `__pbDBOptimize__` (`0 0 * * *`, WAL checkpoint truncate +
-  `PRAGMA optimize` on both DBs). No backup cron is scheduled. Trigger backups
-  from an external scheduler (for example a systemd timer calling the API or a small library
-  program) and prune old files yourself; the `backups` directory is never pruned by NimBase. See
-  [Cron jobs](../concepts/crons.md).
-- Only one backup/restore operation can run at a time; while one is active, other create/restore
-  requests are rejected with HTTP 400 and message `"Try again later - another backup/restore process
-  has already been started"` (the restore endpoint appends a period to that sentence; the library
-  `createBackup`/`restoreBackup` procs raise a `ValueError` with the lowercase wording
-  `"try again later - another backup/restore operation has already been started"`). The health
-  endpoint's `data.canBackup` is `false` during an active operation.
+- **Automatic backups use `backups.cron` / `backups.cronMaxKeep`.** Non-empty
+  `backups.cron` registers/replaces `__pbAutoBackup__` on bootstrap and settings reload
+  (empty removes it); each run creates `@auto_pb_backup_<snakecase(appName≤50)>_<UTC
+  yyyyMMddHHmmss>.zip` (local or S3) and prunes older auto backups to `cronMaxKeep`
+  (default 3; `0` disables; manual `pb_backup_*` never pruned). Failures log
+  `[Backup cron] ...`; no alert email. Other system jobs: `__pbMFACleanup__` and
+  `__pbOTPCleanup__` (`0 * * * *`), `__pbLogsCleanup__` (`0 */6 * * *`),
+  `__pbDBOptimize__` (`0 0 * * *`). See [Backups](../concepts/backups.md#automatic-backups)
+  and [Cron jobs](../concepts/crons.md).
+- Only one backup/restore runs at a time; other create/restore requests get HTTP 400
+  `"Try again later - another backup/restore process has already been started."`
+  (`sentenize` adds the period; library calls raise lowercase `ValueError("try again
+  later - another backup/restore operation has already been started")`). Health
+  `data.canBackup` is `false` during an active operation.
 - **Restore** (`POST /api/backups/{key}/restore`) validates the backup exists, answers `204`
   immediately, then extracts the zip, swaps the data directory contents (keeping `backups/` and the
   special temp directories in place), closes the databases and triggers termination with

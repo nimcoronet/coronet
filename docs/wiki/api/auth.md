@@ -107,8 +107,8 @@ Auth token creation failure returns `500 "Failed to create auth token."`.
 
 - Applies only when `collection.mfa.enabled` is true and the auth method is non-empty (password, oauth2, otp). Not applied to auth-refresh (`authMethod ""`) or impersonate (`authMethod ""`).
 - `wantsMFA`: empty `mfa.rule` → always true; otherwise evaluates the rule against the record; rule parse/evaluation errors → `400 "Failed to authenticate."` with `data:{}`.
-- `mfaId` is read from the first query parameter `?mfaId=`, else from the body field `mfaId` (body parse error → `400 "Failed to read MFA Id"`).
-- If `mfaId` is empty: creates a `_mfas` record `{collectionRef, recordRef, method:<current auth method>}` (save error → `500 "Failed to create MFA record"`) and returns `401 {"mfaId":"<15-char id>"}`. No token, record, auth origin or alert is returned/sent yet.
+- `mfaId` is read from the first query parameter `?mfaId=`, else from the body field `mfaId` (body parse error → `400 "Failed to read MFA Id."`).
+- If `mfaId` is empty: creates a `_mfas` record `{collectionRef, recordRef, method:<current auth method>}` (save error → `500 "Failed to create MFA record."`) and returns `401 {"mfaId":"<15-char id>"}`. No token, record, auth origin or alert is returned/sent yet.
 - If `mfaId` is supplied:
   - Missing or expired (> `mfa.duration`) `_mfas` record → deletes it if found, then `400 "Invalid or expired MFA session."`.
   - `recordRef`/`collectionRef` mismatch → `400 "Invalid MFA session."`.
@@ -161,7 +161,7 @@ Fields:
   - PKCE providers: `codeVerifier` is random 43-char alphanumeric, `codeChallenge` = base64url(SHA-256(verifier)) without padding, `codeChallengeMethod` `"S256"`; non-PKCE providers return empty strings for all three.
   - `authURL` query params are sorted and URL-encoded: `client_id`, `response_type=code`, optional `scope` (space-joined, `+`-encoded), `state`, optional `code_challenge`/`code_challenge_method`, optional `response_mode=form_post` for `apple`, and trailing `&redirect_uri=`.
 - `authProviders`: legacy array cloned from providers with `logo: ""`; it is `[]` when OAuth2 is disabled (same as PocketBase). Like all successful JSON responses, `auth-methods` honors the generic `?fields=` picker; the JS SDK's `listAuthMethods()` sends `fields=mfa,otp,password,oauth2`, so legacy fields are omitted from its response.
-- Providers that fail initialization (missing built-in defaults) are silently skipped. Known provider names accepted by collection validation are `apple, bitbucket, box, discord, facebook, gitea, gitee, github, gitlab, google, instagram, kakao, lark, linear, livechat, mailcow, microsoft, monday, notion, oidc, oidc2, oidc3, okta, patreon, planningcenter, spotify, strava, trakt, twitch, twitter, vk, wakatime, yandex`; the meta provider list and defaults in NimBase cover 32 providers and do not include `instagram`/`okta` defaults (so those validate but are skipped by `auth-methods`).
+- Every provider name accepted by collection validation has built-in defaults; the accepted list (`KnownOAuth2Providers`) is exactly PocketBase's 32 providers: `apple, bitbucket, box, discord, facebook, gitea, gitee, github, gitlab, google, instagram2, kakao, lark, linear, livechat, mailcow, microsoft, monday, notion, oidc, oidc2, oidc3, patreon, planningcenter, spotify, strava, trakt, twitch, twitter, vk, wakatime, yandex`. (`instagram` and `okta` are not accepted; `instagram2` is the Instagram provider.) A provider config that fails initialization (for example a non-object entry or a corrupted name) is silently skipped by the `try/except` in the loop.
 
 `GET /api/collections/{collection}/auth-methods` errors: `404 "Missing or invalid collection context."` (rate-limit lookup when collection missing), `404 "Missing or invalid auth collection context."` (non-auth collection), `429` rate limit.
 
@@ -341,9 +341,9 @@ Errors/flows:
 
 - Body parse failure → `400 "An error occurred while loading the submitted data."`; validation errors → `400 "An error occurred while validating the submitted data."` with field errors (e.g. combined `otpId`/`password` required errors).
 - Sets request-info context `"otp"`.
-- Finds `_otps` by id; if missing, collection mismatch, expired (`age > otp.duration`), or the referenced auth record is missing → `400 "Invalid or expired OTP"` with `data:{}` (note: no trailing period in NimBase).
+- Finds `_otps` by id; if missing, collection mismatch, expired (`age > otp.duration`), or the referenced auth record is missing → `400 "Invalid or expired OTP."` with `data:{}` (the period is added by `errorJson`'s `sentenize`).
 - Consumes a hard-coded rate limit: 5 attempts per 180 seconds per `(record id, real IP)` key. Exceeding returns `429 {"data":{},"message":"Too many attempts, please try again later with a new OTP.","status":429}`. This limit applies regardless of `settings.rateLimits.enabled`/superuser status.
-- Validates the bcrypt OTP password; mismatch → `400 "Invalid or expired OTP"`.
+- Validates the bcrypt OTP password; mismatch → `400 "Invalid or expired OTP."`.
 - Triggers `onRecordAuthWithOTPRequest` with `data:{otpId,password}` and `record`. Default finalizer:
   - Deletes the used `_otps` record (delete errors logged).
   - If the record is unverified and the OTP's `sentTo` is non-empty and equals the record's email: sets `verified = true`; if MFA is disabled, sets a random 30-char password and refreshes `tokenKey` (invalidating existing tokens); saves the record (save errors are logged and do not abort auth).
@@ -368,7 +368,7 @@ Success response uses the standard auth shape `{record, token}` (captured from a
 Captured error:
 
 ```json
-{"data":{},"message":"Invalid or expired OTP","status":400}
+{"data":{},"message":"Invalid or expired OTP.","status":400}
 ```
 
 Hooks: `onRecordRequestOTPRequest`? no (that's request-otp); auth-with-otp fires `onRecordAuthWithOTPRequest`, `onRecordAuthRequest`, `onRecordEnrich`; deleting/re-saving OTP/record fires record hooks (`onRecordDelete*`, `onRecordUpdate*`).
@@ -548,7 +548,7 @@ Flow:
 - Record lookup by id; missing → `404 "The requested resource wasn't found."` (standard default not-found message).
 - Generates a **static** auth token (`refreshable:false`) with the requested duration; duration `0` uses the collection's `authToken.duration`.
 - Calls the auth response pipeline with `authMethod:""`, `meta:nil` — so `authRule` is still checked, `onRecordAuthRequest` and `onRecordEnrich` run, `?expand=` works, and MFA/login-alert tracking are skipped.
-- Token generation failure → `500 "Failed to generate static auth token"` (message lacks a period).
+- Token generation failure → `500 "Failed to generate static auth token."` (the period is added by `sentenize`).
 
 Captured success response:
 
@@ -601,7 +601,7 @@ Request body:
 Flow:
 
 1. Resolve auth collection; require OAuth2 enabled; if current auth record is from the same collection save it as fallback; set request-info context `"oauth2"`.
-2. Initialize provider config (defaults by provider name plus configured overrides). Initialization failure → `500 "Failed to init provider <name>"`.
+2. Initialize provider config (defaults by provider name plus configured overrides). Initialization failure → `500 "Failed to init provider <name>."`.
 3. Fetch token (`fetchOAuth2Token`) with `code`, `codeVerifier` (only when PKCE); failure → `400 "Failed to fetch OAuth2 token."` with `data:{}`. Then fetch user info (`fetchOAuth2User`); failure → `400 "Failed to fetch OAuth2 user."`. These two operations can be replaced in library/test code via exported `oauth2FetchToken` / `oauth2FetchUser` globals; by default they make HTTP requests (30 s timeout) to configured token/user-info URLs. Apple uses the ID token claims (unverified parse) for user info.
 4. For Apple, if `user.name` is empty, a name stored by the redirect flow under `@redirect_name_<code>` is consumed and removed.
 5. Record matching: existing `_externalAuths` row by `(collection.id, provider, providerId)` → its `recordRef` record (`404` if missing); else fallback auth record; else existing record by email (case-insensitive).
@@ -643,7 +643,7 @@ Captured response with a mocked provider (real in-process NimBase dispatch):
 
 A second login with the same provider returns the same record and `"isNew": false`.
 
-Other errors: existing external-auth record points at a missing auth record → `404` default; invalid provider config at auth time → `500 "Missing or invalid provider config."` or `500` init error; save/validation failure during record create/update is converted to `400 "Failed to authenticate."` (`ValidationError` preserved if thrown as such); `403` authRule failure.
+Other errors: existing external-auth record points at a missing auth record → `404` default; invalid provider config at auth time → `500 "Missing or invalid provider config."` or `500 "Failed to init provider <name>."`; save/validation failure during record create/update is converted to `400 "Failed to authenticate."` (`ValidationError` preserved if thrown as such); `403` authRule failure.
 
 Hooks: `onRecordAuthWithOAuth2Request`, `onRecordAuthRequest`, `onRecordEnrich`, record save hooks for created/updated auth record and `_externalAuths` record, record delete hooks for removed external auths, plus auth alert mailer hook.
 
@@ -725,11 +725,11 @@ Common auth error responses (all standard envelope unless noted):
 | `400` | `An error occurred while loading the submitted data.` | `bindBody` parse failures (all auth handlers), `auth-with-oauth2` validation/bad `createData`, `impersonate` bad duration type. |
 | `400` | `An error occurred while validating the submitted data.` | Field validation in auth handlers (`data` contains field errors). |
 | `400` | `Failed to authenticate.` | Wrong password / unknown identity / OAuth2 sign-up failure / MFA rule failure. |
-| `400` | `Failed to read MFA Id` | Body parse failure while reading MFA id from body. |
+| `400` | `Failed to read MFA Id.` | Body parse failure while reading MFA id from body. |
 | `400` | `Invalid or expired MFA session.` / `Invalid MFA session.` / `A different authentication method is required.` | MFA checks. |
-| `400` | `Invalid or expired OTP` | `auth-with-otp` invalid/expired/wrong OTP. |
+| `400` | `Invalid or expired OTP.` | `auth-with-otp` invalid/expired/wrong OTP. |
 | `429` | `Too many attempts, please try again later with a new OTP.` | `auth-with-otp` hard limit. |
-| `400` | `Invalid or expired OTP`, `Invalid or expired token.`, `Invalid or expired password reset token.`, `Invalid or expired verification token.` | Confirm endpoints (some `data:{}`; validation-token errors appear in `data.token`). |
+| `400` | `Invalid or expired OTP.`, `Invalid or expired token.`, `Invalid or expired password reset token.`, `Invalid or expired verification token.` | Confirm endpoints (some `data:{}`; validation-token errors appear in `data.token`). |
 | `400` | `The collection is not configured to allow password authentication.` | `request-password-reset` (status `400`). |
 | `403` | `The collection is not configured to allow password authentication.` | `auth-with-password`. |
 | `403` | `The collection is not configured to allow OTP authentication.` | `request-otp` / `auth-with-otp`. |
@@ -740,9 +740,9 @@ Common auth error responses (all standard envelope unless noted):
 | `404` | `Missing auth record context.` | `auth-refresh` without loaded record (defensive). |
 | `404` | `The requested resource wasn't found.` | Impersonate missing record / OAuth2 external-auth dangling reference. |
 | `401` | `{"mfaId":"..."}` | MFA pending (non-standard body). |
-| `500` | `Failed to create auth token.` / `Failed to refresh auth token.` / `Failed to generate static auth token` | Token generation errors. |
-| `500` | `Failed to create MFA record` | `_mfas` save failures / missing `_mfas` collection. |
-| `500` | `Failed to init provider <name>` / `Missing or invalid provider config.` | OAuth2 provider setup failure. |
+| `500` | `Failed to create auth token.` / `Failed to refresh auth token.` / `Failed to generate static auth token.` | Token generation errors. |
+| `500` | `Failed to create MFA record.` | `_mfas` save failures / missing `_mfas` collection. |
+| `500` | `Failed to init provider <name>.` / `Missing or invalid provider config.` | OAuth2 provider setup failure. |
 | `400` | `Failed to fetch OAuth2 token.` / `Failed to fetch OAuth2 user.` | OAuth2 HTTP exchange failure. |
 | `400` | `All superusers are verified by default.` / `All superusers can change their emails directly.` | Superuser restrictions. |
 | `400` | `Failed to request email change.` / `Failed to confirm email change.` / `Failed to set new password.` / `An error occurred while saving the verified state.` | Save/side-effect failures in confirm/request handlers. |

@@ -54,7 +54,7 @@ Tagged event types defined in `core/types.nim`:
 | `RecordEvent`, `RecordEnrichEvent`, `RecordErrorEvent` (inherits `RecordEvent`) | `[collection.id, collection.name]` |
 | `CollectionEvent` | `[collection.id, collection.name]` |
 | `MailerRecordEvent` | `[collection.id, collection.name]` of `e.record` |
-| `RecordRequestEvent`, `RecordsListRequestEvent`, `RecordAuthRequestEvent`, `RecordAuthFlowRequestEvent`, `FileDownloadRequestEvent` | `[collection.id, collection.name]` |
+| `RecordRequestEvent`, `RecordsListRequestEvent`, `RecordAuthRequestEvent`, `RecordAuthFlowRequestEvent`, `FileTokenRequestEvent`, `FileDownloadRequestEvent` | `[collection.id, collection.name]` (for `FileTokenRequestEvent`, from `e.record.collection`) |
 
 Other events (lifecycle, request types without collection tags, realtime client events, mailer global event) have no `tags` overload and are bound untagged (using `tagged` on them would not compile).
 
@@ -205,6 +205,7 @@ Other API hooks:
 |---|---|---|
 | `onSettingsListRequest` | `SettingsRequestEvent` (`oldSettings`, `newSettings`) | `GET /api/settings` |
 | `onSettingsUpdateRequest` | `SettingsRequestEvent` | `PATCH /api/settings` |
+| `onFileTokenRequest` | `FileTokenRequestEvent` (`record`, `token`) | `POST /api/files/token` (after auth check and token generation, before the response; final writes `{"token": ev.token}`) |
 | `onFileDownloadRequest` | `FileDownloadRequestEvent` (`collection`, `record`, `fileField`, `servedPath`, `servedName`) | `GET /api/files/{collection}/{recordId}/{filename}` (before opening/sending the file; final invokes the stream) |
 | `onBatchRequest` | `BatchRequestEvent` (`batch`) | `POST /api/batch` (before executing the batch transaction) |
 

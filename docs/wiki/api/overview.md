@@ -365,6 +365,18 @@ x-xss-protection: 1; mode=block
 access-control-allow-origin: *
 ```
 
+## Documentation routes
+
+NimBase-only extension (not in PocketBase): `GET /llm.txt`, `GET /llms.txt` and `GET /llms-full.txt` all serve the same Markdown documentation document, built from files embedded at compile time and assembled once on first use (then cached in memory).
+
+- No auth; routes are bound on the root router so global middlewares apply (CORS, activity logging, rate limiting when enabled, security headers, invalid-`Authorization`-token check). `HEAD` routes to `GET`.
+- With `settings.llms.enabled` true (default; missing/non-boolean treated as true): `200 OK`, `Content-Type: text/plain; charset=utf-8`, `Cache-Control: public, max-age=3600`. The document contains wiki pages in `docs/wiki/Home.md` order, then unlisted wiki pages (sorted), then specs (`ARCHITECTURE`, `CORE-SPEC`, `API-SPEC`, `UI-SPEC`, `S3-SPEC`, `DSL-SPEC`, `DECISIONS`) and `proposals/*.md` (sorted); `pocketbase-ref/` and `queued/` are excluded. Pages are nested under headings, get a `Path:` line, and relative links become `docs/...` paths. `-d:nimbaseDocsDir=/abs/path` embeds another docs folder; `-d:nimbaseNoDocs` (or missing docs dir) answers `200` with a short not-embedded notice. Rebuild after editing docs.
+- With `settings.llms.enabled: false`, all three return `404 {"data":{},"message":"File not found.","status":404}` like an unknown path. The NimBase-only `llms` key lives in `GET/PATCH /api/settings`; admin UI toggle: Settings → Application → "LLM documentation (/llm.txt)". See [Settings](../concepts/settings.md#llms), [Settings API](settings.md#llms-nimbase-extension), [Installation and building](../getting-started/installation.md#build-flags).
+
+```bash
+curl -s http://127.0.0.1:8090/llm.txt | head
+```
+
 ## Real IP and trusted proxies
 
 `realIp(e)` is used for rate limits, `_logs`, auth origins/login alerts, superuser IP whitelist, and OAuth2 redirect confirmation:

@@ -2,7 +2,7 @@
 
 Source: `tests/run_all.sh`, `tests/config.nims`, `tests/test_*.nim`, `tests/fakes3.nim`, `tests/e2e/run.mjs`, `tests/e2e/lib/helpers.mjs`, `tests/e2e/scenarios/`, `tests/e2e/package.json`, `nimbase.nimble`
 
-NimBase has two test layers: Nim `std/unittest` suites under `tests/` (48 `tests/test_*.nim` files at the time of writing) and a differential Node.js end-to-end harness under `tests/e2e/` (105 scenario files) that runs the official PocketBase JS SDK against a reference PocketBase server and NimBase (or two reference servers) and diffs normalized results.
+NimBase has two test layers: Nim `std/unittest` suites under `tests/` (54 `tests/test_*.nim` files, 698 tests, at the time of writing) and a differential Node.js end-to-end harness under `tests/e2e/` (109 scenario files) that runs the official PocketBase JS SDK against a reference PocketBase server and NimBase (or two reference servers) and diffs normalized results.
 
 ## Unit tests
 
@@ -42,8 +42,9 @@ Suite files by area:
 |---|---|
 | Low-level DB/query | `test_sqlite.nim`, `test_query.nim`, `test_dbindex.nim`, `test_tablesync.nim` |
 | Tools | `test_security.nim`, `test_bcrypt.nim`, `test_datetime.nim`, `test_cron.nim`, `test_hook.nim`, `test_router.nim`, `test_fexpr.nim`, `test_search.nim`, `test_picker.nim`, `test_multipart.nim`, `test_mime.nim`, `test_inflector.nim`, `test_randomregex.nim`, `test_html2text.nim`, `test_thumbs.nim`, `test_zip.nim`, `test_mailer.nim`, `test_s3.nim` |
-| Core models | `test_fields.nim`, `test_collections.nim`, `test_collections_db.nim`, `test_records.nim`, `test_resolver.nim`, `test_expand.nim`, `test_tokens.nim`, `test_settings.nim`, `test_settings_reload.nim`, `test_app.nim`, `test_auth_cleanup.nim`, `test_filesystem.nim`, `test_mails.nim`, `test_dsl.nim` |
+| Core models | `test_fields.nim`, `test_collections.nim`, `test_collections_db.nim`, `test_records.nim`, `test_resolver.nim`, `test_expand.nim`, `test_tokens.nim`, `test_settings.nim`, `test_settings_reload.nim`, `test_app.nim`, `test_auth_cleanup.nim`, `test_filesystem.nim`, `test_mails.nim`, `test_dsl.nim`, `test_dsl_hooks.nim`, `test_llms.nim` |
 | HTTP API | `test_api_health.nim`, `test_api_settings.nim`, `test_api_collections.nim`, `test_api_records.nim`, `test_api_auth.nim`, `test_api_realtime.nim`, `test_api_files.nim`, `test_api_logs.nim`, `test_api_backups.nim`, `test_api_crons.nim`, `test_api_batch.nim`, `test_api_middlewares.nim` |
+| Fix regression suites | `test_request_fixes.nim`, `test_ops_fixes.nim`, `test_core_fixes.nim`, `test_password_filter.nim` |
 | Shared helper | `tests/fakes3.nim` (not a `test_*.nim` suite) |
 
 `test_dsl.nim` also compiles intentionally invalid DSL programs from `tests/dsl_errors/` and checks compiler error messages; `tests/dsl_migration_probe.nim` is a helper used by the DSL migration tests.
@@ -154,7 +155,7 @@ Exit status:
 
 ### Known accepted diff
 
-`docs/DECISIONS.md` records an accepted divergence for `logs_list_filter`: NimBase stores `ApiError` data or `null` in request log `data.details` for errors, whereas PocketBase stores the wrapped Go error text (for example `sql: no rows in result set`). That scenario is expected to DIFF only on that field. See [Compatibility](compatibility.md) for the full list of known divergences.
+Two scenarios are accepted differential diffs: `logs_list_filter` (NimBase stores `ApiError` data or `null` in request log `data.details` for errors vs PocketBase's wrapped Go error text) and `files_thumb_and_url` (hashed thumbnail bytes differ from Go's encoders; dimensions/headers match). The harness strips the NimBase-only `llms` key from settings before comparison. See [Compatibility](compatibility.md).
 
 ## See also
 

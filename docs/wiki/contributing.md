@@ -182,7 +182,7 @@ node tests/e2e/run.mjs --only=records  # only scenarios whose name/file contains
 
 How it works:
 
-- Loads every `tests/e2e/scenarios/*.mjs` sorted by filename (105 scenarios currently). Each module
+- Loads every `tests/e2e/scenarios/*.mjs` sorted by filename (109 scenarios currently). Each module
   exports `name`, an async `run(pb, ctx)` function, and optionally `timeoutMs` (default 30000 ms).
   `pb` is a `PocketBase` client already authenticated as the superuser (`admin@example.com` /
   `1234567890`); its auto-cancellation is disabled and mutating requests are spaced by 5 ms so

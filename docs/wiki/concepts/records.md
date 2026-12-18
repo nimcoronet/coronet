@@ -67,7 +67,7 @@ Modifier behavior (see [Fields](fields.md) for the full table):
 
 At the REST record endpoints (`POST`/`PATCH`), request bodies are parsed as follows:
 
-- Accepted non-empty body `Content-Type`s: `application/json`, `multipart/form-data`, `application/x-www-form-urlencoded`, `text/xml`, `application/xml`. Any other content type with a non-empty body → `400` `Unsupported Content-Type.` JSON bodies must be objects; parsing errors → 400 generic message. Empty body → empty object.
+- Accepted non-empty `Content-Type`s (raw header prefix, case-sensitive): `application/json`, `multipart/form-data`, `application/x-www-form-urlencoded`, `text/xml`, `application/xml`. JSON must be an object; malformed JSON/form → `400` generic `Something went wrong while processing your request.` (the parser's invalid-formatting message is replaced). Unsupported content type with a body → `400` `Unsupported Content-Type.` A non-empty XML body gets the generic `400` on record endpoints (the request-info map cannot decode XML), though other struct endpoints parse XML. Empty body → `{}` regardless of header.
 - Multipart fields are strings (repeated keys become arrays); a multipart field named `@jsonPayload` is parsed as a JSON object and merged into the data. Uploaded files are collected per form field name (`field`, `+field`, `field+`).
 - Modifier keys in the data are resolved against a fresh copy of the record: keys are sorted by length ascending (so base keys run before longer modifiers), each accepted key is applied through `record.set`, the modifier key is removed, and the resulting base field value is written back into the request data. For password fields the plain value is carried through the data for form validation.
 - Hidden fields are stripped from the submitted data and pending uploads for non-superusers (except the auth `password` field). On PATCH, only submitted fields (plus unknown keys) are in the data.
@@ -85,6 +85,8 @@ Field validation is invoked by `saveRecord` unless `validate = false` (through `
 2. `validateFields` iterates every collection field, calls `field.validateValue(app, record)`, and collects the first error per field into a JObject keyed by field name. If any errors exist it raises `ValidationError(errors)`.
 
 The API converts a `ValidationError` during create/update into `400` with message `Failed to create record.` / `Failed to update record.` and `data` = the field errors object (each value `{code, message, params?}`). `validateRecord(app, r)` exposes the hook+validation chain directly.
+
+`errorJson` applies PocketBase's `sentenize` to every top-level error `message` and every nested `message` in `data` (trim, uppercase first char, append `.` unless ending `.?!`; internal `"Invalid or expired OTP"` returns `"Invalid or expired OTP."`).
 
 ## Save lifecycle (`saveRecord`)
 
@@ -135,7 +137,7 @@ Public record export (`recordToJson`):
 
 `recordJson(r)` is used by the REST API: it wraps `recordToJson`, unconditionally removes auth `password`/`tokenKey`, and emits `expand` whenever `r.expand` is an initialized JSON object — including an empty `{}` (for example after a successful `?expand=` request with no matching relations). `customVisibility["expand"] = false` suppresses it.
 
-API record responses also apply the `?fields=` picker: comma-separated field paths (dot notation for nested objects), `*` wildcard, and the `:excerpt(max, withEllipsis?)` string modifier (strips HTML tags and collapses whitespace, truncates to `max` runes, appends `...` when the second argument is truthy in `castToBool`: `1`, `t`, `T`, `TRUE`, `true`, or `True`). Paginated results (JSON object with exactly `page`, `perPage`, `totalItems`, `totalPages` and `items`) have the picker applied to `items` only. Invalid picker syntax/modifier → `400` generic error.
+API responses apply `?fields=` **once** inside `e.json()` (record handlers do not pre-pick): comma-separated dot paths, `*` wildcard, and `:excerpt(max, withEllipsis?)` (strips HTML/collapses whitespace, truncates to `max` runes, appends `...` when truthy in `castToBool`: `1`, `t`, `T`, `TRUE`, `true`, `True`). Paginated results (exact keys `page`, `perPage`, `totalItems`, `totalPages`, `items`) apply the picker to `items` only. Invalid picker syntax/modifier → `400` default message on every JSON route.
 
 ### Enrichment and email visibility
 
@@ -167,7 +169,7 @@ Record saves/deletes fire the record hooks listed above; realtime record-change 
 
 ## Record REST endpoints
 
-All record routes are under `/api/collections/{collection}/records`; `{collection}` may be the collection id or case-insensitive name. Body-size limit for create/update is computed dynamically: 32 MiB default plus per-field allowances (`file`: `maxSize or 5 MiB` × `maxSelect or 1`; `json`: `maxSize or 1 MiB`; `editor`: `maxSize or 5 MiB`); larger request body → `413` `Request entity too large.`. Missing collection: for POST/PATCH the body-limit middleware returns `404` `Missing or invalid collection context.`; for GET/DELETE handlers return `404` `Missing collection context.`. View collections reject create/update/delete with `400` `Unsupported collection type.`.
+All record routes are under `/api/collections/{collection}/records`; `{collection}` is the collection id or case-insensitive name. Create/update body limit is computed dynamically: 32 MiB + per-field allowances (`file`: `maxSize or 5 MiB` × `maxSelect or 1`; `json`: `maxSize or 1 MiB`; `editor`: `maxSize or 5 MiB`). The route-level `pbBodyLimit` has the same id as the global 32 MiB middleware and replaces it in place, so this computed limit is effective (larger than 32 MiB accepted when computed larger); exceeding it → `413` `Request entity too large.`. Missing collection: POST/PATCH body-limit middleware returns `404` `Missing or invalid collection context.`; GET/DELETE handlers return `404` `Missing collection context.`. View collections reject create/update/delete with `400` `Unsupported collection type.`.
 
 | Method & path | Rules & behavior |
 |---|---|

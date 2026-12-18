@@ -1,6 +1,6 @@
 # Settings
 
-Source: `src/nimbase/core/settings.nim`, `src/nimbase/apis/settings.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/records_auth.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/apis/batch.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/tools/mailer.nim`, `src/nimbase/cli.nim`, `docs/DECISIONS.md`
+Source: `src/nimbase/core/settings.nim`, `src/nimbase/apis/settings.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/records_auth.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/apis/batch.nim`, `src/nimbase/apis/llms.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/tools/mailer.nim`, `src/nimbase/cli.nim`, `docs/DECISIONS.md`
 
 Application settings are a single JSON object stored in the `_params` table of `data.db` under the row id `"settings"`. `defaultSettings()` returns the full default object; `loadSettings` merges stored values over the defaults; `saveSettings` validates, optionally encrypts, persists, and updates `app.settings`. The settings API exposes `GET/PATCH /api/settings` and two connection-test endpoints, all requiring a superuser auth record.
 
@@ -17,6 +17,7 @@ Application settings are a single JSON object stored in the `_params` table of `
 | `meta` | object | see below | Application metadata, mail sender defaults, admin UI appearance. |
 | `rateLimits` | object | see below | Request rate limiting rules (disabled by default). |
 | `trustedProxy` | object | see below | Proxy header handling for client IP resolution (`realIp`). No validation rules. |
+| `llms` | object | `{"enabled": true}` | **NimBase-only extension** (not in PocketBase): switches the `/llm.txt` / `/llms.txt` / `/llms-full.txt` routes. See below. |
 | `batch` | object | see below | `/api/batch` feature flag and limits. |
 | `logs` | object | see below | Request/application log filtering, cleanup and fields. |
 
@@ -115,6 +116,16 @@ Runtime matching:
 
 `GET /api/health` for a superuser reports `realIP` (computed via `realIp`) and `possibleProxyHeader` (first non-empty header among `trustedProxy.headers`, `CF-Connecting-IP`, `Fly-Client-IP`, `X-Forwarded-For`).
 
+### `llms`
+
+NimBase-only key (not in PocketBase), present in GET/PATCH settings responses:
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | True (or missing/non-boolean) serves `/llm.txt`, `/llms.txt`, `/llms-full.txt` with the embedded docs (assembled once on first use); `false` returns `404 {"data":{},"message":"File not found.","status":404}` for all three. |
+
+No validation rules; PATCH deep-merge accepts whole or partial `llms`. `llmTextEnabled(app)` treats missing/`null`/non-boolean as `true`; only explicit `false` disables. See [HTTP API overview](../api/overview.md#documentation-routes), [Installation and building](../getting-started/installation.md) and [Settings pages](../admin-ui/settings.md).
+
 ### `batch`
 
 | Key | Type | Default | Description |
@@ -158,7 +169,7 @@ Common validation error codes/messages:
 | `validation_invlaid_ip_or_subnet` | `Invalid IP or CIDR subnet.` | `superuserIPs`, `rateLimits.excludedIPs` (typo is in the code) |
 | `validation_conflicting_rate_limit_rule` | `Rate limit rule configuration with label ... already exists or conflicts with another rule.` | Conflicting rate limit rules |
 
-`trustedProxy` has no validation rules. Note that `saveSettings` validates against defaults but persists the object it was given (after removing empty S3 secrets); the HTTP PATCH handler always merges the patch over the current settings first, and `loadSettings` merges stored JSON over defaults.
+`trustedProxy` and `llms` have no validation rules. Note that `saveSettings` validates against defaults but persists the object it was given (after removing empty S3 secrets); the HTTP PATCH handler always merges the patch over the current settings first, and `loadSettings` merges stored JSON over defaults.
 
 ## Persistence, encryption and reload hooks
 

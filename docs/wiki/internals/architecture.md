@@ -1,6 +1,6 @@
 # Architecture
 
-Source: `src/nimbase_main.nim`, `src/nimbase.nim`, `src/nimbase/core/app.nim`, `src/nimbase/core/types.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/apis/admin_ui.nim`, `src/nimbase/cli.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/core/migrations.nim`, `src/nimbase/db/sqlite3_ffi.nim`
+Source: `src/nimbase_main.nim`, `src/nimbase.nim`, `src/nimbase/core/app.nim`, `src/nimbase/core/types.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/apis/admin_ui.nim`, `src/nimbase/apis/llms.nim`, `src/nimbase/cli.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/core/migrations.nim`, `src/nimbase/db/sqlite3_ffi.nim`
 
 NimBase is a PocketBase-compatible backend written in Nim 2.4. It targets the PocketBase v0.23+ REST/realtime API (reference source snapshot v0.43.1) so the official `pocketbase` JS SDK works unchanged. It compiles to a single self-contained binary (vendored SQLite 3.55.0, embedded admin UI) and can also be imported as a Nim library.
 
@@ -11,7 +11,7 @@ NimBase is a PocketBase-compatible backend written in Nim 2.4. It targets the Po
 - A response may carry a `stream` callback (`proc(sock: AsyncSocket): Future[void]`) in `Response.stream`. For SSE and large file downloads the server writes the status line and headers, sets `Connection: close` if absent, awaits the callback, then closes the socket.
 - Outbound email is queued to a background `Thread` fed by a `Channel[string]` in `core/mails.nim`; SMTP/sendmail work runs off the event loop, while mailer hooks fire synchronously before queueing (see [Hook system](hook-system.md)).
 - Errors are Nim exceptions. `dispatch` catches `CatchableError` and `Defect` and converts them to PocketBase error JSON via `handleException`:
-  - `ApiError` → `{"data": <data or {}>, "message": <message>, "status": <status>}`. The first character of the message is uppercased if lowercase.
+  - `ApiError` → `{"data": <data or {}>, "message": <message>, "status": <status>}`; `errorJson` passes the message and every nested validation `message` through `sentenize` (trim, uppercase first character, append `.` unless it ends with `.`, `?` or `!`).
   - `ValidationError` → status 400, message `"An error occurred while validating the submitted data."`, `data` = the errors object.
   - Any other exception → status 500, message `"Something went wrong while processing your request."`; in dev mode (`AppConfig.isDev`) the error message and stack trace are printed to stderr.
 - Logs are buffered in `App.pendingLogs` and flushed to `auxiliary.db` every 200 entries, every 2 seconds by a serve loop, on `close()`, and before log API reads/cleanup. In dev mode `core/logs.log` also prints each entry to stderr. Log filtering uses `settings.logs.maxDays` (0 disables logging) and `settings.logs.minLevel`.
@@ -42,7 +42,7 @@ src/nimbase/
     thumbs.nim                  stb-based image thumbnails
     s3.nim                      SigV4 S3 client (uploader/multipart, list, errors)
     dbindex.nim                 CREATE INDEX parse/build helpers
-    html2text.nim, randomregex.nim, zip.nim
+    html2text.nim, randomregex.nim, zip.nim, inflate.nim (pure-Nim RFC 1951 deflate)
   core/
     types.nim                   shared types: App, Collection, Field subclasses, Record,
                                 Event types, config, errors
@@ -67,7 +67,7 @@ src/nimbase/
     middlewares.nim             CORS, auth loading, rate limit, body limit, activity logger, etc.
     helpers.nim                 inherit, requireCollection, realIp/remoteIp, IP/CIDR matching
     health.nim, settings.nim, collections.nim, records_crud.nim, records_auth.nim,
-    realtime.nim, files.nim, logs.nim, crons.nim, batch.nim, backups.nim
+    realtime.nim, files.nim, logs.nim, crons.nim, batch.nim, backups.nim, llms.nim
   cli.nim                       parseopt CLI (serve, superuser, migrate, version)
   dsl.nim                       optional typed-collections macro (not imported by core/apis)
 ui/                             Vite + React + Bootstrap dashboard (embedded into binary)
@@ -84,15 +84,14 @@ The public `nimbase` module exports `core/[types, app, fields, collections, coll
 
 `newApp(config = AppConfig(dataDir: "data"))` constructs an `App` with no I/O:
 
-- Validates/falls back an empty `dataDir` to `"data"`.
-- Creates a fresh `Router[RequestEvent]`, `Cron`, and `defaultSettings()` in memory.
-- Initializes every hook to a new empty hook (lifecycle, record, collection, mailer, realtime, request and response hooks listed in [Hook system](hook-system.md)).
-- Binds the internal `FilesystemRefreshHookId` handler on `onSettingsReload` at priority `1_000_000`; after calling `e.next()`, if `app.db` is open it rebuilds `app.filesystem` from the current settings via `newFilesystem(app)`.
+- Validates/falls back an empty `dataDir` to `"data"`; normalizes `queryTimeoutMs <= 0` to `DefaultQueryTimeoutMs = 30000` ms.
+- Creates `Router[RequestEvent]`, `Cron`, and `defaultSettings()` in memory, and initializes every hook empty (see [Hook system](hook-system.md)).
+- Binds two priority-`1_000_000` `onSettingsReload` handlers (each calls `e.next()` first): `FilesystemRefreshHookId` rebuilds `app.filesystem` via `newFilesystem(app)` when `app.db` is open; `__nimbaseAutoBackupCron__` calls `loadAutoBackupJob(app)` to register/replace/remove `__pbAutoBackup__` from `settings.backups.cron`.
 
 `bootstrap()` is idempotent (`bootstrapped` flag). It triggers `onBootstrap` with a final callback that performs, in order:
 
 1. `createDir(dataDir)`.
-2. Open `data.db` into `app.db` and `auxiliary.db` into `app.auxDb`, using `DefaultPragmas`.
+2. Open `data.db` into `app.db` and `auxiliary.db` into `app.auxDb`, using `DefaultPragmas` and `app.config.queryTimeoutMs` (set per-statement SQLite progress-handler timeout; `DefaultQueryTimeoutMs = 30000`).
 3. `runSystemMigrations(app)`:
    - `auxiliary.db`: creates `_logs` table/indexes if not exists, creates `_migrations`, marks `1640988000_aux_init.go`.
    - `data.db`: creates `_migrations`; if `1640988000_init.go` is not yet marked, in one transaction creates `_collections`, `_params`, system collections (`_superusers`, `_externalAuths`, `_mfas`, `_otps`, `_authOrigins`, default `users` collection with id `_pb_users_auth_`), and marks the init migration.
@@ -104,6 +103,7 @@ The public `nimbase` module exports `core/[types, app, fields, collections, coll
    - `__pbOTPCleanup__` at `0 * * * *` deletes expired `_otps` records using `otp.duration` (default 180s).
    - `__pbLogsCleanup__` at `0 */6 * * *` runs `logsCleanup()`.
    - `__pbDBOptimize__` at `0 0 * * *` runs `PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize;` on both DBs.
+   - `__pbAutoBackup__` only when `settings.backups.cron` is non-empty (`loadAutoBackupJob`): creates `@auto_pb_backup_<snakecase(appName≤50)>_<UTC timestamp>.zip` and prunes older auto backups to `cronMaxKeep` by modification time.
 8. Runs pending registered user migrations (`runMigrations`).
 9. Sets `bootstrapped = true`.
 
@@ -121,7 +121,7 @@ Because `onBootstrap` handlers wrap the final callback, a handler that does not 
 2. Calls `registerApiRoutes(app, cfg)`. This marks `app.store["__routesRegistered"] = true` so it is idempotent per app; binds the installer cleanup hook (deletes the temporary installer superuser after any other `_superusers` record is created); binds global middlewares and all `/api` groups plus `/_/` and the static `/{path...}` route.
 3. Binds an `onTerminate` handler that, when `e.isRestart` is true, schedules an async 500 ms delay (to let an in-flight response finish) and on POSIX calls `execv(getAppFilename(), original argv)`; if `execv` fails it writes `[nimbase] restart failed: ...` and exits 1. Non-POSIX exits 1. This implements the re-exec after backup restore.
 4. Triggers `onServe` with a `ServeEvent(app, router, address)`. The default final callback:
-   - Prints the startup banner unless `cfg.showStartBanner` is false: server base URL, REST API URL, Dashboard URL.
+   - Prints the startup banner unless `cfg.showStartBanner` is false or `app.config.hideStartBanner` is true: server base URL, REST API URL, Dashboard URL.
    - If `not app.hasSuperuser()`, creates/reuses the temporary installer superuser (`email = "__pbinstaller@example.com"`, random 30-character password), creates a 30-minute static auth token (`newStaticAuthToken`), and prints `http://<base>/_/#/pbinstall/<token>`.
    - Starts the cron scheduler (`app.cron.start()`).
    - Starts an async loop that calls `app.flushLogs()` every 2 seconds.
@@ -173,6 +173,7 @@ Unknown flags fail with `Error: unknown flag --<name>` and exit 1. The first pos
 
 - `dispatch(app, e)` — routes the request through `app.router.match(method, path)`. If matched it sets `pathParams` and runs the flattened middleware chain plus route action with `runChain` (`e.next()` semantics). If not matched it still runs all root middlewares and a final handler that raises 405 `"Method Not Allowed."` on method mismatch or 404 `"The requested resource wasn't found."`. If the handler wrote nothing the response status becomes 204. Exceptions are converted by `handleException`.
 - `testRequest(app, method, url, body, headers)` — in-process request/response without sockets, used by unit tests; stream responses are not executed.
+- `registerApiRoutes` also binds `GET /llm.txt`, `/llms.txt`, `/llms-full.txt` (`apis/llms.nim`) serving compile-time docs per `settings.llms.enabled`.
 - `newRequest` — parses URL/method/query/headers, sets `remoteIp` and `realIp` to the socket IP (`127.0.0.1` in tests).
 - `listenAndServe(app, address, maxBody = DefaultMaxBody)` — `newAsyncHttpServer(reuseAddr = true, maxBody = 256 * 1024 * 1024)`, parses `host:port`, listens, and accepts requests in a loop (`acceptRequest` when ready, otherwise sleeps 50 ms). Per-request body limits are enforced by middleware (global 32 MB; per-record collection limit; uploads/batch override). `HEAD` requests write headers and `Content-Length` but no body.
 - `parseAddress(address)` — splits on the last `:`; a missing colon defaults the port to 8090.

@@ -45,6 +45,13 @@ Summary shows "Enabled"/"Disabled"; error badge when `errors.batch` exists.
 - **Max processing time (in seconds)** (`batch.timeout`), number min 1 required when enabled.
 - **Max body size (in bytes)** (`batch.maxBodySize`), number min 0; placeholder "Default to 128MB"; help "0 uses the default 128MB limit."
 
+### LLM documentation (`/llm.txt`) (collapsible)
+
+NimBase-only section `LLM documentation (/llm.txt)` (robot icon), summary "Enabled"/"Disabled", error badge on `errors.llms`.
+
+- Toggle **Serve the documentation at /llm.txt** (`llms.enabled`, id `llms-enabled`); normalized `s.llms?.enabled !== false` (default on; only explicit `false` disables). Help says the full built-in docs are readable at `/llm.txt` (also `/llms.txt`, `/llms-full.txt`), contain no app data, and answer 404 when disabled.
+- `llms` is a tracked Application form key; toggling marks dirty and saves `{"llms":{"enabled": <bool>}}` via `PATCH /api/settings`.
+
 ### IP proxy headers (collapsible)
 
 Summary shows "Enabled" (headers configured), "Disabled", or a warning: "Proxy header detected" when a proxy header is detected but none configured, or "Configured header mismatch" when configured does not include the detected header.
@@ -82,6 +89,8 @@ Summary shows `Disabled` when `logs.maxDays == 0`, otherwise `<maxDays> days`.
 - **Min log level** (`logs.minLevel`), number min -100 max 100 required; help maps default levels `-4:DEBUG, 0:INFO, 4:WARN, 8:ERROR` and says lower levels are ignored.
 - **Enable IP logging** toggle (`logs.logIP`).
 - **Enable Auth ID logging** toggle (`logs.logAuthId`).
+
+No input exists for `logs.maxDataSize`; the normalized form preserves the server value when saving other log fields.
 
 Save uses `Successfully saved application settings.` toasts.
 

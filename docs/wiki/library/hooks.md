@@ -58,10 +58,10 @@ Rules:
   A tagged view with no tags matches every event. `bindFn`/`bind` on a tagged view adds
   the same wrapper to the underlying hook.
 - The event types with a `tags` overload are: `RecordEvent` (also covering
-  `RecordErrorEvent`), `RecordEnrichEvent`, `CollectionEvent` (and
-  `CollectionErrorEvent`), `MailerRecordEvent`, `RecordRequestEvent`,
-  `RecordsListRequestEvent`, `RecordAuthRequestEvent`, `RecordAuthFlowRequestEvent`,
-  `FileDownloadRequestEvent`. All other events have no collection tagging.
+  `RecordErrorEvent`), `RecordEnrichEvent`, `CollectionEvent` (and `CollectionErrorEvent`),
+  `MailerRecordEvent`, `RecordRequestEvent`, `RecordsListRequestEvent`,
+  `RecordAuthRequestEvent`, `RecordAuthFlowRequestEvent`, `FileTokenRequestEvent`,
+  `FileDownloadRequestEvent`. Other events have no collection tagging.
 
 ## Event types and fields
 
@@ -88,6 +88,7 @@ All event objects inherit `HookEvent` (`nextFn`). Derived events add fields:
 | `CollectionRequestEvent` | `RequestEvent` | `collection: Collection` |
 | `CollectionsListRequestEvent` | `RequestEvent` | `collections: seq[Collection]`, `result: JsonNode` |
 | `SettingsRequestEvent` | `RequestEvent` | `oldSettings: JsonNode`, `newSettings: JsonNode` |
+| `FileTokenRequestEvent` | `RequestEvent` | `record: Record` (authenticated record), `token: string` (generated token; replaceable) |
 | `FileDownloadRequestEvent` | `RequestEvent` | `collection`, `record`, `fileField: FileField`, `servedPath: string`, `servedName: string` |
 | `RealtimeConnectRequestEvent` | `RequestEvent` | `client: RealtimeClient`, `idleTimeoutMs: int` (default `DefaultIdleTimeoutMs = 300000`) |
 | `RealtimeSubscribeRequestEvent` | `RequestEvent` | `client: RealtimeClient`, `subscriptions: seq[string]` |
@@ -194,7 +195,7 @@ handler pipeline; the response is usually left unwritten and `dispatch` sets sta
 
 | Hook | Event | Request / data | `e.next()` / no `next()` |
 |---|---|---|---|
-| `onRecordsListRequest` | `RecordsListRequestEvent` | `GET /api/collections/{collection}/records`; `records` loaded and `result` circle built first | `next()` enriches records (fires `onRecordEnrich`), applies the empty-search timing throttle, rebuilds `result.items`, applies `?fields=` and responds 200 with `e.result` (which a hook may replace) |
+| `onRecordsListRequest` | `RecordsListRequestEvent` | `GET /api/collections/{collection}/records`; `records` loaded and `result` built first | `next()` enriches records (fires `onRecordEnrich`), applies the empty-search timing throttle, rebuilds `result.items`, and responds 200 with `e.result` (replaceable); `e.json()` applies `?fields=` once |
 | `onRecordViewRequest` | `RecordRequestEvent` | `GET /api/collections/{collection}/records/{id}`; `record` loaded and access rule checked | `next()` enriches the record and responds 200 |
 | `onRecordCreateRequest` | `RecordRequestEvent` | `POST /api/collections/{collection}/records`; `record` created from request data and create rules checked | `next()` submits the record form (validation, then `saveRecord` which fires record model hooks), enriches and responds 200 |
 | `onRecordUpdateRequest` | `RecordRequestEvent` | `PATCH /api/collections/{collection}/records/{id}`; `record` loaded and rules checked | `next()` submits the record form, enriches and responds 200 |
@@ -236,6 +237,12 @@ overload).
 |---|---|---|---|
 | `onSettingsListRequest` | `SettingsRequestEvent` | `GET /api/settings`; both `oldSettings` and `newSettings` are clones of `app.settings` | `next()` responds 200 with `redactedSettings(ev.newSettings)` |
 | `onSettingsUpdateRequest` | `SettingsRequestEvent` | `PATCH /api/settings`; `oldSettings` clones current settings, `newSettings` is the deep-merged body | `next()` calls `saveSettings(ev.newSettings)` (which validates, persists, fires `onSettingsReload`) and responds with the redacted saved settings; validation errors become 400 `"An error occurred while saving the new settings."` |
+
+### File token hook
+
+| Hook | Event | Tagged | When it fires | `e.next()` / no `next()` |
+|---|---|---|---|---|
+| `onFileTokenRequest` | `FileTokenRequestEvent` | by collection id/name (from `record.collection`) | `POST /api/files/token` after `requireAuth()` and token generation, before responding; guests/invalid tokens fail 401 before the hook. | `next()` responds `200 {"token": ev.token}` (handlers may replace `ev.token` before `next()`). Without `next()` the built-in response is skipped (handler response or dispatch `204`). Exceptions propagate to the API error handler. |
 
 ### File download hook
 
@@ -468,6 +475,17 @@ app.onSettingsReload.bindFn(proc (e: SettingsReloadEvent) =
 app.onSettingsUpdateRequest.bindFn(proc (e: SettingsRequestEvent) =
   echo e.oldSettings["meta"]["appName"].getStr, " -> ",
        e.newSettings["meta"]["appName"].getStr
+  e.next())
+```
+
+### File token
+
+```nim
+import nimbase
+
+let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-file-token"))
+app.onFileTokenRequest.tagged("users").bindFn(proc (e: FileTokenRequestEvent) =
+  echo "file token for ", e.record.id
   e.next())
 ```
 

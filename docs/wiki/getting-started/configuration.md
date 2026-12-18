@@ -13,7 +13,7 @@ CLI flag table is in [Command line](cli.md#flags).
 | Source | What it sets | Notes |
 |---|---|---|
 | Command line (`nimbase serve ...`) | `AppConfig.dataDir`, `AppConfig.isDev`, `AppConfig.encryptionEnv`, and `ServeConfig` fields | Defaults are applied when flags are omitted; see the flag table in [Command line](cli.md#flags). |
-| Application settings (`_params` row `settings`) | SMTP, S3, backups, app metadata, rate limits, trusted proxy, batch, logs, superuser IPs | Edited through the dashboard or `GET`/`PATCH /api/settings` (superuser only), or with the library API. See [Settings](../concepts/settings.md). |
+| Application settings (`_params` row `settings`) | SMTP, S3, backups, app metadata, rate limits, trusted proxy, batch, logs, superuser IPs, and the NimBase-only `llms.enabled` switch | Edited through the dashboard or `GET`/`PATCH /api/settings` (superuser only), or with the library API. See [Settings](../concepts/settings.md). |
 | Environment variable named by `--encryptionEnv` | 32-byte key for encrypting the stored settings JSON | Only this variable is read by the server; there are no `PORT`, `NIMBASE_*` or `.env` lookups. |
 
 There is no settings file precedence chain: stored settings are merged over built-in defaults
@@ -30,7 +30,7 @@ cron are initialized. Its fields (`core/types.nim`):
 | `dataDir` | `string` | `"data"` | Data directory. `newApp` replaces an empty string with `"data"`. |
 | `isDev` | `bool` | `false` | Set by `--dev`; prints accepted logs and unhandled exception stack traces to stderr and changes OTP request behavior. |
 | `encryptionEnv` | `string` | `""` | Name of the environment variable holding the settings encryption key (not the key itself). |
-| `queryTimeoutMs` | `int` | `0` | Declared in `AppConfig`, but not read anywhere in the current code. |
+| `queryTimeoutMs` | `int` | `0` | Per-statement SQLite query timeout in milliseconds. `newApp` normalizes `<= 0` to `DefaultQueryTimeoutMs = 30000`; both database connections are opened with it (`openDb` installs a SQLite progress handler every 1000 VM opcodes). |
 | `hideStartBanner` | `bool` | `false` | Suppresses the startup banner when true (mirrors PocketBase `AppConfig.HideStartBanner`); `serve` combines it with `ServeConfig.showStartBanner`, so either flag set to hide suppresses the banner. |
 
 `ServeConfig` (`apis/base.nim`, returned by `defaultServeConfig()`):
@@ -41,7 +41,7 @@ cron are initialized. Its fields (`core/types.nim`):
 | `allowedOrigins` | `seq[string]` | `@["*"]` | CORS allowed origins. |
 | `publicDir` | `string` | `""` | Static directory served at `/`; empty means disabled. The CLI sets it to `"public"` when that directory exists and `--publicDir` was not given. |
 | `indexFallback` | `bool` | `true` | SPA fallback to `<publicDir>/index.html` for extensionless unknown paths. |
-| `showStartBanner` | `bool` | `true` | Print the "server started" banner (the installer URL is printed independently when there is no superuser). |
+| `showStartBanner` | `bool` | `true` | Print the "server started" banner unless `AppConfig.hideStartBanner` is also set (the installer URL is printed independently when there is no superuser). |
 
 Library example (compile-checked):
 

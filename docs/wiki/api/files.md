@@ -1,6 +1,6 @@
 # Files
 
-Source: `src/nimbase/apis/files.nim`, `src/nimbase/core/tokens.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/tools/thumbs.nim`, `src/nimbase/tools/mime.nim`, `src/nimbase/apis/middlewares.nim`
+Source: `src/nimbase/apis/files.nim`, `src/nimbase/core/tokens.nim`, `src/nimbase/core/types.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/tools/thumbs.nim`, `src/nimbase/tools/mime.nim`, `src/nimbase/apis/middlewares.nim`
 
 The Files API issues short-lived file access tokens and serves files stored in
 record file fields. Files live under the local storage directory
@@ -59,9 +59,7 @@ The duration comes from the collection's `authOptions.fileToken.duration`
 
 ### Hooks
 
-None. NimBase has no `onFileTokenRequest` hook (`FileTokenRequestEvent` is not
-part of `core/types.nim`). The request is written to the request log by the
-activity logger.
+`onFileTokenRequest` (`FileTokenRequestEvent`: `record`, `token`; tagged by `record.collection.id`/`name`) fires after `requireAuth()` and token generation, before responding. `next()` writes `200 {"token": ev.token}`; handlers may replace `ev.token`. Without `next()` no built-in response runs (own response or `204`); hook errors propagate to normal API error handling. Guests/invalid tokens fail `401` before the hook. Requests are logged by the activity logger.
 
 ### Example
 
@@ -248,9 +246,10 @@ and before serving. Fields: `collection`, `record`, `fileField`,
 `servedPath`, `servedName`. Handlers may modify `servedPath`, `servedName`,
 `response.headers` (for example `Content-Disposition`) or stop the chain; they
 must call `ev.next()` to run the default file-serving finalizer. If a hook
-raises an error it propagates through the normal API error handler. There is
-no tagged hook variant used by the handler itself; bind a handler directly to
-`app.onFileDownloadRequest`.
+raises an error it propagates through the normal API error handler. The event
+is tagged by the path collection's id and name, so both direct
+`app.onFileDownloadRequest.bindFn(...)` handlers and `.tagged(...)` views work;
+the handler triggers the base hook.
 
 ### Curl examples
 
@@ -282,10 +281,7 @@ const protectedUrl = pb.files.getURL(protectedRecord, protectedRecord.doc, {
 
 ### Limitations and divergences from PocketBase
 
-- There is no `onFileTokenRequest` hook (the `FileTokenRequestEvent` type and
-  `App.onFileTokenRequest` field are not present in `core/types.nim`; adding
-  them plus hook initialization/triggering would be the required change) and
-  no `ThumbError` event field.
+- The download event has no `ThumbError` field.
 - Responses do not implement `Range`, `If-Modified-Since`, `Last-Modified`
   or ETag handling; the whole file is read into memory (then streamed in
   64 KiB chunks if larger than 1 MiB).
@@ -295,7 +291,7 @@ const protectedUrl = pb.files.getURL(protectedRecord, protectedRecord.doc, {
   sources over 64,000,000 pixels are refused and fall back to the original.
   Thumb bytes therefore differ from PocketBase's encoders.
 - View-collection downloads use the view record/collection for the protected
-  check and collection path rate limiting still only has global rules.
+  check; files of view collections resolve to the source record.
 - Collection-aware file rate limiting (`<collection>:file` / `*:file`) is not
   implemented; only global rate-limit rules apply.
 

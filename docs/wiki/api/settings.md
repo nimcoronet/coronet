@@ -1,6 +1,6 @@
 # Settings
 
-Source: `src/nimbase/apis/settings.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/core/app.nim`
+Source: `src/nimbase/apis/settings.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/llms.nim`
 
 The Settings API reads and updates application settings stored in the `_params`
 table under row id `"settings"`, tests S3 connectivity, and validates test
@@ -29,6 +29,9 @@ Global notes:
   cannot be parsed and no encryption key is available.
 - There are no `onModel*` hooks in NimBase; only the settings request hooks and
   `onSettingsReload` described below.
+- Responses include the NimBase-only top-level key `llms` (default
+  `{"enabled": true}`, ignored by the e2e harness); see
+  [`llms`](#llms-nimbase-extension).
 
 ## GET /api/settings
 
@@ -50,7 +53,7 @@ None. The global `?fields=` picker is applied to any `2xx` JSON response.
 fresh server:
 
 ```json
-{"superuserIPs":[],"smtp":{"enabled":false,"port":587,"host":"smtp.example.com","username":"","authMethod":"","tls":false,"localName":""},"backups":{"cron":"","cronMaxKeep":3,"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false}},"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false},"meta":{"accentColor":"#1055c9","appName":"Acme","appURL":"http://localhost:8090","senderName":"Support","senderAddress":"support@example.com","hideControls":false},"rateLimits":{"rules":[{"label":"*:auth","audience":"","duration":3,"maxRequests":2},{"label":"*:create","audience":"","duration":5,"maxRequests":20},{"label":"/api/batch","audience":"","duration":1,"maxRequests":3},{"label":"/api/","audience":"","duration":10,"maxRequests":300}],"excludedIPs":[],"enabled":false},"trustedProxy":{"headers":[],"useLeftmostIP":false},"batch":{"enabled":false,"maxRequests":50,"timeout":3,"maxBodySize":0},"logs":{"maxDataSize":0,"maxDays":5,"minLevel":0,"logIP":true,"logAuthId":false}}
+{"superuserIPs":[],"smtp":{"enabled":false,"port":587,"host":"smtp.example.com","username":"","authMethod":"","tls":false,"localName":""},"backups":{"cron":"","cronMaxKeep":3,"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false}},"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false},"meta":{"accentColor":"#1055c9","appName":"Acme","appURL":"http://localhost:8090","senderName":"Support","senderAddress":"support@example.com","hideControls":false},"rateLimits":{"rules":[{"label":"*:auth","audience":"","duration":3,"maxRequests":2},{"label":"*:create","audience":"","duration":5,"maxRequests":20},{"label":"/api/batch","audience":"","duration":1,"maxRequests":3},{"label":"/api/","audience":"","duration":10,"maxRequests":300}],"excludedIPs":[],"enabled":false},"trustedProxy":{"headers":[],"useLeftmostIP":false},"llms":{"enabled":true},"batch":{"enabled":false,"maxRequests":50,"timeout":3,"maxBodySize":0},"logs":{"maxDataSize":0,"maxDays":5,"minLevel":0,"logIP":true,"logAuthId":false}}
 ```
 
 ### Hooks
@@ -107,7 +110,7 @@ Secret round-trip behaviour:
 patching `meta.appName` plus secrets:
 
 ```json
-{"superuserIPs":[],"smtp":{"enabled":false,"port":587,"host":"smtp.example.com","username":"","authMethod":"","tls":false,"localName":""},"backups":{"cron":"","cronMaxKeep":3,"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false}},"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false},"meta":{"accentColor":"#1055c9","appName":"WikiDemo","appURL":"http://localhost:8090","senderName":"Support","senderAddress":"support@example.com","hideControls":false},"rateLimits":{"rules":[{"label":"*:auth","audience":"","duration":3,"maxRequests":2},{"label":"*:create","audience":"","duration":5,"maxRequests":20},{"label":"/api/batch","audience":"","duration":1,"maxRequests":3},{"label":"/api/","audience":"","duration":10,"maxRequests":300}],"excludedIPs":[],"enabled":false},"trustedProxy":{"headers":[],"useLeftmostIP":false},"batch":{"enabled":false,"maxRequests":50,"timeout":3,"maxBodySize":0},"logs":{"maxDataSize":0,"maxDays":5,"minLevel":0,"logIP":true,"logAuthId":false}}
+{"superuserIPs":[],"smtp":{"enabled":false,"port":587,"host":"smtp.example.com","username":"","authMethod":"","tls":false,"localName":""},"backups":{"cron":"","cronMaxKeep":3,"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false}},"s3":{"enabled":false,"bucket":"","region":"","endpoint":"","accessKey":"","forcePathStyle":false},"meta":{"accentColor":"#1055c9","appName":"WikiDemo","appURL":"http://localhost:8090","senderName":"Support","senderAddress":"support@example.com","hideControls":false},"rateLimits":{"rules":[{"label":"*:auth","audience":"","duration":3,"maxRequests":2},{"label":"*:create","audience":"","duration":5,"maxRequests":20},{"label":"/api/batch","audience":"","duration":1,"maxRequests":3},{"label":"/api/","audience":"","duration":10,"maxRequests":300}],"excludedIPs":[],"enabled":false},"trustedProxy":{"headers":[],"useLeftmostIP":false},"llms":{"enabled":true},"batch":{"enabled":false,"maxRequests":50,"timeout":3,"maxBodySize":0},"logs":{"maxDataSize":0,"maxDays":5,"minLevel":0,"logIP":true,"logAuthId":false}}
 ```
 
 ### Hooks and persistence
@@ -313,8 +316,8 @@ Both configs have the same shape and validation:
 
 | Name | Type | Default | Description / validation |
 |---|---|---|---|
-| `backups.cron` | string | `""` | Optional. If non-empty must parse as a cron expression; parse errors become `validation_invalid_cron` with the sentenized parse error (e.g. `Invalid cron expression - must be a valid macro or to have exactly 5 space separated segments.`). **Note:** NimBase validates this setting but does not register an auto-backup cron job (see [Backups](backups.md)). |
-| `backups.cronMaxKeep` | int | `3` | If `backups.cron` is non-empty and value is `0` → `validation_required`. Negative → `validation_min_greater_equal_than_required` with threshold 1. |
+| `backups.cron` | string | `""` | If non-empty must parse as cron; errors become `validation_invalid_cron` with sentenized parser text (e.g. `Invalid cron expression - must be a valid macro or to have exactly 5 space separated segments.`). Non-empty registers/replaces the `__pbAutoBackup__` cron job on bootstrap and settings reload; clearing removes it (see [Automatic backups](../concepts/backups.md#automatic-backups)). |
+| `backups.cronMaxKeep` | int | `3` | If `backups.cron` is non-empty and `0` → `validation_required`. Negative → `validation_min_greater_equal_than_required` threshold 1. The job prunes `@auto_pb_backup_*` files to the newest `cronMaxKeep` by modification time; `0` disables pruning. |
 | `backups.s3` | object | same as `s3` | Validated as above; errors nested under `backups.s3`. |
 
 ### `meta`
@@ -332,7 +335,7 @@ Both configs have the same shape and validation:
 
 | Name | Type | Default | Description / validation |
 |---|---|---|---|
-| `logs.maxDataSize` | int64 | `0` | `Min(0)`, `Max(9007199254740991)`. Validated and stored, but **not enforced** by `core/logs.nim` in NimBase (log data is not truncated and `__pb_truncated__` is not added). |
+| `logs.maxDataSize` | int64 | `0` | `Min(0)`, `Max(9007199254740991)`. Max serialized `data` bytes per stored row; `0` uses the default 16384. Enforced on flush: keeps complete top-level members that fit plus `"__pb_truncated__": true`; message is separately capped at 8000 bytes. See [Logs](../concepts/logs.md). |
 | `logs.maxDays` | int | `5` | `Min(0)`, `Max(9007199254740991)`. `<= 0` disables log writing and makes cleanup delete all logs. |
 | `logs.minLevel` | int | `0` | Only `Max(9007199254740991)` is checked; negative values are allowed. Entries with level below this are dropped. |
 | `logs.logIP` | bool | `true` | Controls `userIP`/`remoteIP` in request log data. |
@@ -344,6 +347,14 @@ Both configs have the same shape and validation:
 |---|---|---|---|
 | `trustedProxy.headers` | string[] | `[]` | Header names checked in order by `realIp()` and reported by health's `possibleProxyHeader`. No validation. |
 | `trustedProxy.useLeftmostIP` | bool | `false` | If true take the leftmost valid IP from the header value, else the rightmost valid IP. No validation. |
+
+### `llms` (NimBase extension)
+
+NimBase-only key (e2e strips it from settings comparisons). No validation rules.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `llms.enabled` | bool | `true` | True (or missing/non-boolean) serves `/llm.txt`, `/llms.txt`, `/llms-full.txt` (`text/plain; charset=utf-8`, `Cache-Control: public, max-age=3600`) with compile-time docs; explicit `false` returns `404 {"data":{},"message":"File not found.","status":404}` for all three. `validateSettings` ignores `llms`; `llmTextEnabled` treats non-boolean as true. |
 
 ### `rateLimits`
 
@@ -413,6 +424,11 @@ curl -s -X PATCH http://127.0.0.1:8441/api/settings \
   -H "Authorization: Bearer $SUPERUSER_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"meta":{"appName":"WikiDemo"},"smtp":{"password":"secret"}}'
+
+# toggle NimBase-only LLM docs
+curl -s -X PATCH http://127.0.0.1:8441/api/settings \
+  -H "Authorization: Bearer $SUPERUSER_TOKEN" \
+  -H "Content-Type: application/json" -d '{"llms":{"enabled":false}}'
 
 # test S3 config (when enabled)
 curl -s -X POST http://127.0.0.1:8441/api/settings/test/s3 \

@@ -233,9 +233,9 @@ Enable with `authOptions.otp.enabled = true`. `otp.duration` is seconds (default
 
 - Requires `otp.enabled`, else `403` as above.
 - Body: `otpId` required 1..255, `password` required 1..71 (validation message `"An error occurred while validating the submitted data."`).
-- Looks up the `_otps` record by id; rejects with `400` `"Invalid or expired OTP"` if missing, from another collection, expired (`now - created > duration`), or its record is missing.
+- Looks up the `_otps` record by id; rejects with `400` `"Invalid or expired OTP."` if missing, from another collection, expired (`now - created > duration`), or its record is missing.
 - Hard rate limit before password verification: 5 attempts per 180 seconds keyed by `@pb_otp_<recordId>` + client IP. On exhaustion returns `429` `"Too many attempts, please try again later with a new OTP."`
-- Wrong password returns `400` `"Invalid or expired OTP"`.
+- Wrong password returns `400` `"Invalid or expired OTP."`.
 - On success: deletes the OTP record; if the record is unverified, `sentTo` is non-empty and equals the record email, marks `verified = true`; if MFA is not enabled, sets a random 30-character password and refreshes `tokenKey`; saves; then returns the standard auth response with `authMethod = "otp"`.
 - Fires `onRecordRequestOTPRequest` / `onRecordAuthWithOTPRequest` and the common auth hooks.
 
@@ -305,13 +305,13 @@ OAuth2 is enabled with `authOptions.oauth2.enabled`. Provider configurations are
 | `oidc2` | OIDC | yes | `openid email profile` (no default URLs) |
 | `oidc3` | OIDC | yes | `openid email profile` (no default URLs) |
 
-**Known discrepancy:** collection validation's `KnownOAuth2Providers` list (`core/collections.nim:82-88`) contains `instagram` and `okta` (which have no defaults in `OAuth2ProviderDefaultsTable`) and omits `instagram2`. As a result, saving a provider named `instagram` or `okta` passes collection validation but fails later in `initProvider` (auth-methods skips it; auth-with-oauth2 answers `500` `"Failed to init provider ..."`), while `instagram2` is rejected by collection validation with `validation_missing_provider`.
+Collection validation's `KnownOAuth2Providers` list (`core/collections.nim`) is exactly these 32 names (the same list PocketBase accepts), and `OAuth2ProviderDefaultsTable` (`apis/records_auth.nim`) defines defaults for every one of them. `instagram` and `okta` are not accepted by collection validation (`validation_missing_provider`); `instagram2` is the Instagram provider and is accepted.
 
 Provider config JSON fields:
 
 | Field | Description |
 |---|---|
-| `name` | Required provider name from the table (see discrepancy above) |
+| `name` | Required provider name from the 32-provider table |
 | `clientId`, `clientSecret` | Required strings; `clientSecret` is omitted from collection API responses (use includeSecrets internally) |
 | `displayName` | Optional override; falls back to table display name/name |
 | `authURL`, `tokenURL`, `userInfoURL` | Optional overrides when non-empty; otherwise table defaults. OIDC/oidc2/oidc3/mailcow have empty defaults and must be supplied for a working flow. |
@@ -500,7 +500,7 @@ Pass `--dir=PATH` as a global flag. `create` fails with "superuser already exist
 ### API behavior and guards
 
 - Superuser records are accessed through the normal records API; their system collection rules are unset, so only superusers can list/view/create/update/delete them.
-- Deleting the only remaining superuser is rejected with `400` `"You can't delete the only existing superuser"` (hook on `_superusers` delete).
+- Deleting the only remaining superuser is rejected with `400` `"You can't delete the only existing superuser."` (hook on `_superusers` delete).
 - **Installer**: when the server starts and there is no superuser other than the temporary installer, `serve` prints a URL `/_/#/pbinstall/<token>` where the record `__pbinstaller@example.com` is created with a random password and a static auth token valid for 30 minutes (`newStaticAuthToken(..., 30 * 60)`). Creating a new superuser with a different email deletes the installer record (hooks in `apis/base.nim` and `apis/records_auth.nim`). Password reset emails for the installer are refused.
 - Verification and email-change request/confirm endpoints reject `_superusers` as described above (`"All superusers are verified by default."`, `"All superusers can change their emails directly."`). Superusers can edit their own email directly through the records API when authenticated as superuser.
 - `settings.superuserIPs` (array of IPs/CIDRs): when non-empty, requests authenticated as a superuser from a non-matching `realIp` are rejected with `403` `"You are not allowed to perform this request."` by the global `superuserIPsWhitelist` middleware, during superuser auth responses (login), for protected file downloads using a superuser file token, and for backup downloads. An empty array allows every IP.

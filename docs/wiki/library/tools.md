@@ -1,5 +1,5 @@
 # Tools (security, cron, datetime, ...)
-Source: `src/nimbase/tools/security.nim`, `src/nimbase/tools/bcrypt.nim`, `src/nimbase/tools/datetime.nim`, `src/nimbase/tools/cron.nim`, `src/nimbase/tools/hook.nim`, `src/nimbase/tools/router.nim`, `src/nimbase/tools/mailer.nim`, `src/nimbase/tools/mime.nim`, `src/nimbase/tools/multipart.nim`, `src/nimbase/tools/picker.nim`, `src/nimbase/tools/inflector.nim`, `src/nimbase/tools/fexpr.nim`, `src/nimbase/tools/search.nim`, `src/nimbase/tools/thumbs.nim`, `src/nimbase/tools/html2text.nim`, `src/nimbase/tools/randomregex.nim`, `src/nimbase/tools/dbindex.nim`, `src/nimbase/tools/zip.nim`, `src/nimbase/tools/s3.nim`
+Source: `src/nimbase/tools/security.nim`, `src/nimbase/tools/bcrypt.nim`, `src/nimbase/tools/datetime.nim`, `src/nimbase/tools/cron.nim`, `src/nimbase/tools/hook.nim`, `src/nimbase/tools/router.nim`, `src/nimbase/tools/mailer.nim`, `src/nimbase/tools/mime.nim`, `src/nimbase/tools/multipart.nim`, `src/nimbase/tools/picker.nim`, `src/nimbase/tools/inflector.nim`, `src/nimbase/tools/fexpr.nim`, `src/nimbase/tools/search.nim`, `src/nimbase/tools/thumbs.nim`, `src/nimbase/tools/html2text.nim`, `src/nimbase/tools/randomregex.nim`, `src/nimbase/tools/dbindex.nim`, `src/nimbase/tools/zip.nim`, `src/nimbase/tools/inflate.nim`, `src/nimbase/tools/s3.nim`
 
 `import nimbase` re-exports `security`, `datetime`, `cron`, `hook`, `router`, `mailer`
 and `multipart`. The other modules listed here are imported explicitly from
@@ -608,14 +608,14 @@ proc hasSingleColumnUniqueIndex*(indexes: seq[string], column: string): bool
 
 ## zip
 
-Source: `src/nimbase/tools/zip.nim`
+Source: `src/nimbase/tools/zip.nim`, `src/nimbase/tools/inflate.nim`
 
 ```nim
 type
   ZipError* = object of CatchableError
   ZipEntry* = object
     name*: string
-    `method`*: int             ## 0 = stored
+    `method`*: int             ## 0 = stored, 8 = deflated
     crc32*: uint32
     compressedSize*, uncompressedSize*: uint64
     localHeaderOffset*: uint64
@@ -626,6 +626,8 @@ type
     closed*: bool
     # private offset/file/entries
 
+const MaxZipEntrySize* = 1024'u64 * 1024'u64 * 1024'u64  # 1 GiB bomb guard
+
 proc crc32*(content: string): uint32
 proc dosDateTime*(t: Time): tuple[time, date: uint16]
 proc zipSafePath*(name: string): string
@@ -634,24 +636,30 @@ proc addEntry*(z: ZipWriter, name, content: string, mtime = getTime())
 proc close*(z: ZipWriter)
 proc writeZip*(path: string, entries: openArray[tuple[name, content: string]])
 proc readZipEntries*(path: string): seq[ZipEntry]
-proc readZipEntry*(f: File, e: ZipEntry): string
-proc readZip*(path: string): seq[tuple[name, content: string]]
-proc extractZip*(zipPath, destDir: string)
+proc readZipEntry*(f: File, e: ZipEntry,
+                   maxUncompressedSize = MaxZipEntrySize): string
+proc readZip*(path: string,
+              maxUncompressedSize = MaxZipEntrySize): seq[tuple[name, content: string]]
+proc extractZip*(zipPath, destDir: string,
+                 maxUncompressedSize = MaxZipEntrySize)
 ```
 
-- Writing uses stored (uncompressed) entries with CRC-32 and DOS timestamps (UTC);
-  entry names must be non-empty relative forward-slash paths without drive letters,
-  backslashes, NUL or `..` (ZipError). Entries larger than 4 GiB are rejected; Zip64
-  is not supported. `newZipWriter` creates/truncates the file (creating parent dirs)
-  and collects central-directory entries; `addEntry` writes a local header + content;
-  `close` writes the central directory and EOCD (idempotent). `writeZip` writes all
-  entries and closes.
-- Reading: `readZipEntries` parses the central directory (tolerates trailing archive
-  comment, rejects zip64/encrypted/malformed archives with `ZipError`);
-  `readZipEntry` supports only stored entries, rejects deflate/encryption/zip64 and
-  verifies CRC-32; `readZip` reads every entry into memory.
-- `extractZip` validates every entry name with `zipSafePath` (zip-slip protection),
-  creates directories, and writes files under `destDir`.
+- Writing uses stored entries with CRC-32 and DOS timestamps (UTC); names must be
+  non-empty relative forward-slash paths without drive letters, backslashes, NUL or
+  `..` (ZipError). >4 GiB rejected; no Zip64. `newZipWriter` creates/truncates (with
+  parent dirs); `addEntry` writes a local header+content; `close` writes the central
+  directory/EOCD (idempotent); `writeZip` writes all and closes.
+- Reading: `readZipEntries` parses the central directory (tolerates trailing comment;
+  zip64/encrypted/malformed raise `ZipError`). `readZipEntry` supports **stored (0)
+  and deflated (8)** entries; deflate uses pure-Nim RFC 1951 `inflateRaw`
+  (`nimbase/tools/inflate.nim`, stored/fixed/dynamic Huffman blocks). Other methods,
+  encryption and zip64 raise `ZipError`. Size is checked against the central
+  directory and optional `maxUncompressedSize` (default `MaxZipEntrySize` = 1 GiB) and
+  CRC-32 is verified. `readZip` loads all entries; `extractZip` applies `zipSafePath`
+  (zip-slip protection), creates dirs and writes under `destDir`.
+- `inflate.nim`: `InflateError`, `DefaultMaxInflateOutput = 256 MiB`,
+  `inflateRaw*(data: string, maxOutputSize: int = DefaultMaxInflateOutput): string`
+  (raises `InflateError` on malformed input or output over the limit).
 
 ## s3
 

@@ -55,9 +55,9 @@ Not re-exported by `import nimbase`; import them explicitly when needed:
 - `nimbase/core/tablesync` (`dryRunView`, `inferViewFields`, `createRecordTable`, ...)
 - `nimbase/tools/[bcrypt, dbindex, fexpr, html2text, inflector, mime, picker,
   randomregex, search, thumbs, zip, s3]`
-- individual API modules such as `nimbase/apis/files` or `nimbase/apis/records_crud`
-  if you need their `bind*` procs directly (`nimbase/apis/base` already registers all
-  standard routes for you).
+- individual API modules such as `nimbase/apis/files`, `nimbase/apis/llms` or
+  `nimbase/apis/records_crud` if you need their `bind*` procs directly
+  (`nimbase/apis/base` already registers all standard routes for you).
 
 `import nimbase/dsl` is separate and additive; see [Typed collections (DSL)](dsl.md).
 
@@ -122,8 +122,8 @@ set to `""`.
 | `dataDir` | `string` | `"data"` | Directory containing `data.db`, `auxiliary.db`, `storage/` and `backups/` |
 | `isDev` | `bool` | `false` | Prints buffered log entries to stderr and unhandled error details/stack traces; in OTP requests it skips the recent-OTP reuse cap and always creates a new OTP record |
 | `encryptionEnv` | `string` | `""` | Name of an environment variable holding a 32-byte key; when set, the stored settings JSON is encrypted with AES-256-GCM |
-| `queryTimeoutMs` | `int` | `0` | Declared in `AppConfig` but not read anywhere in the current code |
-| `hideStartBanner` | `bool` | `false` | Declared in `AppConfig` but not read anywhere in the current code; use `ServeConfig.showStartBanner` |
+| `queryTimeoutMs` | `int` | `0` | Per-statement SQLite timeout ms; `newApp` normalizes `<= 0` to `DefaultQueryTimeoutMs = 30000`; `bootstrap` passes it to both `openDb` calls (SQLite progress handler; timeout raises `DbError` `SQLITE_INTERRUPT`). |
+| `hideStartBanner` | `bool` | `false` | Suppresses the startup banner; combined with `ServeConfig.showStartBanner` (banner shown only if both true). Installer URL still prints when no superuser. |
 
 ### `ServeConfig`
 
@@ -140,7 +140,7 @@ ServeConfig(httpAddr: "127.0.0.1:8090", allowedOrigins: @["*"],
 | `allowedOrigins` | `seq[string]` | `@["*"]` | Origins accepted by the CORS middleware; `"*"` allows any origin |
 | `publicDir` | `string` | `""` | Directory served at `/` for unmatched GET paths; `""` disables it. CLI `--publicDir` sets it; if not set and `./public` exists, `runCli` uses `"public"` |
 | `indexFallback` | `bool` | `true` | For extensionless paths in `publicDir`, serve `publicDir/index.html` when the file is missing |
-| `showStartBanner` | `bool` | `true` | Prints the server URL and dashboard URL at startup |
+| `showStartBanner` | `bool` | `true` | Prints the server URL and dashboard URL at startup; combined with `AppConfig.hideStartBanner` (either set to hide suppresses the banner) |
 
 `serve` uses `cfg.httpAddr`; the `address` field on `ServeEvent` is informative and
 changing `e.address` does not change the listening address (see
@@ -225,6 +225,10 @@ The admin UI is embedded at compile time from `ui/dist`
 - `-d:nimbaseUiDir=/absolute/path` to embed a different build directory, or
 - `-d:nimbaseNoUi` to skip embedding (the `/_/` page then shows a notice telling you
   to build the UI).
+
+## Documentation embedding
+
+`/llm.txt`, `/llms.txt` and `/llms-full.txt` serve docs compiled from `docs/` (`src/nimbase/apis/llms.nim`), controlled by `settings.llms.enabled` (default true). `-d:nimbaseDocsDir=/abs/path` embeds another folder; `-d:nimbaseNoDocs` embeds nothing (short notice); rebuild after editing docs. See [Installation and building](../getting-started/installation.md#documentation-embedding).
 
 ## Limits and divergences
 
