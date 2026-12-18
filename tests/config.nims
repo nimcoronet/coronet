@@ -1,0 +1,5 @@
+switch("mm", "orc")
+switch("define", "ssl")
+switch("path", "$projectDir/../src")
+switch("hint", "XDeclaredButNotUsed:off")
+switch("outdir", "$projectDir/../tmp/testbin")
