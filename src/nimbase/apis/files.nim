@@ -7,7 +7,7 @@
 ## Thumbnails are not generated yet: a `?thumb=` request serves the original
 ## file (noted here and in the docs).
 
-import std/[json, strutils, os, asyncdispatch, asyncnet]
+import std/[json, strutils, os, asyncdispatch, asyncnet, unicode]
 import ../core/[types, request, collections_db, collections, fields, records,
                 resolver, tokens, filesystem]
 import ../tools/[mime]
@@ -94,7 +94,12 @@ proc contentTypeFor(filename, content: string): string =
     "application/vnd.openxmlformats-officedocument.presentationml.presentation"
   else:
     let detected = detectMime(content, filename)
-    if detected.len == 0: "application/octet-stream" else: detected
+    if detected.len == 0: "application/octet-stream"
+    elif detected in ["text/plain", "text/html", "text/xml"] and
+         validateUtf8(content) == -1:
+      # like PocketBase's mimetype detector, which reports the text charset
+      detected & "; charset=utf-8"
+    else: detected
 
 proc setHeaderIfMissing(headers: HttpHeaders, key, value: string) =
   if not headers.hasKey(key):
@@ -143,7 +148,7 @@ proc fileToken(e: RequestEvent) =
 proc downloadFile(e: RequestEvent) =
   let collection = findCollection(e.app, e.pathParam("collection"))
   if collection.isNil:
-    raise notFoundError()
+    raise notFoundError("Missing or invalid collection context.")
 
   let recordId = e.pathParam("recordId")
   if recordId.len == 0:

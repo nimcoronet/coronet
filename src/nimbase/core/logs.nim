@@ -44,13 +44,16 @@ proc flushLogs*(app: App) =
   try:
     app.auxDb.transaction(proc () =
       for entry in entries:
+        var data = if entry.data.isNil: newJObject() else: entry.data
+        let created = data{"__created"}.getStr($nowPb())
+        if data.kind == JObject and data.hasKey("__created"): data.delete("__created")
         discard app.auxDb.exec(
           "INSERT INTO `_logs` (`id`, `level`, `message`, `data`, `created`) VALUES (:id, :level, :message, :data, :created)",
           @[("id", dbValue(randomStringWithAlphabet(15, "abcdefghijklmnopqrstuvwxyz0123456789"))),
             ("level", dbValue(entry.level)),
             ("message", dbValue(entry.message)),
-            ("data", dbValue($(if entry.data.isNil: newJObject() else: entry.data))),
-            ("created", dbValue(entry.data{"__created"}.getStr($nowPb())))]))
+            ("data", dbValue($data)),
+            ("created", dbValue(created))]))
   except CatchableError as e:
     stderr.writeLine("[nimbase] failed to write logs: ", e.msg)
 

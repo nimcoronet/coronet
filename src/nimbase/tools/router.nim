@@ -118,7 +118,7 @@ proc matchPattern(pattern: string, pathSegs: seq[string]): PatternMatch =
       spec.add 3
       inc pos
     of pskParam:
-      if pos >= pathSegs.len:
+      if pos >= pathSegs.len or pathSegs[pos].len == 0:
         return PatternMatch(ok: false)
       params.add((seg.text, pathSegs[pos]))
       spec.add 2

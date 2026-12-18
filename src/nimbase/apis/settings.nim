@@ -27,9 +27,9 @@ proc inherit[T: RequestEvent](e: RequestEvent, ev: T): T =
 
 proc requireSuperuser(e: RequestEvent) =
   if e.auth.isNil:
-    raise newApiError(401, "Missing or invalid authentication.")
+    raise newApiError(401, "The request requires valid record authorization token.")
   if not e.auth.isSuperuser:
-    raise newApiError(403, "You are not allowed to perform this request.")
+    raise newApiError(403, "The authorized record is not allowed to perform this action.")
   e.next()
 
 proc cloneSettingsObj(app: App): JsonNode =

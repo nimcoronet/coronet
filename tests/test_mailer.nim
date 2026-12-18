@@ -139,9 +139,17 @@ const
   smRejectMail = 1   # rejects MAIL FROM with 550
   smAdvertiseTls = 2 # advertises STARTTLS but answers 454
   smNoAuth = 3       # does not advertise AUTH at all
+  smSilent = 4       # accepts the connection and never sends a byte
+  smStallAfterEhlo = 5 # answers the greeting + EHLO, then goes silent
+  smStallInData = 6  # answers through "354 go ahead", then stops reading
 
 var fakeCh: Channel[string]
 fakeCh.open()
+
+## smStallInData servers block on this channel (without reading their
+## socket) until the test releases them.
+var stallCh: Channel[string]
+stallCh.open()
 
 proc idxStartingWith(xs: seq[string], prefix: string, exact = false): int =
   for i, x in xs:
@@ -182,11 +190,16 @@ proc fakeSmtpServer(mode: int) {.thread.} =
     fakeCh.send("PORT " & $port)
     var address = ""
     server.acceptAddr(client, address)
-    client.send("220 fake.local ESMTP NimBase-test\r\n")
+    if mode != smSilent:
+      client.send("220 fake.local ESMTP NimBase-test\r\n")
+    var stall = false # smStallAfterEhlo turns this on after its EHLO reply
     while true:
       let (line, alive) = srvRecv(client)
       if not alive:
         break
+      if stall:
+        # keep draining whatever the client sends, but never reply again
+        continue
       if line.startsWith("EHLO"):
         fakeCh.send("CMD " & line)
         var exts = @["250-fake.local"]
@@ -196,6 +209,8 @@ proc fakeSmtpServer(mode: int) {.thread.} =
           exts.add "250-AUTH PLAIN LOGIN"
         exts.add "250 8BITMIME"
         client.send(exts.join("\r\n") & "\r\n")
+        if mode == smStallAfterEhlo:
+          stall = true # one EHLO reply, then silence
       elif line.startsWith("STARTTLS"):
         fakeCh.send("CMD " & line)
         client.send("454 TLS not available\r\n")
@@ -226,6 +241,14 @@ proc fakeSmtpServer(mode: int) {.thread.} =
         client.send("250 ok\r\n")
       elif line.startsWith("DATA"):
         fakeCh.send("CMD " & line)
+        if mode == smStallInData:
+          # reply 354, then stop reading the socket entirely: the client's
+          # buffers fill up and its SO_SNDTIMEO write timeout must fire.
+          # Block on the channel (not the socket) until the test releases us.
+          client.send("354 go ahead\r\n")
+          fakeCh.send("STALLED")
+          discard stallCh.recv()
+          break
         client.send("354 go ahead\r\n")
         var data = ""
         while true:
@@ -654,3 +677,102 @@ suite "mailer sendSmtp":
   test "empty host raises ValueError":
     expect ValueError:
       sendSmtp(SmtpConfig(host: "", port: 1), fixedTestMessage())
+
+  # -------------------------------------------------------------------
+  # network timeouts
+  # -------------------------------------------------------------------
+
+  test "read timeout when the server accepts but never replies":
+    var cfg = plainConfig()
+    cfg.username = "" # no AUTH needed: the greeting wait is what stalls
+    cfg.connectTimeoutMs = 1000
+    cfg.readTimeoutMs = 1000
+    cfg.writeTimeoutMs = 1000
+    let t0 = epochTime()
+    let (cmds, _, errMsg) = runScenario(smSilent, cfg, fixedTestMessage())
+    let elapsed = epochTime() - t0
+    check "smtp: timeout waiting for server response" in errMsg
+    check cmds.len == 0 # the client gave up before sending any command
+    check elapsed >= 0.8 # the ~1s timeout was actually waited, not skipped
+    check elapsed <= 6.0 # and it is nowhere near a permanent hang
+
+  test "read timeout when the server stalls after EHLO":
+    var cfg = plainConfig()
+    cfg.username = ""
+    cfg.connectTimeoutMs = 1000
+    cfg.readTimeoutMs = 1000
+    cfg.writeTimeoutMs = 1000
+    let t0 = epochTime()
+    let (cmds, _, errMsg) = runScenario(smStallAfterEhlo, cfg, fixedTestMessage())
+    let elapsed = epochTime() - t0
+    check "smtp: timeout waiting for server response" in errMsg
+    # EHLO went through, then the stall hit the MAIL FROM wait
+    check cmds.len == 1 and cmds[0] == "EHLO localhost"
+    check elapsed >= 0.8
+    check elapsed <= 6.0
+
+  test "write timeout when the peer stops reading its socket":
+    # A server that answers through "354 go ahead" but never reads the DATA
+    # payload lets the kernel buffers fill up; the SO_SNDTIMEO option set by
+    # sendSmtp must turn that into a clear error instead of an infinite block.
+    while fakeCh.ready():
+      discard fakeCh.recv() # drop leftovers from earlier scenarios
+    var t: Thread[int]
+    createThread(t, fakeSmtpServer, smStallInData)
+    let portLine = fakeCh.recv()
+    doAssert portLine.startsWith("PORT "), "unexpected channel message: " & portLine
+
+    var cfg = plainConfig()
+    cfg.username = "" # no AUTH: straight to MAIL FROM + DATA
+    cfg.port = portLine[5 ..^ 1].parseInt
+    cfg.connectTimeoutMs = 2000
+    cfg.readTimeoutMs = 2000
+    cfg.writeTimeoutMs = 1000
+    # far larger than any kernel send/receive buffer pair
+    var m = fixedTestMessage()
+    m.text = "t" # keep the auto-generated text part cheap
+    m.html = "<p>" & 'x'.repeat(24_000_000) & "</p>"
+
+    let t0 = epochTime()
+    var errMsg = ""
+    try:
+      sendSmtp(cfg, m)
+    except CatchableError as e:
+      errMsg = e.msg
+    let elapsed = epochTime() - t0
+
+    # the scenario's own CMD messages are queued ahead of STALLED
+    var stalledSig = ""
+    while true:
+      let msg = fakeCh.recv()
+      if msg == "STALLED" or msg == "END":
+        stalledSig = msg
+        break
+    doAssert stalledSig == "STALLED", "unexpected channel message: " & stalledSig
+    stallCh.send("go")
+    joinThread(t)
+    doAssert fakeCh.recv() == "END"
+
+    check errMsg.len > 0
+    check "smtp:" in errMsg
+    check elapsed >= 0.5 # the write had time to hit the 1s timeout
+    check elapsed <= 15.0 # and it never blocked indefinitely
+    checkpoint("write timeout error: " & errMsg & " (" & $elapsed & "s)")
+
+  test "connect timeout is bounded":
+    # 192.0.2.0/24 is TEST-NET-1 (RFC 5737), guaranteed not to route: the
+    # connect either hangs (bounded by connectTimeoutMs) or is refused
+    # immediately; both paths must stay well below the 30s default.
+    var cfg = SmtpConfig(host: "192.0.2.1", port: 25,
+      connectTimeoutMs: 1000, readTimeoutMs: 1000, writeTimeoutMs: 1000)
+    let t0 = epochTime()
+    var errMsg = ""
+    try:
+      sendSmtp(cfg, fixedTestMessage())
+    except CatchableError as e:
+      errMsg = e.msg
+    let elapsed = epochTime() - t0
+    check errMsg.len > 0
+    check "connect" in errMsg.toLowerAscii
+    check elapsed <= 6.0
+    checkpoint("connect error: " & errMsg & " (" & $elapsed & "s)")

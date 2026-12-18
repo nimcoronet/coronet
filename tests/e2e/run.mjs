@@ -27,16 +27,21 @@ const SUPERUSER_EMAIL = 'admin@example.com';
 const SUPERUSER_PASSWORD = '1234567890';
 
 const REF_BIN = path.join(ROOT, 'tmp/pocketbase-ref');
-const NB_BIN = path.join(ROOT, 'tmp/nimbase-dev');
-const REF_DIR = path.join(ROOT, 'tmp/e2e_ref');
-const NB_DIR = path.join(ROOT, 'tmp/e2e_nb');
-const REF2_DIR = path.join(ROOT, 'tmp/e2e_ref2');
+// E2E_SLOT=<name> isolates concurrent runs (own ports, data dirs, report);
+// E2E_NB_BIN overrides the NimBase binary under test.
+const SLOT = process.env.E2E_SLOT || '';
+const SLOT_SUFFIX = SLOT ? '_' + SLOT : '';
+const PORT_BASE = Number(process.env.E2E_PORT_BASE || 8191);
+const NB_BIN = process.env.E2E_NB_BIN ? path.resolve(process.env.E2E_NB_BIN) : path.join(ROOT, 'tmp/nimbase-dev');
+const REF_DIR = path.join(ROOT, 'tmp/e2e_ref' + SLOT_SUFFIX);
+const NB_DIR = path.join(ROOT, 'tmp/e2e_nb' + SLOT_SUFFIX);
+const REF2_DIR = path.join(ROOT, 'tmp/e2e_ref2' + SLOT_SUFFIX);
 // PocketBase resolves its default migrations dir to <dataDir>/../pb_migrations
 // and writes auto-migrations there while serving. Give each reference server
 // its own freshly-cleared directory to stay isolated from stale test state.
-const REF_MIGRATIONS_DIR = path.join(ROOT, 'tmp/e2e_ref_migrations');
-const REF2_MIGRATIONS_DIR = path.join(ROOT, 'tmp/e2e_ref2_migrations');
-const REPORT_PATH = path.join(ROOT, 'tmp/e2e_report.txt');
+const REF_MIGRATIONS_DIR = path.join(ROOT, 'tmp/e2e_ref_migrations' + SLOT_SUFFIX);
+const REF2_MIGRATIONS_DIR = path.join(ROOT, 'tmp/e2e_ref2_migrations' + SLOT_SUFFIX);
+const REPORT_PATH = path.join(ROOT, 'tmp/e2e_report' + SLOT_SUFFIX + '.txt');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -684,7 +689,7 @@ async function main() {
     label: 'ref',
     bin: REF_BIN,
     isNimBase: false,
-    port: 8191,
+    port: PORT_BASE,
     dir: REF_DIR,
     migrationsDir: REF_MIGRATIONS_DIR,
   };
@@ -693,7 +698,7 @@ async function main() {
         label: 'ref2',
         bin: REF_BIN,
         isNimBase: false,
-        port: 8193,
+        port: PORT_BASE + 2,
         dir: REF2_DIR,
         migrationsDir: REF2_MIGRATIONS_DIR,
       }
@@ -701,7 +706,7 @@ async function main() {
         label: 'nb',
         bin: NB_BIN,
         isNimBase: true,
-        port: 8192,
+        port: PORT_BASE + 1,
         dir: NB_DIR,
         migrationsDir: null,
       };

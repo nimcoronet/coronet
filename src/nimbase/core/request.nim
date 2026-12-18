@@ -2,7 +2,7 @@
 
 import std/[json, strutils, uri, httpcore]
 import types
-import ../tools/multipart
+import ../tools/[multipart, picker]
 
 export types
 
@@ -11,7 +11,15 @@ export types
 proc setHeader*(e: RequestEvent, key, value: string) =
   e.response.headers[key] = value
 
+proc queryParam*(e: RequestEvent, name: string): string
+
 proc json*(e: RequestEvent, status: int, data: JsonNode) =
+  ## Writes a JSON response. Like PocketBase, a `?fields=` query param picks
+  ## the returned fields of every successful (2xx) JSON response.
+  var data = data
+  let rawFields = e.queryParam("fields")
+  if rawFields.len > 0 and status >= 200 and status <= 299 and not data.isNil:
+    data = pickFields(data, rawFields)
   e.response.status = status
   e.response.headers["Content-Type"] = "application/json"
   e.response.body = if data.isNil: "null" else: $data

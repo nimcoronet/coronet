@@ -27,12 +27,12 @@ proc servePublicDir(dir: string, indexFallback: bool): proc (e: RequestEvent) =
     var rel = e.pathParam("path")
     if rel.len == 0 or rel.endsWith("/"): rel.add "index.html"
     var full = absolutePath(root / rel)
-    if not full.startsWith(root): raise notFoundError()
+    if not full.startsWith(root): raise notFoundError("File not found.")
     if not fileExists(full):
       if fileExists(full / "index.html"): full = full / "index.html"
       elif indexFallback and fileExists(root / "index.html") and splitFile(rel).ext.len == 0:
         full = root / "index.html"
-      else: raise notFoundError()
+      else: raise notFoundError("File not found.")
     let content = readFile(full)
     e.blob(200, detectMime(content, full), content)
 
@@ -80,6 +80,11 @@ proc registerApiRoutes*(app: App, cfg = defaultServeConfig()) =
   bindAdminUi(app)
   if cfg.publicDir.len > 0 and dirExists(cfg.publicDir):
     discard r.get("/{path...}", servePublicDir(cfg.publicDir, cfg.indexFallback))
+  else:
+    # PocketBase always registers its static "/{path...}" route, so unmatched
+    # GET requests answer "File not found." rather than the generic 404.
+    discard r.get("/{path...}", proc (e: RequestEvent) =
+      raise notFoundError("File not found."))
 
 
 proc installerUrl*(app: App, baseUrl: string): string =

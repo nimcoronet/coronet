@@ -81,13 +81,13 @@ suite "logs API":
       var res = request(app, "GET", url)
       check res.status == 401
       var body = parseBody(res)
-      check body["message"].str == "Missing or invalid authentication."
+      check body["message"].str == "The request requires valid record authorization token."
       check body["data"].kind == JObject and body["data"].len == 0
 
       res = request(app, "GET", url, userToken)
       check res.status == 403
       body = parseBody(res)
-      check body["message"].str == "You are not allowed to perform this request."
+      check body["message"].str == "The authorized record is not allowed to perform this action."
 
   test "list logs: shape, filter, sort, pagination, skipTotal, errors":
     var res = request(app, "GET", "/api/logs", suToken)

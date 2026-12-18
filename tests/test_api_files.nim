@@ -140,7 +140,7 @@ suite "files API":
 
     var res = request(app, "GET", "/api/files/missing/" & rec.id & "/" & stored)
     check res.status == 404
-    check parseBody(res)["message"].str == "The requested resource wasn't found."
+    check parseBody(res)["message"].str == "Missing or invalid collection context."
     check parseBody(res)["data"].kind == JObject and parseBody(res)["data"].len == 0
 
     res = request(app, "GET", "/api/files/docs/missing/" & stored)
@@ -159,7 +159,7 @@ suite "files API":
     check hookField == "doc"
     check hookServedName == stored
     check hookServedPath == c.id & "/" & rec.id & "/" & stored
-    check res.headers["Content-Type"] == "text/plain"
+    check res.headers["Content-Type"] == "text/plain; charset=utf-8"
     check res.headers["Content-Disposition"] ==
       "attachment; filename=\"" & stored & "\""
     check res.headers["Cache-Control"] ==
@@ -258,7 +258,7 @@ suite "files API":
     check res.stream != nil
     check res.body.len == 0
     check fired == 1
-    check res.headers["Content-Type"] == "text/plain"
+    check res.headers["Content-Type"] == "text/plain; charset=utf-8"
     check res.headers["Content-Length"] == $big.len
     check res.headers["Cache-Control"] ==
       "max-age=2592000, stale-while-revalidate=86400"

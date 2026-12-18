@@ -20,6 +20,9 @@ const
   SmtpAuthPlain* = "PLAIN"   ## default SMTP auth method
   SmtpAuthLogin* = "LOGIN"   ## obsolete, but required by some providers (e.g. Outlook)
 
+  ## Fallback for every SmtpConfig timeout left at 0.
+  DefaultTimeoutMs* = 30_000
+
 type
   MailAddress* = object
     ## A named email address (`RFC 5322` mailbox), like Go's `net/mail.Address`.
@@ -49,6 +52,18 @@ type
     tls*: bool                ## implicit TLS from the start (e.g. port 465)
     localName*: string        ## EHLO/HELO name; defaults to "localhost";
                               ## required by some servers such as Gmail SMTP-relay
+    ## Network timeouts in milliseconds; 0 (the default) selects
+    ## `DefaultTimeoutMs` (30s) so existing callers compile unchanged.
+    ## `connectTimeoutMs` bounds the TCP connect, `readTimeoutMs` bounds every
+    ## wait for a server reply, and `writeTimeoutMs` bounds writes when the
+    ## peer stops reading its socket.
+    connectTimeoutMs*: int
+    readTimeoutMs*: int
+    writeTimeoutMs*: int
+
+proc resolvedTimeout(ms: int): int =
+  ## 0 or negative selects the default timeout.
+  if ms > 0: ms else: DefaultTimeoutMs
 
 # ---------------------------------------------------------------------------
 # header value encoding (RFC 2047 / 5322)
@@ -440,11 +455,71 @@ proc sendmail*(m: Message, path = "/usr/sbin/sendmail") =
 # SMTP client
 # ---------------------------------------------------------------------------
 
+# --- socket-level send/recv timeouts ---------------------------------------
+#
+# std/net only offers timeouts for reads (recvLine's timeout parameter) and
+# for connect; there is no public API for send/recv timeouts. Those are set
+# directly on the socket handle with a minimal platform binding. The options
+# stay in effect after a STARTTLS or implicit-TLS upgrade because the handle
+# is reused, which also bounds the TLS handshake itself.
+
+when defined(windows):
+  const
+    NbSolSocket = 0xffff'i32       # winsock2.h SOL_SOCKET
+    NbSoRcvTimeo = 0x1006'i32      # winsock2.h SO_RCVTIMEO (milliseconds)
+    NbSoSndTimeo = 0x1005'i32      # winsock2.h SO_SNDTIMEO (milliseconds)
+    NbWsaEwouldBlock = 10035'i32   # WSAEWOULDBLOCK
+  proc nbSetSockOpt(fd: cint, level, name: cint, value: ptr cint,
+                    len: cuint): cint {.importc: "setsockopt", header: "winsock2.h".}
+  proc nbGetLastError(): cint {.importc: "WSAGetLastError", header: "winsock2.h".}
+
+  proc nbSetTimeOpt(fd: cint, name: cint, ms: int) =
+    var v = cint(ms)
+    if nbSetSockOpt(fd, NbSolSocket, name, addr v, sizeof(v).cuint) != 0:
+      raise newException(OSError, "setsockopt(SO_*TIMEO) failed")
+
+  proc nbWouldBlock(): bool =
+    nbGetLastError() == NbWsaEwouldBlock
+else:
+  type
+    NbTimeVal {.importc: "struct timeval", header: "<sys/time.h>".} = object
+      sec {.importc: "tv_sec".}: clong
+      usec {.importc: "tv_usec".}: clong
+  # Read-only C symbols. Nim's own std/posix_other_consts.nim binds these
+  # constants the same way for platforms without generated consts tables.
+  var
+    NbSolSocket {.importc: "SOL_SOCKET", header: "<sys/socket.h>".}: cint
+    NbSoRcvTimeo {.importc: "SO_RCVTIMEO", header: "<sys/socket.h>".}: cint
+    NbSoSndTimeo {.importc: "SO_SNDTIMEO", header: "<sys/socket.h>".}: cint
+    NbErrno {.importc: "errno", header: "<errno.h>".}: cint
+    NbEagain {.importc: "EAGAIN", header: "<errno.h>".}: cint
+    NbEwouldBlock {.importc: "EWOULDBLOCK", header: "<errno.h>".}: cint
+  proc nbSetSockOpt(fd: cint, level, name: cint, value: ptr NbTimeVal,
+                    len: cuint): cint {.importc: "setsockopt", header: "<sys/socket.h>".}
+
+  proc nbSetTimeOpt(fd: cint, name: cint, ms: int) =
+    var tv: NbTimeVal
+    tv.sec = clong(ms div 1000)
+    tv.usec = clong((ms mod 1000) * 1000)
+    if nbSetSockOpt(fd, NbSolSocket, name, addr tv, sizeof(tv).cuint) != 0:
+      raise newException(OSError, "setsockopt(SO_*TIMEO) failed")
+
+  proc nbWouldBlock(): bool =
+    NbErrno == NbEagain or NbErrno == NbEwouldBlock
+
+proc setSocketTimeouts*(sock: Socket, readMs, writeMs: int) =
+  ## Bounds every raw syscall on the socket: the TLS handshake and any write
+  ## to a peer that stopped reading (read waits are bounded separately by the
+  ## explicit `recvLine` timeouts). Both values are in milliseconds.
+  nbSetTimeOpt(sock.getFd().cint, NbSoRcvTimeo, readMs)
+  nbSetTimeOpt(sock.getFd().cint, NbSoSndTimeo, writeMs)
+
 type
   SmtpReply = tuple[code: int, text: string]
 
-proc readReply(sock: Socket, timeoutMs = 30_000): SmtpReply =
+proc readReply(sock: Socket, timeoutMs: int): SmtpReply =
   ## Reads one (possibly multi-line) SMTP reply and returns its code + text.
+  ## Raises a clear `IOError` when the server stays silent past `timeoutMs`.
   var
     code = -1
     lines: seq[string] = @[]
@@ -452,6 +527,9 @@ proc readReply(sock: Socket, timeoutMs = 30_000): SmtpReply =
     var line = ""
     try:
       line = sock.recvLine(timeout = timeoutMs)
+    except TimeoutError:
+      raise newException(IOError,
+        "smtp: timeout waiting for server response (" & $timeoutMs & " ms)")
     except CatchableError as e:
       raise newException(IOError, "failed to read SMTP reply: " & e.msg)
     if line.len == 0:
@@ -478,7 +556,7 @@ proc readReply(sock: Socket, timeoutMs = 30_000): SmtpReply =
     raise newException(IOError, "malformed SMTP reply: " & line)
   result = (code, lines.join("\n"))
 
-proc expectReply(sock: Socket, cmd: string, timeoutMs = 30_000): SmtpReply =
+proc expectReply(sock: Socket, cmd: string, timeoutMs: int): SmtpReply =
   ## Reads a reply and raises `IOError` (with the server reply) unless it is
   ## a 2xx/3xx code.
   result = readReply(sock, timeoutMs)
@@ -487,11 +565,23 @@ proc expectReply(sock: Socket, cmd: string, timeoutMs = 30_000): SmtpReply =
     raise newException(IOError, "SMTP command rejected (" & cmd & "): " &
       $result.code & " " & result.text)
 
-proc sendCmd(sock: Socket, data: string) =
-  try:
-    sock.send(data)
-  except OSError as e:
-    raise newException(IOError, "failed to write to the SMTP socket: " & e.msg)
+proc sendCmd(sock: Socket, data: string, writeTimeoutMs: int) =
+  ## Writes all of `data` to the socket.
+  ##
+  ## Uses the low-level `send` (raw result, no internal retry loop) together
+  ## with the SO_SNDTIMEO socket option set in `sendSmtp`, so a peer that
+  ## stops reading turns into EAGAIN/WSAEWOULDBLOCK and a clear timeout error
+  ## instead of blocking the caller forever. Partial writes are resumed.
+  var offset = 0
+  while offset < data.len:
+    let n = sock.send(cast[pointer](unsafeAddr data[offset]), data.len - offset)
+    if n <= 0:
+      if nbWouldBlock():
+        raise newException(IOError, "smtp: timeout writing to the server (" &
+          $writeTimeoutMs & " ms)")
+      raise newException(IOError,
+        "smtp: connection error while writing to the server")
+    inc offset, n
 
 proc parseEhloExtensions(text: string): seq[(string, string)] =
   ## Splits an EHLO reply text into (extension, params) pairs, keys uppercased.
@@ -522,10 +612,15 @@ proc isLocalhostName(name: string): bool =
 
 proc startTlsUpgrade(sock: Socket, host: string) =
   ## Upgrades an established connection with STARTTLS (opportunistic,
-  ## certificate-verified).
+  ## certificate-verified). The socket-level SO_*TIMEO options set by
+  ## `setSocketTimeouts` bound the handshake as well.
   when defined(ssl):
     let ctx = newContext(verifyMode = CVerifyPeer)
-    ctx.wrapConnectedSocket(sock, handshakeAsClient, host)
+    try:
+      ctx.wrapConnectedSocket(sock, handshakeAsClient, host)
+    except CatchableError as e:
+      raise newException(IOError,
+        "smtp: TLS handshake with " & host & " failed: " & e.msg)
   else:
     raise newException(IOError,
       "STARTTLS/implicit TLS requires compiling with -d:ssl")
@@ -541,22 +636,45 @@ proc sendSmtp*(cfg: SmtpConfig, m: Message) =
   ## Credentials are only sent over TLS (implicit or STARTTLS-upgraded) or to
   ## a localhost host, mirroring Go's net/smtp behavior. Raises `IOError` with
   ## the server reply on any non-2xx/3xx response.
+  ##
+  ## Timeouts: `cfg.connectTimeoutMs` bounds the TCP connect and
+  ## `cfg.readTimeoutMs`/`cfg.writeTimeoutMs` bound every wait for a server
+  ## reply / every write, on the plain connection and after a STARTTLS or
+  ## implicit-TLS upgrade. Any 0 value selects `DefaultTimeoutMs` (30s).
+  ## A timed-out step raises `IOError` ("smtp: timeout ...").
   if cfg.host.len == 0:
     raise newException(ValueError, "SMTP host must not be empty")
+
+  let connectTimeoutMs = resolvedTimeout(cfg.connectTimeoutMs)
+  let readTimeoutMs = resolvedTimeout(cfg.readTimeoutMs)
+  let writeTimeoutMs = resolvedTimeout(cfg.writeTimeoutMs)
 
   var sock = newSocket()
   defer: sock.close()
   try:
-    sock.connect(cfg.host, Port(cfg.port))
+    sock.connect(cfg.host, Port(cfg.port), connectTimeoutMs)
+  except TimeoutError:
+    raise newException(IOError, "smtp: timeout connecting to server " &
+      cfg.host & ":" & $cfg.port & " (" & $connectTimeoutMs & " ms)")
   except OSError as e:
     raise newException(IOError, "failed to connect to SMTP server " &
       cfg.host & ":" & $cfg.port & ": " & e.msg)
+
+  # SO_RCVTIMEO/SO_SNDTIMEO on the handle: bounds the TLS handshake and any
+  # write to a peer that stopped reading (replies are bounded separately by
+  # the explicit recvLine timeouts below, and stay bounded after a TLS
+  # upgrade since the handle is reused).
+  try:
+    setSocketTimeouts(sock, readTimeoutMs, writeTimeoutMs)
+  except OSError as e:
+    raise newException(IOError,
+      "failed to set SMTP socket timeouts: " & e.msg)
 
   if cfg.tls:
     # implicit TLS (e.g. port 465): handshake right after connect
     startTlsUpgrade(sock, cfg.host)
 
-  let greeting = readReply(sock)
+  let greeting = readReply(sock, readTimeoutMs)
   if greeting.code div 100 != 2:
     raise newException(IOError, "SMTP server rejected the connection: " &
       $greeting.code & " " & greeting.text)
@@ -565,19 +683,19 @@ proc sendSmtp*(cfg: SmtpConfig, m: Message) =
     if cfg.localName.len > 0: cfg.localName
     else: "localhost"
 
-  sendCmd(sock, "EHLO " & localName & "\r\n")
-  var ehloReply = expectReply(sock, "EHLO")
+  sendCmd(sock, "EHLO " & localName & "\r\n", writeTimeoutMs)
+  var ehloReply = expectReply(sock, "EHLO", readTimeoutMs)
   var exts = parseEhloExtensions(ehloReply.text)
 
   var startTlsDone = false
   if not cfg.tls and hasExtension(exts, "STARTTLS"):
-    sendCmd(sock, "STARTTLS\r\n")
-    discard expectReply(sock, "STARTTLS")
+    sendCmd(sock, "STARTTLS\r\n", writeTimeoutMs)
+    discard expectReply(sock, "STARTTLS", readTimeoutMs)
     startTlsUpgrade(sock, cfg.host)
     startTlsDone = true
     # the extension list can change after the upgrade: EHLO again
-    sendCmd(sock, "EHLO " & localName & "\r\n")
-    ehloReply = expectReply(sock, "EHLO (after STARTTLS)")
+    sendCmd(sock, "EHLO " & localName & "\r\n", writeTimeoutMs)
+    ehloReply = expectReply(sock, "EHLO (after STARTTLS)", readTimeoutMs)
     exts = parseEhloExtensions(ehloReply.text)
 
   if cfg.username.len > 0:
@@ -595,39 +713,40 @@ proc sendSmtp*(cfg: SmtpConfig, m: Message) =
         "SMTP server does not advertise the AUTH " & authMethod & " method")
     if authMethod == SmtpAuthPlain:
       sendCmd(sock, "AUTH PLAIN " &
-        base64.encode("\x00" & cfg.username & "\x00" & cfg.password) & "\r\n")
-      discard expectReply(sock, "AUTH PLAIN")
+        base64.encode("\x00" & cfg.username & "\x00" & cfg.password) & "\r\n",
+        writeTimeoutMs)
+      discard expectReply(sock, "AUTH PLAIN", readTimeoutMs)
     else:
-      sendCmd(sock, "AUTH LOGIN\r\n")
-      discard expectReply(sock, "AUTH LOGIN")
-      sendCmd(sock, base64.encode(cfg.username) & "\r\n")
-      discard expectReply(sock, "AUTH LOGIN (username)")
-      sendCmd(sock, base64.encode(cfg.password) & "\r\n")
-      discard expectReply(sock, "AUTH LOGIN (password)")
+      sendCmd(sock, "AUTH LOGIN\r\n", writeTimeoutMs)
+      discard expectReply(sock, "AUTH LOGIN", readTimeoutMs)
+      sendCmd(sock, base64.encode(cfg.username) & "\r\n", writeTimeoutMs)
+      discard expectReply(sock, "AUTH LOGIN (username)", readTimeoutMs)
+      sendCmd(sock, base64.encode(cfg.password) & "\r\n", writeTimeoutMs)
+      discard expectReply(sock, "AUTH LOGIN (password)", readTimeoutMs)
 
-  sendCmd(sock, "MAIL FROM:<" & m.fromAddr.address & ">\r\n")
-  discard expectReply(sock, "MAIL FROM")
+  sendCmd(sock, "MAIL FROM:<" & m.fromAddr.address & ">\r\n", writeTimeoutMs)
+  discard expectReply(sock, "MAIL FROM", readTimeoutMs)
 
   for r in m.to & m.cc & m.bcc:
-    sendCmd(sock, "RCPT TO:<" & r.address & ">\r\n")
-    discard expectReply(sock, "RCPT TO")
+    sendCmd(sock, "RCPT TO:<" & r.address & ">\r\n", writeTimeoutMs)
+    discard expectReply(sock, "RCPT TO", readTimeoutMs)
 
-  sendCmd(sock, "DATA\r\n")
-  discard expectReply(sock, "DATA") # 354
+  sendCmd(sock, "DATA\r\n", writeTimeoutMs)
+  discard expectReply(sock, "DATA", readTimeoutMs) # 354
 
   let payload = dotStuffing(buildMime(m))
   if payload.endsWith("\r\n"):
-    sendCmd(sock, payload & ".\r\n")
+    sendCmd(sock, payload & ".\r\n", writeTimeoutMs)
   else:
-    sendCmd(sock, payload & "\r\n.\r\n")
-  discard expectReply(sock, "end of DATA")
+    sendCmd(sock, payload & "\r\n.\r\n", writeTimeoutMs)
+  discard expectReply(sock, "end of DATA", readTimeoutMs)
 
-  sendCmd(sock, "QUIT\r\n")
+  sendCmd(sock, "QUIT\r\n", writeTimeoutMs)
   # some servers close right after the DATA terminator; tolerate a missing
   # QUIT reply but not an explicit rejection
   var quitLine = ""
   try:
-    quitLine = sock.recvLine(timeout = 5000)
+    quitLine = sock.recvLine(timeout = readTimeoutMs)
   except CatchableError:
     quitLine = "" # transport went away; the message is already accepted
   if quitLine.len >= 3:
