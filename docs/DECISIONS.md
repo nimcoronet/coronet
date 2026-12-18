@@ -15,7 +15,7 @@ continuing work in a new session.** Newest entries at the bottom of each section
 | 2026-12-18 | No `OnModel*` hooks; only `OnRecord*` / `OnCollection*` (Nim has no generic Model). | Covers the practical use cases. |
 | 2026-12-18 | Settings defaults verified key-for-key against the reference server's `GET /api/settings`. | Compatibility. |
 | 2026-12-18 | Reference PocketBase built from `tmp/pocketbase/examples/base` into `tmp/pocketbase-ref` (uncommitted) for differential testing. Run: `tmp/pocketbase-ref serve --http 127.0.0.1:8091 --dir tmp/pb_ref_data` (superuser admin@example.com / 1234567890). | Ground truth for API behaviour. |
-| 2026-12-18 | Agents: Claude leads/reviews; DeepSeek v4.1 flash minions do most implementation; one GLM 5.3 minion is being trialled (mailer task). | User request. |
+| 2026-12-18 | Agents: Claude leads/reviews; DeepSeek v4.1 flash minions do most implementation; one GLM 5.3 minion was trialled on the mailer (result: high quality, 48 tests, ~34 min, more reasoning-heavy than DeepSeek). | User request. |
 
 ## Known gaps / deferred work (must be resolved)
 
@@ -23,3 +23,4 @@ continuing work in a new session.** Newest entries at the bottom of each section
 |---|---|---|---|
 | 2026-12-18 | **Deferred after-success hooks in outer transactions.** PocketBase defers `OnRecordAfterCreate/Update/DeleteSuccess` (and the error variants) until the *outermost* transaction commits (and fires the error variant if it rolls back). `core/records.nim` currently fires them immediately after its own (possibly nested/savepoint) write. Matters for the batch API (`POST /api/batch`), realtime broadcasts and any user code running several saves in one `app.db.transaction`. | `core/records.nim` (`saveRecord`, `deleteRecord`), `db/sqlite.nim` (`transaction`) | When building `apis/batch.nim`: add an "on complete" callback queue to the transaction (e.g. `DbConn.onCommit/onRollback` lists or an app-level `txCallbacks` stack), have records.nim enqueue after-hooks when `app.db.inTransaction` and run them after the outermost COMMIT (or the error hooks after ROLLBACK). Add a test. |
 | 2026-12-18 | JS hooks VM (jsvm), S3 storage, image thumbnails, OAuth2 providers not implemented yet. | — | Later phases (thumbnails via vendored stb_image; OAuth2 via std/httpclient + -d:ssl). |
+| 2026-12-18 | `tools/mailer.sendSmtp` has no connect/read timeouts (a hung SMTP server blocks the caller). | `tools/mailer.nim` | Mail is sent from a background thread (planned in core/mails.nim); still add timeouts (`connect(..., timeout)`, `recvLine(timeout=)`) when wiring it. |
