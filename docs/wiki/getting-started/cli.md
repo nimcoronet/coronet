@@ -1,0 +1,191 @@
+# Command line
+
+Source: `src/nimbase/cli.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/core/migrations.nim`, `src/nimbase/core/app.nim`
+
+The `nimbase` binary is a thin wrapper around the library: `src/nimbase_main.nim` creates
+`newApp()` and calls `app.runCli()`. Library programs can call the same `runCli*(app, cmdline)` proc
+with a different default `AppConfig`. The version constant is `NimbaseVersion* = "0.1.0"`.
+
+## Usage
+
+`nimbase help`, `nimbase --help` and `nimbase -h` print this text (exit code 0):
+
+```
+NimBase v0.1.0 - PocketBase compatible backend in a single binary
+
+Usage:
+  nimbase serve [flags]                  start the web server (default command)
+  nimbase superuser upsert EMAIL PASS    create or update a superuser
+  nimbase superuser create EMAIL PASS    create a superuser
+  nimbase superuser update EMAIL PASS    change a superuser password
+  nimbase superuser delete EMAIL         delete a superuser
+  nimbase migrate [up|down N|history]    run/revert registered migrations
+  nimbase version                        print the version
+
+Flags:
+  --dir=PATH         data directory (default "data")
+  --http=ADDR        HTTP address (default "127.0.0.1:8090")
+  --origins=LIST     comma separated CORS allowed origins (default "*")
+  --publicDir=PATH   directory served at "/" (default "public" if it exists)
+  --indexFallback    serve publicDir/index.html for unknown paths (default true)
+  --dev              verbose logging (prints logs and SQL errors)
+  --encryptionEnv=N  env var holding a 32 chars key used to encrypt the settings
+```
+
+The comment at the top of `src/nimbase/cli.nim` also lists `nimbase superuser otp EMAIL`, but there
+is no `otp` action in the implementation: it answers `Error: unknown superuser action otp` (see
+[Superuser](#superuser)).
+
+## Argument parsing
+
+- Flags may appear before or after the command and its arguments. The first positional argument is
+  the command; if there is none, the command is `serve`. Remaining positional arguments are passed
+  to that command.
+- Long options accept a value attached with `=` or `:`:
+  `--dir=/var/lib/nimbase` or `--dir:/var/lib/nimbase`. A space-separated value is **not** parsed
+  as the flag's value: `--dir /var/lib/nimbase` sets `--dir` to the empty string and treats
+  `/var/lib/nimbase` as an extra positional argument (ignored by `serve`). Always attach values.
+- `-h`, `--h`, `--help` and `-v`, `--v`, `--version` are accepted as flags and handled during
+  parsing: they print the usage or `NimBase v0.1.0` and `quit(0)` immediately, even if a command
+  follows them.
+- `fail(msg)` writes `Error: <msg>` to stderr and exits with code 1. Unknown long/short options
+  produce `Error: unknown flag --<key>` (for example `-d` is reported as `--d`); unknown commands
+  produce `Error: unknown command <cmd>` followed by the full usage. Nim runtime exceptions (for
+  example an uncaught `ValueError` or a bind error) print a Nim stack trace and exit nonzero.
+
+### Flags
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `--dir=PATH` | string | `"data"` | Sets `AppConfig.dataDir`. The directory is created during bootstrap. Relative paths are resolved against the process working directory. `--dir=` assigns the empty string directly to `app.config.dataDir` (unlike `newApp(AppConfig(dataDir: ""))`, which normalizes it to `"data"`), so `--dir=` places `data.db` etc. in the working directory; avoid it. |
+| `--http=ADDR` | string | `"127.0.0.1:8090"` | Listen address for `serve`. `parseAddress` splits at the last `:`: `host:port`; a value without `:` uses port `8090`; `:port` gives an empty host (passes `""` to the listener, i.e. all interfaces). The server is plain HTTP only; there are no TLS/HTTPS/certificate flags. |
+| `--origins=LIST` | comma-separated strings | `"*"` | Sets `ServeConfig.allowedOrigins` to `split(',')` (no whitespace trimming). CORS matches exact origins, `*`, or wildcard patterns (e.g. `https://*.example.com`; a `*`/`?` glob fallback is also supported). `*` answers `Access-Control-Allow-Origin: *`; a matched origin is echoed. Every response gets `Vary: Origin`. Preflight `OPTIONS` requests for allowed origins answer `204` with `Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE` and echo `Access-Control-Request-Headers`; disallowed origins get no allow headers (preflight still answers `204` without them, non-preflight continues normally). |
+| `--publicDir=PATH` | string | `"public"` if a directory named `public` exists in the current working directory when `--publicDir` is not passed; otherwise disabled | Directory served at `/` for `GET` (and `HEAD`) `/{path...}`. Resolved with `absolutePath` from the working directory. If the path is set but does not exist, or is empty, no static files are served and unmatched routes answer `404` with `{"data":{},"message":"File not found.","status":404}`. See [Public directory](configuration.md#public-directory). |
+| `--indexFallback[=BOOL]` | bool | `true` | With `publicDir` active, serves `<publicDir>/index.html` for unknown paths that have no file extension when `<publicDir>/index.html` exists (SPA fallback). The flag is true when it has no value or the value is exactly `true`; any other non-empty value (for example `--indexFallback=false`) disables it. |
+| `--dev` | bool | `false` | Sets `AppConfig.isDev = true`. Accepted log entries are also printed to stderr as `[DEBUG|INFO|WARN|ERROR] message data`, unhandled request-handler exceptions print a stack trace to stderr, and OTP requests create a new OTP instead of reusing a recent one. Settings `logs.minLevel`/`logs.maxDays` still filter what is logged. HTTP 500 responses always hide internal error messages. |
+| `--encryptionEnv=VAR` | string | `""` | Sets `AppConfig.encryptionEnv` to the **name** of the environment variable holding the 32-byte settings encryption key. See [Configuration](configuration.md#settings-encryption). |
+| `--h`, `--help`, `-h` | flag | — | Print usage and exit 0. |
+| `--v`, `--version`, `-v` | flag | — | Print `NimBase v0.1.0` and exit 0. |
+
+## Commands
+
+### `serve`
+
+`nimbase serve [flags]` is the default command when no command is given. It calls
+`app.bootstrap()`, registers all API and UI routes (idempotent per app), installs the restart
+handler, triggers `app.onServe` (routes added by hooks, start cron scheduler, start a 2-second log
+flush loop, start the HTTP server) and runs forever.
+
+Startup output (from `ServeConfig.showStartBanner`, true for the CLI; a library can turn it off with
+`ServeConfig.showStartBanner = false`):
+
+```
+NimBase server started at http://127.0.0.1:8090
+├─ REST API:  http://127.0.0.1:8090/api/
+└─ Dashboard: http://127.0.0.1:8090/_/
+```
+
+If `--http` starts with `:`, the displayed base uses `127.0.0.1` followed by the address (for
+example `:8090` displays `http://127.0.0.1:8090`). If the listener fails (for example the address is
+already in use), Nim raises an unhandled `OSError` and the process exits.
+
+When `app.hasSuperuser()` is false (no `_superusers` record other than the temporary
+`__pbinstaller@example.com`), `serve` prints the installer URL as well:
+
+```
+(!) Launch the URL below in the browser to create your first superuser account:
+http://127.0.0.1:8090/_/#/pbinstall/<token>
+```
+
+The URL uses the base derived from `--http` with scheme `http://`; behind a reverse proxy use your
+public URL with the same path/fragment (`/_/#/pbinstall/<token>`). See
+[Installer URL flow](configuration.md#installer-url-flow).
+
+Other `serve` behavior:
+
+- The default socket body cap is `DefaultMaxBody = 256 MiB` (`apis/server.nim`); the global body
+  limit middleware enforces 32 MiB for most routes.
+- Requests are handled synchronously on one `asyncdispatch` loop; only HTTP I/O, SSE and file
+  streaming are async. Background mail sending uses a thread.
+- On successful backup restore (API or library), `restoreBackup` sets
+  `app.store["__restartRequested"]` and calls `app.terminate(isRestart = true)`. The CLI `serve`
+  installs an `onTerminate` handler that waits 500 ms and, under `when defined(posix)`, re-executes
+  the current executable (`getAppFilename()`) with the original `commandLineParams()` via `execv`;
+  the PID stays the same. On non-POSIX platforms it just exits with code 1. A library app that calls
+  `app.serve(...)` gets the same handler. A library app that drives its own server (or calls
+  `restoreBackup` directly) only gets `app.store["__restartRequested"] = true` and
+  `terminate(isRestart = true)` and must restart itself.
+- NimBase does **not** install a SIGINT/SIGTERM handler calling `App.terminate`/`close`. Stopping the
+  process relies on SQLite WAL recovery; buffered logs are flushed every 2 seconds and whenever the
+  buffer reaches 200 entries.
+- Extra positional arguments after `serve` are ignored (but see the flag-parsing warning above).
+
+### `superuser`
+
+```
+nimbase superuser upsert EMAIL PASSWORD [--dir=PATH]
+nimbase superuser create EMAIL PASSWORD [--dir=PATH]
+nimbase superuser update EMAIL PASSWORD [--dir=PATH]
+nimbase superuser delete EMAIL [--dir=PATH]
+```
+
+Every action calls `app.bootstrap()` first, which creates/initializes the data directory and
+databases if necessary. It looks up the `_superusers` collection and finds the record by email.
+
+| Action | Behavior | Failure messages |
+|---|---|---|
+| `upsert EMAIL PASSWORD` | Creates a new superuser record if the email is not found, sets the password, saves. If found, sets the new password and saves. Prints `Successfully saved superuser "EMAIL"!` | Missing args: `missing arguments` + usage; missing password: `missing password`; validation failure: `failed to save superuser: <JSON errors>` (for example a password shorter than 8 characters gives `{"password":{"code":"validation_min_text_constraint","message":"Must be at least 8 character(s)."}}`). |
+| `create EMAIL PASSWORD` | Same as upsert, but fails if the email already exists. | `superuser already exists`; other errors as above. |
+| `update EMAIL PASSWORD` | Changes the password of an existing superuser. | `superuser not found`; other errors as above. |
+| `delete EMAIL` | Deletes the superuser record. Prints `Successfully deleted superuser "EMAIL"!`. Because the API compatibility hooks are not registered for CLI commands, this can delete the last remaining superuser (the API's "can't delete the only existing superuser" guard does not apply). | `superuser not found`. |
+
+Unknown actions (including `otp`) produce `Error: unknown superuser action <action>`. If
+`args.len < 2` (for example `nimbase superuser` or `nimbase superuser upsert`), it prints
+`Error: missing arguments` followed by the usage and exits 1.
+
+### `migrate`
+
+```
+nimbase migrate [up|down [N]|history] [--dir=PATH]
+```
+
+The default action is `up`. `migrateCmd` calls `app.bootstrap()` first; bootstrap already applies
+all pending registered user migrations via `runMigrations(app)`. The `nimbase` binary itself
+registers no user migrations (only the built-in system migrations run during bootstrap).
+
+| Action | Behavior |
+|---|---|
+| `up` | Calls `runMigrations(app)` and prints `Applied <file>` for each newly applied registered migration, or `No new migrations to apply.` if none. Because bootstrap already ran migrations, this normally prints only the "No new migrations" line. |
+| `down [N]` | `N` defaults to 1. Reverts the last `N` applied registered user migrations in reverse file-name order (`registeredMigrations()` is sorted by `file`): runs the migration's `down` proc if it is non-nil, deletes its row from `_migrations`, and prints `Reverted <file>` for each. It ignores `_migrations` rows whose file is not registered in the running binary; with the stock binary no user migrations are registered, so it prints nothing and exits 0. `N` is parsed with `parseInt`; a non-integer raises an uncaught `ValueError`. |
+| `history` | Queries `SELECT file, applied FROM \`_migrations\` ORDER BY applied, file` on `data.db` and prints each migration `file` name (one per line; timestamps are not printed). This includes the system init file `1640988000_init.go`; the separate `_migrations` table in `auxiliary.db` is not shown. |
+| anything else | `Error: unknown migrate action <action>`, exit 1. |
+
+Migrations are registered in Nim code with `registerMigration(file, up, down)` and stored in the
+`_migrations` table of `data.db`; see [Migrations](../library/migrations.md). Note that because
+`serve` (and every other command) runs bootstrap, a migration reverted with `migrate down` while
+still registered is re-applied by the next bootstrap/serve.
+
+### `version` and `help`
+
+- `nimbase version` prints `NimBase v0.1.0`. `--version`, `--v` and `-v` print the same and exit
+  immediately during argument parsing.
+- `nimbase help` prints the usage. `--help`, `--h` and `-h` print the usage and exit during argument
+  parsing.
+
+## Exit codes
+
+| Code | When |
+|---|---|
+| `0` | Successful command; `help`/`version`; changes nothing on disk for these two. |
+| `1` | `fail()` errors (unknown option/command, missing arguments, superuser already exists/not found, validation failure, unknown action) and uncaught Nim exceptions (for example invalid `migrate down N` or listener bind failure). |
+
+## See also
+
+- [Installation and building](installation.md)
+- [Configuration and the data directory](configuration.md)
+- [Deployment](deployment.md)
+- [Migrations](../library/migrations.md)
+- [App lifecycle](../library/app-lifecycle.md)
+- [Backups](../concepts/backups.md)
+- [Backups API](../api/backups.md)
+- [Cron jobs](../concepts/crons.md)

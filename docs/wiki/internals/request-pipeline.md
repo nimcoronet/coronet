@@ -1,0 +1,155 @@
+# Request pipeline
+
+Source: `src/nimbase/apis/server.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/helpers.nim`, `src/nimbase/core/request.nim`, `src/nimbase/core/types.nim`, `src/nimbase/tools/router.nim`, `src/nimbase/tools/hook.nim`, `src/nimbase/apis/records_crud.nim`
+
+An HTTP request enters through `apis/server.nim`, is wrapped in a `RequestEvent`, matched by the router, and passed through a priority-ordered middleware chain that ends in the route handler (or a 404/405 handler). Handlers run synchronously, write to a `Response`, or install an async stream callback for SSE and file downloads.
+
+## From socket to RequestEvent
+
+`listenAndServe` uses `std/asynchttpserver.newAsyncHttpServer(reuseAddr = true, maxBody = 256 * 1024 * 1024)` (`DefaultMaxBody`). For each accepted request, `handleHttp` builds:
+
+- `RequestEvent(app, request, response)` with a fresh `Response(status: 0, headers: newHttpHeaders())`.
+- `Request` fields: uppercase `httpMethod`, `path` (from parsed URL path), `rawQuery`, decoded `query` pairs from `parseQueryString`, `headers`, `body`, `remoteIp` (socket peer hostname passed by asynchttpserver), `realIp` initialized from the same value, `pathParams` later filled by the router, `host`, `scheme: "http"`.
+- `dispatch(app, e)` is called inside `{.cast(gcsafe).}`. The error adapter and response writer then send the response.
+
+`testRequest(app, method, url, body, headers)` performs the same pipeline in-process without sockets and returns the `Response`. If `body` is non-empty and no `Content-Type` header was supplied, it sets `application/json`. Stream responses are not executed in `testRequest`.
+
+## Routing and matching
+
+`app.router` is a `Router[RequestEvent]` (`tools/router.nim`). Patterns use literal segments, `{param}` single-segment parameters (decoded with `decodeUrl(seg, decodePlus = false)`), and `{path...}` rest wildcards allowed only as the last segment. Trailing slashes are ignored (`splitPath` strips trailing `/`).
+
+Matching rules:
+
+- Static segments beat parameter segments, which beat wildcards; comparison is lexicographic by segment specificity (static 3, param 2, wildcard 1), so registration order does not matter for specificity. For equal specificity, exact method match beats implicit HEAD→GET, which beats an any-method (`""`) route.
+- `HEAD` matches `GET` routes as a fallback quality (2 vs 3 for exact method). `any` routes have empty `httpMethod`.
+- Middlewares bound to groups along the matched route's chain (root → nested groups → route) are flattened. Each middleware has an `id` and `priority`; flattened chains are stable-sorted ascending by priority (equal priorities preserve group/route order). Any middleware id in the route's or a group's `excludedMiddlewares` is removed. `unbindMw` removes from the relevant group/route and adds the id to excluded lists (recursively for groups); `bindMw` clears that id from excluded list when re-binding.
+- A path match with no compatible method sets `methodMismatch = true`. `dispatch` then still runs the **root middlewares** only, with a final handler that raises 405 `"Method Not Allowed."`; if no route path matched at all, the same root chain runs and the final handler raises 404 `"The requested resource wasn't found."`. If a route matched, the chain is `matched.middlewares` + route action.
+
+`runChain(e, middlewares, action)` uses the same continuation mechanism as hooks: every middleware receives the event and must call `e.next()` to continue; not calling `next()` stops the chain and prevents the action from running. Exceptions propagate out to `dispatch`. `e.nextFn` is saved/restored so nested chains work.
+
+## Root middlewares and effective order
+
+`registerApiRoutes(app, cfg)` (called once per app; guarded by `app.store["__routesRegistered"]`) binds these global middlewares once. Their priorities place them in this ascending execution order:
+
+| Order | Middleware | Id | Priority | Behavior |
+|---|---|---|---|---|
+| 1 | CORS (`cors(cfg.allowedOrigins)`) | `pbCors` | -1041 | Adds `Vary: Origin`. OPTIONS with no Origin answers 204 immediately. For an Origin, matches it against configured origins (`*`, exact string, single-segment domain wildcard like `https://*.example.com` where scheme must match and component count/positions match, or a glob fallback `*`/`?` when origin length ≤ 261 and contains `://`). If matched, sets `Access-Control-Allow-Origin`; non-preflight calls `next()`. Preflight (OPTIONS) with matched origin adds `Vary: Access-Control-Request-Method`, `Vary: Access-Control-Request-Headers`, `Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE`, echoes `Access-Control-Request-Headers` as `Access-Control-Allow-Headers`, and answers 204. Unmatched preflight also answers 204. |
+| 2 | Activity logger (`activityLogger()`) | `pbActivityLogger` | -1040 | Records start time in `e.store["__execStart"]`, calls `next()`, catches any exception and after the chain logs the request (success or error) then re-raises errors. Skips logging when `logs.maxDays == 0`; skips successful requests (status 2xx/3xx with no/ignorable error) when `e.store["__skipSuccessActivityLogger"]` is set (used by realtime GET and OAuth2 redirect routes). Details below. |
+| 3 | Panic recover (`panicRecover()`) | `pbPanicRecover` | -1030 | Pass-through `e.next()`. Actual exception conversion happens in `dispatch`/`handleException`. |
+| 4 | Load auth token (`loadAuthToken()`) | `pbLoadAuthToken` | -1020 | If `e.auth` is nil, reads the `Authorization` header via `bearerToken()` (strips optional case-insensitive `Bearer ` prefix and surrounding whitespace) and calls `findRecordByToken(app, token, "auth")`; a valid token sets `e.auth` to the record, invalid/expired tokens are ignored. |
+| 5 | Superuser IP whitelist (`superuserIPsWhitelist()`) | `pbSuperuserIPsWhitelist` | -1015 | If `e.auth` is a superuser and `settings.superuserIPs` is non-empty and `realIp(e)` is not in the list (IP or CIDR), raises 403 `"You are not allowed to perform this request."`. |
+| 6 | Security headers (`securityHeaders()`) | `pbSecurityHeaders` | -1010 | Sets `X-XSS-Protection: 1; mode=block`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Cross-Origin-Opener-Policy: same-origin`, then `next()`. |
+| 7 | Rate limit (`rateLimit()`) | `pbRateLimit` | -1000 | When `settings.rateLimits.enabled` and the request is not superuser-authenticated and the client IP is not in `excludedIPs`: searches rules by labels `["<METHOD> <path>", "<path>"]` with audience list `["", "@auth"]` for authenticated records or `["", "@guest"]` for guests. Uses the first exact label match or prefix rule (label ending `/` matches against the first search label with trailing slash prefix check). Consumes one token per `(label, audience)` limiter in `app.store["__pbRateLimiters__"]` keyed by client IP; fixed window resets when `now - start >= duration`; when exhausted raises 429 `"Too Many Requests."`. |
+| 8 | Body limit (`bodyLimit(32 * 1024 * 1024)`) | `pbBodyLimit` | -990 | If `request.body.len > 32 MiB`, raises 413 `"Request entity too large."` |
+| 9 | Reject unknown token (`rejectUnknownToken()`) | `pbRejectUnknownToken` | 9999 | After all normal middleware/handler levels? It runs near the end of the chain (priority 9999), before the route action and route-level middlewares with lower priorities. If `e.auth` is nil and an `Authorization` header token is present (non-empty `bearerToken`), raises 401 `"Missing or invalid authentication."`. |
+
+Notes:
+
+- The `pbRateLimit` middleware is **excluded** on the record CRUD route group (`/api/collections/{collection}/records`), because per-collection rate limiting (collection tag rules like `collection:create` and `*:auth` etc.) is implemented inside record/auth handlers and their route middlewares. Auth routes additionally bind `collectionRateLimitMw` with tags like `authWithPassword`, `auth`, etc. and route restrictions (for example `requireSameCollectionContextAuthMw` on auth-refresh and request-email-change; `requireSuperuserAuthMw` on impersonate). All share the limiter store.
+- `/api/backups/upload` unbinds the global body limit (`unbindMw("pbBodyLimit")`) to match PocketBase's `BodyLimit(0)`.
+- `/api/batch` also unbinds the global `pbBodyLimit` because batch enforces its own body limit internally.
+- POST and PATCH `/api/collections/{collection}/records` bind an additional `pbBodyLimit` middleware (id `pbBodyLimit`, priority -990) that computes a collection-specific limit: 32 MiB base plus for each file field `maxSize` (default 5 MiB) × `maxSelect` (default 1), plus JSON field maxSize (default 1 MiB) or editor field maxSize (default 5 MiB). Missing collections return 404 `"Missing or invalid collection context."` unless the request context is batch; exceeding limit raises 413 `"Request entity too large."`.
+- Route groups bind authorization middlewares at priority 0: `/api/collections` (superuser check), `/api/settings`, `/api/logs`, `/api/crons` require a superuser (`401 "The request requires valid record authorization token."` for guests, `403 "The authorized record is not allowed to perform this action."` for non-superusers); `/api/files/token` binds `requireAuth()`; `/api/backups` routes use `requireSuperuserAuth()` except download; `/api/records` auth routes are public except impersonate; realtime GET binds a skip-success-log middleware.
+
+`requireAuth(collections...)` raises 401 when unauthenticated and 403 if an allowed collection list is supplied and the auth record's collection name is not in it. `requireSuperuserOrOwnerAuth` (auth record id must equal path param, default `id`) and `requireSameCollectionContextAuth` (auth record must belong to the `{collection}` path param's collection) raise the corresponding 401/403 messages.
+
+## IP resolution
+
+`apis/helpers.nim`:
+
+- `remoteIp(e)` returns the direct socket peer IP (`request.remoteIp`, falling back to `realIp`), stripped of port/brackets and normalized to Go-style expanded IPv6 when parseable; otherwise `"invalid IP"` for empty or the raw string.
+- `realIp(e)` honors `settings.trustedProxy`: it iterates configured header names in order, reads the last value of each header (`headers.table` case-insensitive lookup), splits comma-separated values, and picks the first parseable IP from the left if `useLeftmostIP` is true, otherwise the first parseable IP from the right. If no trusted header yields an IP, falls back to `request.realIp` (or `remoteIp`).
+- `isIPInList(ipsOrSubnets, ip)` matches exact IPs or CIDR subnets (IPv4 0–32, IPv6 0–128; invalid entries ignored).
+
+The `trustedProxy` settings are used for rate limiting, superuser IP restrictions, logs (`userIP`) and health information.
+
+## Body parsing and request info
+
+`RequestEvent` lazily parses the body once on first `e.body` / `e.files` access (`parseBody`):
+
+- `Content-Type` is taken before `;`, trimmed and lower-cased.
+- Empty body → empty `bodyData` object.
+- JSON when content type is `application/json`, or when content type is empty and the body starts with `{` or `[`. Parsed with `std/json`; invalid JSON or a non-object top-level value raises 400 `"Failed to load the submitted data due to invalid formatting."`.
+- `multipart/form-data`: boundary from `Content-Type`; malformed multipart raises the same 400. Form fields become string values in `bodyData` (repeated keys become arrays). Multiple uploaded files are stored in `bodyFiles` with their field name, filename, content type and content. A form field named `@jsonPayload` is parsed as JSON (must be an object) and its keys are merged into `bodyData` (PocketBase/JS SDK batch format).
+- `application/x-www-form-urlencoded`: parsed with `+`/`%XX` decoding into repeated-key-aware string values.
+- Other content types leave `bodyData` as an empty object (record handlers perform their own content-type validation; see [Records API](../api/records.md)).
+
+`requestInfo(e)` builds the `@request.*` context used by API rules:
+
+| Field | Value |
+|---|---|
+| `httpMethod` | Request method |
+| `context` | Defaults to `"default"` (auth flows set values like `"oauth2"`, `"otp"`, `"password"`, protected files `"protectedFile"`, realtime `"realtime"`) |
+| `query` | First value per query parameter (decoded) |
+| `headers` | All headers keyed by lower-cased name with `-` replaced by `_` (first value per key) |
+| `body` | Parsed body object; parse errors (`ApiError`) are ignored leaving empty body; uploaded files add their field name with the filename string (repeated keys arrays) |
+| `auth` | `e.auth` record or nil |
+
+`bearerToken(e)` returns the `Authorization` header trimmed, removing a leading case-insensitive `Bearer ` prefix (if length > 7). `isSuperuserAuth(e)` is `e.auth.isSuperuser`.
+
+## Response writing
+
+Response helpers on `RequestEvent` (`core/request.nim`):
+
+| Helper | Behavior |
+|---|---|
+| `json(e, status, data)` | Applies `?fields=` picking to **every** 2xx JSON response when the query param is present. If `data` looks like a paginated search result (an object with exactly 5 keys `page`, `perPage`, `totalItems`, `totalPages` as integers and `items` as an array), only `items` is passed through `pickFields`; otherwise the whole object is picked. Sets status, `Content-Type: application/json`, writes `$data` (or `"null"` for nil), marks written. |
+| `str(e, status, data)` | Sets status/body; sets `Content-Type: text/plain; charset=utf-8` if not already set. |
+| `html(e, status, data)` | Sets `Content-Type: text/html; charset=utf-8` then writes via `str`. |
+| `blob(e, status, contentType, data)` | Sets `Content-Type` then writes via `str`. |
+| `noContent(e, status = 204)` | Sets status, empty body, marks written. |
+| `redirect(e, status, url)` | Sets status, `Location`, empty body, marks written. |
+| `stream(e, status, contentType, fn)` | Sets status, optional content type, stores the async callback in `Response.stream`, marks written. The server later sends headers and awaits the stream. |
+
+Header/query access: `e.setHeader(key, value)`, `e.pathParam(name)`, `e.queryParam(name)` (first decoded value or `""`), `e.hasQueryParam(name)`, `e.header(name)` (case-insensitive `HttpHeaders.getOrDefault`), `e.contentType()`.
+
+When `dispatch` finishes and `response.written` is still false, it sets `response.status = 204`. For HTTP writes, `handleHttp` defaults status 0 to 200, sends streams with `Connection: close` if unset and closes the socket afterwards, or calls `req.respond(HttpCode(status), body, headers)`. `HEAD` requests get a manually written status line and headers including `Content-Length` equal to the body length, with no body. For `stream` responses, the headers are written directly; file downloads write chunks (`StreamChunkSize = 64 KiB` in `apis/files.nim`).
+
+## Error conversion
+
+`writeError(e, status, message, data)` clears any `stream` callback and writes JSON `{"data": data or {}, "message": message, "status": status}` using `e.json` (so error responses bypass 2xx `?fields=` picking).
+
+`handleException(e, err)` in `dispatch`:
+
+- `ApiError`: status from the error, message with first character upper-cased if lowercase, data from the error.
+- `ValidationError`: 400, `"An error occurred while validating the submitted data."`, data = `err.errors`.
+- Anything else (including `Defect` caught separately in `dispatch`): prints details to stderr only when `app.config.isDev`, and writes 500 `"Something went wrong while processing your request."`.
+
+If a handler raises after writing part of a response, `writeError` replaces the body/status; note the `stream` field is cleared so the server sends JSON instead.
+
+## Activity logging
+
+`activityLogger` logs one entry per request after the chain completes or fails:
+
+- Skips when `settings.logs.maxDays == 0`.
+- Status comes from the response if non-zero; otherwise from the exception status (ApiError status or 500) or 200 if no error.
+- `isOKState = status < 400 and status > 199 and (no error or benign error)`. Benign errors are messages containing `http2: request body closed due to handler exiting`, `http2: stream closed`, `write: broken pipe`, or `write error: client disconnected`; for these when status is OK, the error message gets `" (often benign, see #8361)"` appended.
+- If `isOKState` and `e.store` has `"__skipSuccessActivityLogger"`, nothing is logged. Non-2xx/3xx requests are logged regardless (including 4xx/5xx).
+- Builds `data` object:
+  - `type: "request"`, `url`: path + `?rawQuery` truncated to 3000 characters, `method` truncated 50, `referer` truncated 2000, `userAgent` truncated 2000.
+  - If there is an error: `error` = exception message (with benign suffix when applicable); for `ApiError`, `details` = `apiErr.data` copy if non-empty, otherwise `null`. (PocketBase instead stores wrapped Go error text in `details`; see [Compatibility](compatibility.md).)
+  - `status`, and `execTime` in milliseconds as a float from `epochTime() - started`.
+  - `meta` = `e.store["pbLogMeta"]` if set.
+  - `auth` = authenticated record's collection name (or `""`); `authId` = auth record id only when `settings.logs.logAuthId` is true. If unauthenticated, `auth` is `""`.
+  - When `settings.logs.logIP` is true (default true): `userIP` = `realIp(e)`, `remoteIP` = `remoteIp(e)`.
+- Message is `METHOD <decoded requestUri>` (falls back to raw URI on decode errors). Level is INFO (0) when `isOKState`, otherwise ERROR (8).
+- `core.logs.log` buffers the entry (with `__created` timestamp) and writes to `_logs` on flush; entries below `settings.logs.minLevel` or when `maxDays <= 0` are dropped.
+
+Note that a successful request to a route that writes a 400/500 validation response returns normally (the error is caught by handlers and converted to a response) or raises ApiError; activity logger logs the effective status and level accordingly.
+
+## Streaming and realtime
+
+- `Response.stream` is used by `GET /api/realtime` for the SSE connection and by file downloads. In `handleHttp`, stream responses write the status line and headers manually, set `Connection: close` unless already present, await the stream callback with the client socket, catch `CatchableError` silently, then close the socket.
+- File tokens (`POST /api/files/token`) return a JWT with type `file` for authenticated records, used by protected file URLs; `GET /api/files/{collection}/{recordId}/{filename}` handles `?thumb=`, `?download=1`, and `?token=` and triggers `onFileDownloadRequest` with a final callback that writes the streamed response.
+- Realtime clients are stored on `app.realtimeClients`; record/collection after-success hooks broadcast events to subscribed clients and run per-client API rule checks and `onRealtimeMessageSend` hooks. See [Realtime](../concepts/realtime.md).
+
+## See also
+
+- [Architecture](architecture.md)
+- [Database layer](database.md)
+- [Hook system](hook-system.md)
+- [HTTP API overview](../api/overview.md)
+- [API rules](../concepts/api-rules.md)
+- [Realtime](../concepts/realtime.md)
+- [Files and thumbnails](../concepts/files-and-thumbnails.md)
+- [Compatibility with PocketBase](compatibility.md)
