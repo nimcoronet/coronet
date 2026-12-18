@@ -133,7 +133,7 @@ All routes below are under `/api/collections/{collection}`. Every handler resolv
 - `password.identityFields` is populated only when password auth is enabled (otherwise `[]`).
 - `mfa.duration` and `otp.duration` are `0` when disabled.
 - `oauth2.providers` entries contain: `name`, `displayName`, `logo`, `state` (random 30 alphanumerics), `codeVerifier` (random 43 alphanumerics when PKCE is used, else `""`), `codeChallenge`, `codeChallengeMethod` (`"S256"` or `""`), `authURL`, and alias `authUrl`.
-- `authProviders` is the same list with `logo` forced to `""` (legacy field).
+- `authProviders` is the same list with `logo` forced to `""` (legacy field); it is `[]` when OAuth2 is disabled. Successful auth-methods responses honor the `?fields=` picker (the JS SDK asks for `mfa,otp,password,oauth2`).
 - `usernamePassword`/`emailPassword` indicate whether password auth is enabled and the corresponding field is in `identityFields`.
 
 ## Password authentication
@@ -370,7 +370,7 @@ Apple name workaround: when Apple returns no name in the token response, the red
 
 - Missing `state`, unknown/closed realtime client id, or a client not subscribed to `@oauth2` returns HTML `400` "Authentication failed".
 - For a code without error, the `realIp` of the redirect request is compared with the realtime client's stored IP (`context["pbRealtimeClientIP"]`). If they differ, a random 50-char confirmation key is stored in the client context and an HTML `200` "Confirm authentication" page is returned with a form posting `state` and `key` to `/api/oauth2-redirect/confirm`.
-- Otherwise the client is unsubscribed from `@oauth2`, receives an SSE event with event name `@oauth2` and data `{"state": ..., "code": ...}` (plus `"error"` when non-empty), and the HTTP response is HTML `200` "Authentication completed" when there is a code and no error, or HTML `400` "Authentication failed" otherwise.
+- Otherwise an SSE event named `@oauth2` with data `{"state": ..., "code": ...}` (plus `"error"` when non-empty) is queued through `queueRealtimeMessage` (firing `onRealtimeMessageSend`), the client is unsubscribed from `@oauth2`, and the HTTP response is HTML `200` "Authentication completed" when there is a code and no error, or HTML `400` "Authentication failed" otherwise. The HTML page matches PocketBase's systemui layout (title, blank-line whitespace, and the embedded admin UI CSS link when available). The JS SDK all-in-one `authWithOAuth2()` flow works live: it opens a realtime connection, subscribes `@oauth2`, and replaces the `state` parameter of the provider auth URL with that 40-char realtime `clientId`, which the redirect handler matches against `app.realtimeClients`.
 
 `POST /api/oauth2-redirect/confirm` accepts form/JSON `state` and `key`:
 
@@ -380,7 +380,7 @@ Apple name workaround: when Apple returns no name in the token response, the red
 
 ## Email verification, password reset and email change
 
-All three token flows use records' `email` field plus the collection's token secrets. Emails are sent through the hooks/templates described in [Email](email.md). "Resend" throttling uses in-memory keys in `app.store` (no TTL and not persisted across restarts):
+All three token flows use records' `email` field plus the collection's token secrets. Emails are sent through the hooks/templates described in [Email](email.md). "Resend" throttling uses in-memory keys in `app.store` that expire after **2 minutes** (matching PocketBase; removed by timer and checked lazily on access) and are not persisted across restarts:
 
 - verification key: `@limitVerificationEmail_<collectionId><recordId>`
 - password reset key: `@limitPasswordResetEmail_<collectionId><recordId>`
@@ -393,7 +393,7 @@ All three token flows use records' `email` field plus the collection's token sec
 - Body `email` required 1..255 and valid email.
 - Unknown record: `204` (no email).
 - If record is not verified and the resend key exists: `204` without sending.
-- Hook finalizer: if record is already verified, `204`; otherwise sends a verification email (`sendRecordVerification`), logs mail errors, sets the resend key, returns `204`. Sending errors are swallowed after logging and the endpoint still returns `204`.
+- Hook finalizer: if record is already verified, `204`; otherwise sends a verification email (`sendRecordVerification`), logs mail errors, sets the resend key (with a 2-minute expiry), returns `204`. Sending errors are swallowed after logging and the endpoint still returns `204`.
 
 `POST /api/collections/{collection}/confirm-verification`
 
@@ -413,7 +413,7 @@ All three token flows use records' `email` field plus the collection's token sec
 - Requires password auth enabled, else `400` `"The collection is not configured to allow password authentication."` (note: `400` here, unlike `auth-with-password` which uses `403`).
 - Body `email` required 1..255 and valid email. Unknown record -> `204`.
 - If the resend key exists -> `204` without sending.
-- Hook finalizer tries `sendRecordPasswordReset`; on success sets the resend key; mail errors are logged; always returns `204`.
+- Hook finalizer tries `sendRecordPasswordReset`; on success sets the resend key (with a 2-minute expiry); mail errors are logged; always returns `204`.
 - `sendRecordPasswordReset` raises for the installer superuser (`__pbinstaller@example.com`), so no reset email is sent for it.
 
 `POST /api/collections/{collection}/confirm-password-reset`

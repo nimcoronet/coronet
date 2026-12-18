@@ -511,6 +511,83 @@ suite "realtime API":
     deleteCollection(app, app.findCollection("members"))
     check cm.auth.isNil
 
+  test "delete events for non-superuser subscribers with non-empty viewRule/listRule":
+    let coll = newCollection(CollectionTypeBase, "private_del")
+    coll.listRule = some("@request.auth.id != ''")
+    coll.viewRule = some("@request.auth.id != ''")
+    coll.fields.add TextField(id: "text_title_private_del", name: "title")
+    saveCollection(app, coll)
+
+    let listClient = newRealtimeClient()
+    let recordClient = newRealtimeClient()
+    let filteredClient = newRealtimeClient()
+    let guestClient = newRealtimeClient()
+    listClient.auth = user1
+    recordClient.auth = user1
+    filteredClient.auth = user1
+    subscribeRealtimeClient(listClient, @["private_del/*"])
+    subscribeRealtimeClient(filteredClient, @[
+      optionSub("private_del/*", """{"query":{"filter":"title = 'visible'"}}""")])
+    subscribeRealtimeClient(guestClient, @["private_del/*"])
+    registerRealtimeClient(app, listClient)
+    registerRealtimeClient(app, filteredClient)
+    registerRealtimeClient(app, guestClient)
+
+    let rec = newRecord(coll)
+    rec.set("title", newJString("visible"))
+    saveRecord(app, rec)
+
+    # isolate delete delivery
+    listClient.pending.setLen(0)
+    filteredClient.pending.setLen(0)
+    guestClient.pending.setLen(0)
+
+    subscribeRealtimeClient(recordClient, @["private_del/" & rec.id])
+    registerRealtimeClient(app, recordClient)
+
+    deleteRecord(app, rec)
+
+    check listClient.pending.len == 1
+    let listData = parseJson(listClient.pending[0].split('\n').filterIt(
+      it.startsWith("data:"))[0][5..^1])
+    check listData["action"].str == "delete"
+    check listData["record"]["id"].str == rec.id
+
+    check filteredClient.pending.len == 1
+    let filteredData = parseJson(filteredClient.pending[0].split('\n').filterIt(
+      it.startsWith("data:"))[0][5..^1])
+    check filteredData["action"].str == "delete"
+
+    check recordClient.pending.len == 1
+    let recordData = parseJson(recordClient.pending[0].split('\n').filterIt(
+      it.startsWith("data:"))[0][5..^1])
+    check recordData["action"].str == "delete"
+
+    check guestClient.pending.len == 0
+    let cacheKey = "delete/private_del/" & rec.id
+    check not listClient.context.hasKey(cacheKey)
+    check not filteredClient.context.hasKey(cacheKey)
+    check not recordClient.context.hasKey(cacheKey)
+
+    # failed delete clears the dry cache and does not deliver a delete event
+    let rec2 = newRecord(coll)
+    rec2.set("title", newJString("visible"))
+    saveRecord(app, rec2)
+    let failClient = newRealtimeClient()
+    failClient.auth = user1
+    subscribeRealtimeClient(failClient, @["private_del/" & rec2.id])
+    registerRealtimeClient(app, failClient)
+    let rejectId = app.onRecordDeleteExecute.bindFn(proc (e: RecordEvent) =
+      raise newException(ValueError, "delete rejected"))
+    try:
+      deleteRecord(app, rec2)
+      check false
+    except CatchableError:
+      discard
+    app.onRecordDeleteExecute.unbind(rejectId)
+    check failClient.pending.len == 0
+    check not failClient.context.hasKey("delete/private_del/" & rec2.id)
+
   test "GET realtime registers client, fires connect hooks and queues PB_CONNECT":
     var connectFired = 0
     var messageFired = 0

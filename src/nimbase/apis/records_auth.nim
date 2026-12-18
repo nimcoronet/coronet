@@ -4,13 +4,14 @@
 ## `core/mfa_*`, `core/otp_*`, `core/auth_origin_*`, `core/external_auth_*`
 ## and the OAuth2 provider flow used by the admin/API layer.
 
-import std/[json, strutils, options, tables, times, unicode, math, algorithm]
+import std/[json, strutils, options, tables, times, unicode, math, algorithm, os, asyncdispatch]
 import std/httpclient as httpclient
 import regex
 import ../core/[types, request, records, collections, collections_db, fields,
                 resolver, tokens, mails, logs, expand]
 import ../tools/[security, datetime, dbindex, multipart]
 import ./helpers
+import ./realtime
 import ./collections as collectionsApi
 
 const
@@ -1651,6 +1652,47 @@ proc getVerificationResendKey(record: Record): string =
 proc getPasswordResetResendKey(record: Record): string =
   "@limitPasswordResetEmail_" & record.collection.id & record.id
 
+const
+  ResendThrottleSeconds* = 120
+  ResendExpiryStoreField = "__expiresAt"
+
+proc resendKeyActive*(app: App, key: string): bool =
+  ## PocketBase stores the resend key in app.Store() and removes it after
+  ## 2 minutes via time.AfterFunc. NimBase keeps the expiry timestamp in the
+  ## stored value and drops expired keys lazily on access.
+  if app.isNil or not app.store.hasKey(key):
+    return false
+  let v = app.store[key]
+  if not v.isNil and v.kind == JObject and v.hasKey(ResendExpiryStoreField):
+    let exp = v[ResendExpiryStoreField].getFloat()
+    if epochTime() >= exp:
+      app.store.del(key)
+      return false
+  true
+
+proc setResendThrottle*(app: App, key: string,
+                        ttlSeconds: float = float(ResendThrottleSeconds)) =
+  if app.isNil: return
+  var v = newJObject()
+  v[ResendExpiryStoreField] = newJFloat(epochTime() + ttlSeconds)
+  app.store[key] = v
+  # Mirror PocketBase's time.AfterFunc(2*time.Minute, Remove): the lazy
+  # expiry in resendKeyActive() handles sync callers, while the timer removes
+  # the key in the running server event loop even without further requests.
+  if ttlSeconds > 0:
+    let appRef = app
+    let keyRef = key
+    try:
+      addTimer(max(1, int(ttlSeconds * 1000.0)), true,
+        proc (fd: AsyncFD): bool {.gcsafe.} =
+          discard fd
+          {.cast(gcsafe).}:
+            if not appRef.isNil and appRef.store.hasKey(keyRef):
+              appRef.store.del(keyRef)
+          true)
+    except CatchableError:
+      discard
+
 proc recordRequestVerification(e: RequestEvent) =
   let collection = findAuthCollection(e)
   if collection.isSuperusers():
@@ -1668,7 +1710,7 @@ proc recordRequestVerification(e: RequestEvent) =
     e.noContent(204)
     return
   let resendKey = getVerificationResendKey(record)
-  if not record.verified() and e.app.store.hasKey(resendKey):
+  if not record.verified() and resendKeyActive(e.app, resendKey):
     e.noContent(204)
     return
 
@@ -1682,7 +1724,7 @@ proc recordRequestVerification(e: RequestEvent) =
       sendRecordVerification(ev.app, ev.record)
     except CatchableError as ex:
       ev.app.logError("Failed to send verification email", %*{"error": ex.msg})
-    ev.app.store[resendKey] = newJObject()
+    setResendThrottle(ev.app, resendKey)
     ev.noContent(204)
   )
 
@@ -1763,7 +1805,7 @@ proc recordRequestPasswordReset(e: RequestEvent) =
     e.noContent(204)
     return
   let resendKey = getPasswordResetResendKey(record)
-  if e.app.store.hasKey(resendKey):
+  if resendKeyActive(e.app, resendKey):
     e.noContent(204)
     return
 
@@ -1772,7 +1814,7 @@ proc recordRequestPasswordReset(e: RequestEvent) =
   e.app.onRecordRequestPasswordResetRequest.trigger(ev, proc (ev: RecordAuthFlowRequestEvent) =
     try:
       sendRecordPasswordReset(ev.app, ev.record)
-      ev.app.store[resendKey] = newJObject()
+      setResendThrottle(ev.app, resendKey)
     except CatchableError as ex:
       ev.app.logError("Failed to send password reset email", %*{"error": ex.msg})
     ev.noContent(204)
@@ -2192,7 +2234,25 @@ proc recordAuthWithOAuth2(e: RequestEvent) =
 const
   OAuth2SubscriptionTopic = "@oauth2"
   OAuth2RedirectNamePrefix = "@redirect_name_"
-  RealtimeClientIPKey = "pbRealtimeClientIP"
+
+const
+  nimbaseUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
+
+proc findOAuth2IndexCss(dir: string): string {.compileTime.} =
+  when defined(nimbaseNoUi):
+    return ""
+  else:
+    if not dirExists(dir): return ""
+    var matches: seq[string] = @[]
+    for path in walkDirRec(dir, relative = true):
+      let rel = path.replace('\\', '/')
+      if rel.startsWith("assets/index") and rel.endsWith(".css") and
+         '/' notin rel["assets/".len .. ^1]:
+        matches.add rel
+    if matches.len != 1: return ""
+    return "/_/" & matches[0]
+
+const OAuth2IndexCSS = findOAuth2IndexCss(nimbaseUiDir)
 
 type
   OAuth2RedirectData = object
@@ -2241,36 +2301,38 @@ proc clientContextDel(client: RealtimeClient, key: string) =
   if client.isNil: return
   if client.context.hasKey(key): client.context.del(key)
 
-proc sendRealtimeClientMessage(client: RealtimeClient, name, data: string) =
-  if client.isNil: return
-  # Queue the SSE frame; the realtime socket loop will flush pending frames.
-  let frame = "id:" & client.id & "\nevent:" & name & "\ndata:" & data & "\n\n"
-  client.pending.add frame
-
-proc oauth2SystemPage(title, bodyHtml: string, includeClose: bool): string =
-  result = "<!DOCTYPE html>\n<html>\n<head>\n    <meta charset=\"utf-8\">\n" &
+proc oauth2SystemPage(title, bodyHtml: string): string =
+  ## Mirrors PocketBase apis/internal/systemui layout.html and templates.
+  result = "<!DOCTYPE html>\n<html>\n<head>\n" &
+    "    <meta charset=\"utf-8\">\n" &
     "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" &
-    "    <title>" & htmlEscape(title) & "</title>\n" &
-    "</head>\n<body>\n    " & bodyHtml & "\n</body>\n</html>\n"
-  if includeClose and "<script>window.close()</script>" notin result:
-    result = result.replace("</body>", "    <script>window.close()</script>\n</body>")
+    "    <title>" & htmlEscape(title) & "</title>\n\n" &
+    "    \n    \n"
+  if OAuth2IndexCSS.len > 0:
+    result.add "    <link rel=\"stylesheet\" type=\"text/css\" href=\"" &
+      OAuth2IndexCSS & "\">\n    \n"
+  result.add "</head>\n<body>\n    " & bodyHtml & "\n</body>\n</html>\n"
 
 proc oauth2FailureRedirect(e: RequestEvent) =
-  let body = "<div class=\"wrapper p-base txt-center\">\n    <h3>Authentication failed</h3>\n" &
-    "    <main class=\"m-t-base txt-lg\">\n        <p>You can close this window and go back to the app to try again.</p>\n    </main>\n" &
-    "    <script>window.close()</script>\n</div>"
-  e.html(400, oauth2SystemPage("Authentication failed", body, false))
+  let body = "\n<div class=\"wrapper p-base txt-center\">\n" &
+    "    <h3>Authentication failed</h3>\n" &
+    "    <main class=\"m-t-base txt-lg\">\n" &
+    "        <p>You can close this window and go back to the app to try again.</p>\n" &
+    "    </main>\n    <script>window.close()</script>\n</div>\n"
+  e.html(400, oauth2SystemPage("Authentication failed", body))
 
 proc oauth2SuccessRedirect(e: RequestEvent) =
-  let body = "<div class=\"wrapper p-base txt-center\">\n    <h3>Authentication completed</h3>\n" &
-    "    <main class=\"m-t-base txt-lg\">\n        <p>You can close this window and go back to the app.</p>\n    </main>\n" &
-    "    <script>window.close()</script>\n</div>"
-  e.html(200, oauth2SystemPage("Authentication completed", body, false))
+  let body = "\n<div class=\"wrapper p-base txt-center\">\n" &
+    "    <h3>Authentication completed</h3>\n" &
+    "    <main class=\"m-t-base txt-lg\">\n" &
+    "        <p>You can close this window and go back to the app.</p>\n" &
+    "    </main>\n    <script>window.close()</script>\n</div>\n"
+  e.html(200, oauth2SystemPage("Authentication completed", body))
 
 proc oauth2ConfirmationRedirect(e: RequestEvent, state, key,
                                 connectionIP, redirectIP: string) =
-  let body = "<div class=\"wrapper p-base txt-center\">\n" &
-    "    <h3>Confirm authentication</h3>\n" &
+  let body = "\n<div class=\"wrapper p-base txt-center\">\n" &
+    "    <h3>Confirm authentication</h3>\n\n" &
     "    <main class=\"m-t-base txt-lg\">\n" &
     "        <p>We need an extra confirmation to ensure that it was you who initiated the request.</p>\n" &
     "        <p>The client IP (<strong>" & htmlEscape(connectionIP) &
@@ -2284,8 +2346,8 @@ proc oauth2ConfirmationRedirect(e: RequestEvent, state, key,
       "\" class=\"btn lg block\">Confirm authentication</button></div>\n" &
     "        <br>\n" &
     "        <div><button type=\"submit\" class=\"btn lg block transparent danger\">Cancel authentication</button></div>\n" &
-    "    </form>\n</div>"
-  e.html(200, oauth2SystemPage("Confirm authentication", body, false))
+    "    </nav>\n</div>\n"
+  e.html(200, oauth2SystemPage("Confirm authentication", body))
 
 proc parseAndStoreAppleRedirectName(app: App, nameKey,
                                     serializedNameData: string) =
@@ -2307,9 +2369,9 @@ proc parseAndStoreAppleRedirectName(app: App, nameKey,
 
 proc endOAuth2RedirectClient(e: RequestEvent, client: RealtimeClient,
                              data: OAuth2RedirectData) =
-  unsubscribe(client, OAuth2SubscriptionTopic)
   let encoded = $redirectDataToJson(data)
-  sendRealtimeClientMessage(client, OAuth2SubscriptionTopic, encoded)
+  discard queueRealtimeMessage(e.app, client, OAuth2SubscriptionTopic, encoded)
+  unsubscribe(client, OAuth2SubscriptionTopic)
   if data.error.len > 0 or data.code.len == 0:
     oauth2FailureRedirect(e)
   else:

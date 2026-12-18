@@ -107,7 +107,9 @@ For each matching subscription during a broadcast, NimBase applies:
 |---|---|---|
 | `onRecordAfterCreateSuccess` | -99 | `broadcastRecord(app, "create", record)` |
 | `onRecordAfterUpdateSuccess` | -99 | Updates auth state of realtime clients for auth records, then `broadcastRecord(app, "update", record)` |
-| `onRecordAfterDeleteSuccess` | -99 | Unsets auth of clients bound to an auth record, then `broadcastRecord(app, "delete", record)` |
+| `onRecordDelete` | 99 | Evaluates matching subscriptions while the row still exists and stores the `"delete"` messages in each client context (`delete/<collectionName>/<recordId>`). This lets non-empty `viewRule`/`listRule` and subscription filters query the record successfully. |
+| `onRecordAfterDeleteSuccess` | -99 | Unsets auth of clients bound to an auth record, then sends and clears the cached `"delete"` messages. |
+| `onRecordAfterDeleteError` | -99 | Clears cached `"delete"` messages without sending (also used when the transaction rolls back). |
 | `onCollectionUpdate` | -99 | If an auth collection's `authToken` secret changed (old value read from `_collections` in DB), unsets auth for all clients of that collection. |
 | `onCollectionAfterDeleteSuccess` | -99 | If an auth collection was deleted, unsets auth for all clients of that collection. |
 
@@ -122,7 +124,7 @@ For each registered, non-closed client (clients iterated by sorted id, subscript
 5. Fire `onRecordEnrich` with that record and request info. In the default finalizer it applies `expand` from options and, for auth collections, sets `ignoreEmailVisibility = true` when the client auth is the same record or when the record matches `manageRule`; hooks may modify the record.
 6. Serialize with `recordToJson(record, showHidden)` where `showHidden` is true only for superuser client auth. Password/tokenKey are always excluded; hidden fields and email visibility follow record serialization rules.
 7. Apply `fields` option if present.
-8. Queue a message with name = the **exact subscription string** (including a `?options=...` suffix if present) and data = `{"record": {...}, "action": "create"|"update"|"delete"}`.
+8. Queue a message with name = the **exact subscription string** (including a `?options=...` suffix if present) and data = `{"record": {...}, "action": "create"|"update"|"delete"}`. For deletes the messages are computed before the row is deleted and queued after the delete transaction commits.
 
 `queueRealtimeMessage` triggers `onRealtimeMessageSend`, whose finalizer appends the SSE frame to the client queue and updates `lastActive`. Hooks can rewrite `ev.name`/`ev.data`, skip delivery by not calling `e.next()`, or raise; a raised error makes `queueRealtimeMessage` return `false` and drops that delivery without affecting other clients or the record save.
 

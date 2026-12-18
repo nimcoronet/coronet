@@ -160,7 +160,7 @@ Fields:
   - `name`, `displayName` (provider default or config value, fallback name), `logo` (built-in SVG string; `""` if unknown), `state` (random 30-char alphanumeric), `authURL` and its alias `authUrl`, `codeVerifier`, `codeChallenge`, `codeChallengeMethod`.
   - PKCE providers: `codeVerifier` is random 43-char alphanumeric, `codeChallenge` = base64url(SHA-256(verifier)) without padding, `codeChallengeMethod` `"S256"`; non-PKCE providers return empty strings for all three.
   - `authURL` query params are sorted and URL-encoded: `client_id`, `response_type=code`, optional `scope` (space-joined, `+`-encoded), `state`, optional `code_challenge`/`code_challenge_method`, optional `response_mode=form_post` for `apple`, and trailing `&redirect_uri=`.
-- `authProviders`: legacy array cloned from providers with `logo: ""`; NimBase always returns an array (`[]` when OAuth2 is disabled; PocketBase returns `null` when disabled).
+- `authProviders`: legacy array cloned from providers with `logo: ""`; it is `[]` when OAuth2 is disabled (same as PocketBase). Like all successful JSON responses, `auth-methods` honors the generic `?fields=` picker; the JS SDK's `listAuthMethods()` sends `fields=mfa,otp,password,oauth2`, so legacy fields are omitted from its response.
 - Providers that fail initialization (missing built-in defaults) are silently skipped. Known provider names accepted by collection validation are `apple, bitbucket, box, discord, facebook, gitea, gitee, github, gitlab, google, instagram, kakao, lark, linear, livechat, mailcow, microsoft, monday, notion, oidc, oidc2, oidc3, okta, patreon, planningcenter, spotify, strava, trakt, twitch, twitter, vk, wakatime, yandex`; the meta provider list and defaults in NimBase cover 32 providers and do not include `instagram`/`okta` defaults (so those validate but are skipped by `auth-methods`).
 
 `GET /api/collections/{collection}/auth-methods` errors: `404 "Missing or invalid collection context."` (rate-limit lookup when collection missing), `404 "Missing or invalid auth collection context."` (non-auth collection), `429` rate limit.
@@ -387,7 +387,7 @@ Flow and response:
 
 - Invalid body/format → `400 "An error occurred while loading the submitted data."`; validation error → `400 "An error occurred while validating the submitted data."` with `data.email`.
 - Unknown email → `204` (no email).
-- Uses an in-memory resend-suppression key `@limitPasswordResetEmail_<collectionId><recordId>` in `app.store`. While the key exists, repeat requests return `204` without sending another email. The key has no time-based expiry in NimBase; it is removed only by a successful `confirm-password-reset`.
+- Uses an in-memory resend-suppression key `@limitPasswordResetEmail_<collectionId><recordId>` in `app.store`. While the key exists, repeat requests return `204` without sending another email. The key expires after 2 minutes (matching PocketBase's `time.AfterFunc(2*time.Minute, Remove)`; NimBase also checks the stored expiry lazily) and is removed immediately by a successful `confirm-password-reset`.
 - Triggers `onRecordRequestPasswordResetRequest` with `data:{}` and `record`. Default finalizer calls `sendRecordPasswordReset` (creates a `passwordReset` token with `email` claim, renders `resetPasswordTemplate`, fires `onMailerRecordPasswordResetSend`; error for the installer superuser email is logged), stores the suppression key on success, and returns `204`.
 - Superuser installer email (`__pbinstaller@example.com`): mailer build raises `cannot reset the password for the installer superuser`; the handler logs it, does not set the suppression key, and still returns `204`.
 
@@ -440,7 +440,7 @@ Flow:
 - Validation/bind errors as above (`An error occurred while loading/validating the submitted data.`).
 - Unknown email → `204` with no email.
 - Record lookup uses `COLLATE NOCASE` email.
-- In-memory resend key `@limitVerificationEmail_<collectionId><recordId>` in `app.store` (no expiry; removed by `confirm-verification`). If the record is unverified and the key is present → `204` without sending another email; for an already verified record the request also returns `204` without sending.
+- In-memory resend key `@limitVerificationEmail_<collectionId><recordId>` in `app.store`, expiring after 2 minutes (matching PocketBase) and removed immediately by `confirm-verification`. If the record is unverified and the key is present → `204` without sending another email; for an already verified record the request also returns `204` without sending.
 - Triggers `onRecordRequestVerificationRequest` with `data:{}`. Default finalizer: if record already verified → `204`; otherwise sends verification email (`sendRecordVerification` creates a `verification` token with `email` claim, renders `verificationTemplate`, fires `onMailerRecordVerificationSend`; failures logged), stores the resend key, responds `204`.
 
 Hooks: `onRecordRequestVerificationRequest`, `onMailerRecordVerificationSend`.
@@ -660,11 +660,11 @@ Logic (shared by both methods):
 3. If `code` is non-empty and `error` is empty:
    - If POST `user` (Apple) is present, parse it as JSON `{name:{firstName,lastName}}`, build `firstName lastName` (truncated to 150 chars, trimmed), and store it in `app.store["@redirect_name_<code>"]`; invalid JSON is logged as a warning; key length > 1000 is ignored/logged.
    - Compare the redirect request's real IP with the client's recorded connection IP (`pbRealtimeClientIP`). If both exist and differ, generate a random 50-char confirmation key, store the redirect data in that realtime client's context under the key, and return HTML `200` confirmation page with a form posting `state` and a `key` button value to `/api/oauth2-redirect/confirm` (second submit button without `key` cancels).
-4. Otherwise finalize: unsubscribe the client from `@oauth2`, queue a realtime SSE event named `@oauth2` with data JSON `{state, code, error?}` to the client's pending frames, and render:
+4. Otherwise finalize: queue a realtime SSE event named `@oauth2` with data JSON `{state, code, error?}` to the client's pending frames through `queueRealtimeMessage` (so `onRealtimeMessageSend` fires), unsubscribe the client from `@oauth2`, and render:
    - success page `200` when `code` is non-empty and `error` is empty;
    - failure page `400` otherwise.
 
-Failure page body (captured, HTTP `400`, `Content-Type: text/html; charset=utf-8`):
+Failure page body (captured, HTTP `400`, `Content-Type: text/html; charset=utf-8`; the layout mirrors PocketBase `apis/internal/systemui/layout.html`, including the blank lines and the stylesheet link to the embedded admin UI CSS asset when the UI is built in):
 
 ```html
 <!DOCTYPE html>
@@ -673,20 +673,27 @@ Failure page body (captured, HTTP `400`, `Content-Type: text/html; charset=utf-8
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Authentication failed</title>
+
+
+
+    <link rel="stylesheet" type="text/css" href="/_/assets/index-<hash>.css">
+
 </head>
 <body>
-    <div class="wrapper p-base txt-center">
+
+<div class="wrapper p-base txt-center">
     <h3>Authentication failed</h3>
     <main class="m-t-base txt-lg">
         <p>You can close this window and go back to the app to try again.</p>
     </main>
     <script>window.close()</script>
 </div>
+
 </body>
 </html>
 ```
 
-Success/confirmation pages contain the same shell with titles `Authentication completed` / `Confirm authentication`; the confirmation page includes:
+Success/confirmation pages use the same shell with titles `Authentication completed` / `Confirm authentication`; the confirmation page includes:
 
 ```html
 <form action="/api/oauth2-redirect/confirm" method="POST" ...>
@@ -695,7 +702,7 @@ Success/confirmation pages contain the same shell with titles `Authentication co
 </form>
 ```
 
-NimBase gap: `auth-methods` returns a random 30-char `state` and `realtimeConnect` generates random 40-char realtime client ids; nothing in NimBase automatically binds an `auth-methods` state to a realtime client id. The redirect handler only succeeds when a realtime client with `id == state` and an `@oauth2` subscription already exists (the in-process tests inject such clients directly). In a normal live HTTP flow you must arrange this through a custom hook/library integration.
+Live SDK flow: the JS SDK's all-in-one `authWithOAuth2()` opens a realtime connection, subscribes to `@oauth2`, and uses that realtime `clientId` (40 chars) as the OAuth2 `state` query parameter in the provider URL; after the provider redirects to `/api/oauth2-redirect?state=<clientId>&code=...`, this handler finds the client by that id and delivers the `@oauth2` event to its SSE stream. The random 30-char `state` returned by `auth-methods` is only used for manually constructed provider URLs.
 
 ### `POST /api/oauth2-redirect/confirm`
 

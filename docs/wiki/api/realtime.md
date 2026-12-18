@@ -323,17 +323,18 @@ Additional option processing, in order, after the rule passes:
    queued as a message with event name = raw subscription string, through
    `onRealtimeMessageSend`.
 
-### Delete-event caveat
+### Delete events (pre-delete dry cache)
 
-Broadcasts are bound to `onRecordAfterDeleteSuccess` (after the delete
-transaction commits and the row is gone). Because rule and filter checks run
-a `SELECT ... WHERE id = <deletedId>` against the collection table,
-non-superuser subscriptions with a **non-empty** rule or filter will not
-match the deleted row and will not receive `action: "delete"`; empty rules
-(`""`) with no filter, and superuser clients, still receive delete events.
-(Verified against a running server: a collection with
-`listRule = "@request.auth.id != ''"` delivered `create` to an authenticated
-subscriber but not `delete`.)
+Like PocketBase, delete broadcasts are resolved **before** the row is removed
+(`onRecordDelete`, priority 99) and sent **after** the delete transaction
+commits (`onRecordAfterDeleteSuccess`). Matching clients are evaluated while
+the record still exists, so rule checks (`viewRule`/`listRule`, including
+record-specific `collection/<id>` topics with a non-empty `viewRule`) and
+subscription `filter` expressions that query the collection table work for
+non-superuser subscribers. The computed messages are stored per client in
+`client.context["delete/<collectionName>/<recordId>"]` and flushed through
+`queueRealtimeMessage` after success; `onRecordAfterDeleteError` (including a
+rolled-back transaction) discards the cached messages without sending.
 
 ## Broadcast events and hooks
 
@@ -344,7 +345,9 @@ subscriber but not `delete`.)
 |---|---|---|
 | `onRecordAfterCreateSuccess` | -99 | Broadcast `"create"` for every record (including auth/system records when their collection exists). |
 | `onRecordAfterUpdateSuccess` | -99 | If auth collection, update matching clients' stored auth (see below); then broadcast `"update"`. |
-| `onRecordAfterDeleteSuccess` | -99 | If auth collection, unset matching clients' auth; then broadcast `"delete"`. |
+| `onRecordDelete` | 99 | Resolve matching clients and cache `"delete"` messages on each client context while the row still exists. |
+| `onRecordAfterDeleteSuccess` | -99 | If auth collection, unset matching clients' auth; then send the cached `"delete"` messages and clear the cache. |
+| `onRecordAfterDeleteError` | -99 | Discard any cached `"delete"` messages for the record. |
 
 Because NimBase defers after-success hooks to the outermost transaction
 commit (`core/records.nim` / `db/sqlite.nim` `onTxComplete`), broadcasts from

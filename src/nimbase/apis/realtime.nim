@@ -339,13 +339,60 @@ proc ruleForSubscription(collection: Collection, recordId, baseTopic: string,
   matched = false
   none(string)
 
-proc broadcastRecord*(app: App, action: string, record: Record) =
+proc dryCacheKey(action: string, record: Record): string =
+  if record.isNil or record.collection.isNil: return ""
+  action & "/" & record.collection.name & "/" & record.id
+
+proc appendDryCacheMessage(client: RealtimeClient, key, name, data: string) =
+  if client.isNil or key.len == 0: return
+  var list: JsonNode
+  if client.context.hasKey(key) and not client.context[key].isNil and
+     client.context[key].kind == JArray:
+    list = client.context[key]
+  else:
+    list = newJArray()
+  var item = newJObject()
+  item["name"] = newJString(name)
+  item["data"] = newJString(data)
+  list.add item
+  client.context[key] = list
+
+proc broadcastRealtimeDryCache(app: App, key: string) =
+  if app.isNil or key.len == 0: return
+  for client in app.realtimeClients.values:
+    if client.isNil or client.closed: continue
+    if not client.context.hasKey(key): continue
+    let cached = client.context[key]
+    client.context.del(key)
+    if cached.isNil or cached.kind != JArray: continue
+    for item in cached.elems:
+      if item.isNil or item.kind != JObject: continue
+      let nameNode = item.getOrDefault("name")
+      let dataNode = item.getOrDefault("data")
+      if nameNode.isNil or nameNode.kind != JString: continue
+      let data = if not dataNode.isNil and dataNode.kind == JString: dataNode.str else: ""
+      discard queueRealtimeMessage(app, client, nameNode.str, data)
+
+proc unsetRealtimeDryCache(app: App, key: string) =
+  if app.isNil or key.len == 0: return
+  for client in app.realtimeClients.values:
+    if client.isNil: continue
+    if client.context.hasKey(key):
+      client.context.del(key)
+
+proc broadcastRecord*(app: App, action: string, record: Record,
+                       dryCache = false, accessCheckApp: App = nil) =
   ## Broadcasts a record create/update/delete to matching client subscriptions.
+  ## When `dryCache` is true the matching messages are cached on each client
+  ## context under the `delete/<table>/<id>` key so they can be sent after the
+  ## delete transaction completes (mirroring PocketBase's delete dry cache).
   if app.isNil or record.isNil or record.collection.isNil:
     return
   if app.realtimeClients.len == 0:
     return
   let collection = record.collection
+  let checkApp = if accessCheckApp.isNil: app else: accessCheckApp
+  let cacheKey = if dryCache: dryCacheKey(action, record) else: ""
 
   # snapshot clients, sorted for deterministic delivery
   var clientIds: seq[string] = @[]
@@ -387,7 +434,7 @@ proc broadcastRecord*(app: App, action: string, record: Record) =
       )
 
       try:
-        if not canAccessWithInfo(app, record, requestInfo, rule):
+        if not canAccessWithInfo(checkApp, record, requestInfo, rule):
           continue
 
         let filter = queryStringValue(query, "filter")
@@ -396,7 +443,7 @@ proc broadcastRecord*(app: App, action: string, record: Record) =
             continue
           let matchedFilter =
             try:
-              recordMatchesRule(app, collection, record.id, filter, requestInfo)
+              recordMatchesRule(checkApp, collection, record.id, filter, requestInfo)
             except CatchableError:
               false
           if not matchedFilter:
@@ -424,7 +471,7 @@ proc broadcastRecord*(app: App, action: string, record: Record) =
                 rec2.expand = ex
           if collection.isAuth():
             if sameAuth(client.auth, rec2) or
-               canAccessWithInfo(a, rec2, info2, collection.manageRule):
+               canAccessWithInfo(checkApp, rec2, info2, collection.manageRule):
               rec2.ignoreEmailVisibility = true
         )
         let recordOut = if enrichEv.record != nil: enrichEv.record else: cleanRecord
@@ -442,7 +489,10 @@ proc broadcastRecord*(app: App, action: string, record: Record) =
         payload["record"] = recordJson
         payload["action"] = newJString(action)
 
-        discard queueRealtimeMessage(app, client, sub, $payload)
+        if dryCache:
+          appendDryCacheMessage(client, cacheKey, sub, $payload)
+        else:
+          discard queueRealtimeMessage(app, client, sub, $payload)
       except CatchableError:
         continue
 
@@ -541,15 +591,40 @@ proc bindRealtimeEvents(app: App) =
       ev.next()
   ))
 
-  # unset auth on auth record delete and broadcast delete
+  # delete: resolve matching clients and cache messages before the row is
+  # removed, so rule/filter checks can still query the record (PB OnModelDelete)
+  app.onRecordDelete.bind(HookHandler[RecordEvent](
+    priority: 99,
+    fn: proc (ev: RecordEvent) =
+      try:
+        if not ev.record.isNil and not ev.record.collection.isNil:
+          broadcastRecord(ev.app, "delete", ev.record, dryCache = true)
+      except CatchableError:
+        discard
+      ev.next()
+  ))
+
+  # delete: send the dry cached messages once the delete transaction commits
   app.onRecordAfterDeleteSuccess.bind(HookHandler[RecordEvent](
     priority: -99,
     fn: proc (ev: RecordEvent) =
       try:
-        if not ev.record.isNil and not ev.record.collection.isNil and
-           ev.record.collection.isAuth:
-          unsetClientsAuthByRecord(ev.app, ev.record)
-        broadcastRecord(ev.app, "delete", ev.record)
+        if not ev.record.isNil and not ev.record.collection.isNil:
+          if ev.record.collection.isAuth:
+            unsetClientsAuthByRecord(ev.app, ev.record)
+          broadcastRealtimeDryCache(ev.app, dryCacheKey("delete", ev.record))
+      except CatchableError:
+        discard
+      ev.next()
+  ))
+
+  # delete failure: discard any dry cached delete messages
+  app.onRecordAfterDeleteError.bind(HookHandler[RecordErrorEvent](
+    priority: -99,
+    fn: proc (ev: RecordErrorEvent) =
+      try:
+        if not ev.record.isNil and not ev.record.collection.isNil:
+          unsetRealtimeDryCache(ev.app, dryCacheKey("delete", ev.record))
       except CatchableError:
         discard
       ev.next()
