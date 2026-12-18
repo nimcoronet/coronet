@@ -52,10 +52,15 @@ proc registerApiRoutes*(app: App, cfg = defaultServeConfig()) =
   app.store["__routesRegistered"] = %true
   bindInstallerCleanup(app)
   let r = app.router
-  discard r.bindMw(activityLogger())
+  # same set and priorities as PocketBase's apis/base.go (+ cors from serve.go)
   discard r.bindMw(cors(cfg.allowedOrigins))
-  discard r.bindMw(loadAuthToken())
+  discard r.bindMw(activityLogger())
+  discard r.bindMw(panicRecover())
   discard r.bindMw(rateLimit())
+  discard r.bindMw(loadAuthToken())
+  discard r.bindMw(rejectUnknownToken())
+  discard r.bindMw(superuserIPsWhitelist())
+  discard r.bindMw(securityHeaders())
   discard r.bindMw(bodyLimit(32 * 1024 * 1024))
 
   let api = r.group("/api")
