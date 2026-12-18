@@ -4,8 +4,10 @@
 ## overrides the methods below. See docs/CORE-SPEC.md "fields.nim" and
 ## docs/pocketbase-ref/03-collections-fields.md for the exact PocketBase behaviour.
 
-import std/[json, tables]
+import std/[json, tables, options, strutils, unicode, math]
+import regex
 import types
+import ../tools/[datetime, randomregex, mime]
 
 export types
 
@@ -108,3 +110,1467 @@ proc fieldFromJson*(node: JsonNode): Field =
   result.help = node{"help"}.getStr
   result.required = node{"required"}.getBool
   result.optionsFromJson(node)
+
+# ---------------------------------------------------------------- common helpers
+
+const
+  MaxSafeJSONInt = (1 shl 53) - 1
+  DefaultTextMax = 5000
+  DefaultEditorMaxSize = 5 shl 20
+  DefaultJSONMaxSize = 1 shl 20
+  DefaultFileMaxSize = 5 shl 20
+  DefaultPasswordMax = 71
+  DefaultLowercaseRecordIdPattern = "^[a-z0-9]+$"
+  BcryptMinCostConst = 4
+  BcryptMaxCostConst = 31
+
+proc errNode(code, message: string): JsonNode =
+  fieldError(code, message)
+
+proc setErr(errors: JsonNode, key, code, message: string) =
+  if not errors.hasKey(key):
+    errors[key] = fieldError(code, message)
+
+proc finishErrors(errors: JsonNode): JsonNode =
+  if errors.isNil or errors.fields.len == 0: nil else: errors
+
+proc formatNum(f: float): string =
+  if f != f: return "NaN"
+  if classify(f) == fcInf: return "+Inf"
+  if classify(f) == fcNegInf: return "-Inf"
+  if f == trunc(f) and abs(f) < 1.0e15:
+    return $int64(f)
+  $f
+
+proc numberJson(f: float): JsonNode =
+  if classify(f) in {fcNan, fcInf, fcNegInf}:
+    return newJFloat(f)
+  if f == trunc(f) and abs(f) < 1.0e15:
+    return newJInt(BiggestInt(int64(f)))
+  newJFloat(f)
+
+proc jsonToString(raw: JsonNode): string =
+  if raw.isNil: return ""
+  case raw.kind
+  of JString: raw.str
+  of JInt: $raw.getBiggestInt()
+  of JFloat: formatNum(raw.getFloat())
+  of JBool: (if raw.bval: "true" else: "false")
+  of JNull: ""
+  of JArray, JObject: ""
+
+proc jsonToFloat(raw: JsonNode): float =
+  if raw.isNil: return 0.0
+  case raw.kind
+  of JNull: 0.0
+  of JInt: float(raw.getBiggestInt())
+  of JFloat: raw.fnum
+  of JBool: (if raw.bval: 1.0 else: 0.0)
+  of JString:
+    let s = raw.str.strip
+    if s.len == 0: return 0.0
+    let low = s.toLowerAscii
+    if low in ["inf", "+inf", "infinity", "+infinity"]: return Inf
+    if low in ["-inf", "-infinity"]: return NegInf
+    if low in ["nan", "+nan", "-nan"]: return NaN
+    try:
+      parseFloat(s)
+    except ValueError:
+      0.0
+  of JArray, JObject: 0.0
+
+proc jsonToBool(raw: JsonNode): bool =
+  if raw.isNil: return false
+  case raw.kind
+  of JNull: false
+  of JBool: raw.bval
+  of JInt: raw.getBiggestInt() != 0
+  of JFloat: raw.fnum != 0.0
+  of JString:
+    raw.str in ["1", "t", "T", "TRUE", "true", "True"]
+  of JArray, JObject: false
+
+proc jsonToUniqueStrings(raw: JsonNode): seq[string] =
+  var vals: seq[string]
+  if raw.isNil or raw.kind == JNull:
+    discard
+  elif raw.kind == JString:
+    let s = raw.str
+    if s.len > 0:
+      if '[' in s:
+        try:
+          let parsed = parseJson(s)
+          if parsed.kind == JArray:
+            var allStrings = true
+            var tmp: seq[string]
+            for e in parsed.elems:
+              if e.kind != JString:
+                allStrings = false
+                break
+              tmp.add e.str
+            if allStrings:
+              vals = tmp
+            else:
+              vals = @[s]
+          else:
+            vals = @[s]
+        except CatchableError:
+          vals = @[s]
+      else:
+        vals = @[s]
+  elif raw.kind == JArray:
+    for e in raw.elems:
+      vals.add jsonToString(e)
+  elif raw.kind in {JInt, JFloat, JBool}:
+    vals.add jsonToString(raw)
+  # JObject -> no values
+
+  var seen: seq[string]
+  for v in vals:
+    if v.len == 0: continue
+    if v in seen: continue
+    seen.add v
+  result = seen
+
+proc stringArrayJson(values: seq[string]): JsonNode =
+  result = newJArray()
+  for v in values:
+    result.add newJString(v)
+
+proc sliceOptionJson(values: seq[string]): JsonNode =
+  if values.len == 0: newJNull() else: stringArrayJson(values)
+
+proc regexValid(pattern: string): bool =
+  if pattern.len == 0: return true
+  try:
+    discard re2(pattern)
+    true
+  except RegexError:
+    false
+
+proc regexSearch(pattern, value: string): bool =
+  if pattern.len == 0: return true
+  try:
+    let r = re2(pattern)
+    contains(value, r)
+  except RegexError:
+    false
+
+proc regexMatches(pattern, value: string): bool =
+  regexSearch(pattern, value)
+
+proc regexFullMatch(pattern, value: string): bool =
+  if pattern.len == 0: return true
+  try:
+    let r = re2(pattern)
+    match(value, r)
+  except RegexError:
+    false
+
+const DomainPattern = r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:[a-zA-Z]{1,63}|xn--[a-z0-9]{1,59})$"
+const EmailPattern = r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$"
+
+proc isDomainValid(s: string): bool =
+  if s.len == 0 or s.len > 253 or ' ' in s: return false
+  try:
+    match(s, re2(DomainPattern))
+  except RegexError:
+    false
+
+proc isEmailValid(s: string): bool =
+  if s.len == 0 or s.len > 320: return false
+  if ".." in s: return false
+  try:
+    match(s, re2(EmailPattern))
+  except RegexError:
+    false
+
+proc urlParts(s: string): tuple[valid: bool, scheme, host: string] =
+  result = (false, "", "")
+  if s.len == 0: return
+  for c in s:
+    if c in {' ', '\t', '\r', '\n'}:
+      return
+  let idx = s.find("://")
+  if idx <= 0: return
+  let scheme = s[0 ..< idx].toLowerAscii
+  if scheme != "http" and scheme != "https": return
+  let rest = s[idx + 3 .. ^1]
+  var endIdx = rest.len
+  for i, c in rest:
+    if c in {'/', '?', '#'}:
+      endIdx = i
+      break
+  var authority = rest[0 ..< endIdx]
+  if authority.len == 0: return
+  let at = authority.rfind('@')
+  if at >= 0:
+    authority = authority[at + 1 .. ^1]
+  if authority.len == 0: return
+  result = (true, scheme, authority)
+
+proc findCachedCollection(app: App, nameOrId: string): Collection =
+  if app.isNil or nameOrId.len == 0: return nil
+  if app.collectionsById.hasKey(nameOrId):
+    return app.collectionsById[nameOrId]
+  let low = nameOrId.toLowerAscii
+  if app.collectionsByName.hasKey(low):
+    return app.collectionsByName[low]
+  nil
+
+proc originalString(record: Record, name: string): string =
+  if record.isNil or record.original.isNil: return ""
+  if record.original.kind == JObject and record.original.hasKey(name):
+    return jsonToString(record.original[name])
+  ""
+
+proc rawField(record: Record, name: string): JsonNode =
+  if record.isNil or record.data.isNil or record.data.kind != JObject:
+    return nil
+  if not record.data.hasKey(name): return nil
+  record.data[name]
+
+proc parseDateSafe(s: string): PbDateTime =
+  if s.len == 0: return PbDateTime()
+  try:
+    parsePbDate(s)
+  except ValueError:
+    PbDateTime()
+
+proc dateFromRaw(raw: JsonNode): string =
+  if raw.isNil or raw.kind == JNull: return ""
+  var s: string
+  case raw.kind
+  of JString: s = raw.str
+  of JInt, JFloat: s = jsonToString(raw)
+  of JBool: s = jsonToString(raw)
+  else: return ""
+  if s.len == 0: return ""
+  let d = parseDateSafe(s)
+  if d.isSet: $d else: ""
+
+proc uniqueStringsRaw(raw: JsonNode): seq[string] = jsonToUniqueStrings(raw)
+
+proc cloneRaw(raw: JsonNode): JsonNode =
+  if raw.isNil: newJNull() else: raw
+
+# ---------------------------------------------------------------- common settings
+
+const ExcludedNames = ["null", "true", "false", "_rowid_", "collectionId", "collectionName", "expand"]
+
+proc checkCommonSettings(f: Field, includeHelp = true): JsonNode =
+  result = newJObject()
+
+  # id: Required, Length(1, 100)
+  if f.id.len == 0:
+    result.setErr("id", "validation_required", "Cannot be blank.")
+  elif f.id.len > 100:
+    result.setErr("id", "validation_length_out_of_range", "The length must be between 1 and 100.")
+
+  # name: Required, Length(1,100), Match(^\w+$), NotIn(...), checkForVia
+  if f.name.len == 0:
+    result.setErr("name", "validation_required", "Cannot be blank.")
+  elif f.name.len > 100:
+    result.setErr("name", "validation_length_out_of_range", "The length must be between 1 and 100.")
+  elif not regexValid("^[A-Za-z0-9_]+$") or not regexMatches("^[A-Za-z0-9_]+$", f.name):
+    result.setErr("name", "validation_match_invalid", "Must be in a valid format.")
+  elif f.name in ExcludedNames:
+    result.setErr("name", "validation_not_in_invalid", "Must not be in list.")
+  elif "_via_" in f.name.toLowerAscii:
+    result.setErr("name", "validation_found_via", "The value cannot contain \"_via_\".")
+
+  if includeHelp and f.help.len > 300:
+    result.setErr("help", "validation_length_out_of_range", "The length must be between 1 and 300.")
+
+proc thresholdMinErr(threshold: int): JsonNode =
+  errNode("validation_min_greater_equal_than_required",
+          "Must be no less than " & $threshold & ".")
+
+proc thresholdMaxErr(threshold: int): JsonNode =
+  errNode("validation_max_less_equal_than_required",
+          "Must be no greater than " & $threshold & ".")
+
+proc thresholdMinErrF(threshold: float): JsonNode =
+  errNode("validation_min_greater_equal_than_required",
+          "Must be no less than " & formatNum(threshold) & ".")
+
+proc thresholdMaxErrF(threshold: float): JsonNode =
+  errNode("validation_max_less_equal_than_required",
+          "Must be no greater than " & formatNum(threshold) & ".")
+
+proc setArrayOption(node: JsonNode, key: string, values: seq[string]) =
+  node[key] = sliceOptionJson(values)
+
+proc readStringSeq(node: JsonNode, key: string): seq[string] =
+  result = @[]
+  if node.isNil or not node.hasKey(key): return
+  let v = node[key]
+  if v.isNil or v.kind == JNull: return
+  if v.kind == JArray:
+    for e in v.elems:
+      if e.kind == JString: result.add e.str
+
+proc readOptFloat(node: JsonNode): Option[float] =
+  if node.isNil or node.kind == JNull: return none(float)
+  if node.kind in {JInt, JFloat}: return some(node.getFloat)
+  if node.kind == JString:
+    try:
+      return some(parseFloat(node.str.strip))
+    except ValueError:
+      return none(float)
+  none(float)
+
+proc defaultFieldId*(f: Field): string =
+  ## PocketBase style `<type><crc32 of name>` field id.
+  let name = f.name
+  var crc = 0xFFFFFFFF'u32
+  for ch in name:
+    crc = crc xor uint32(ord(ch))
+    for _ in 0 ..< 8:
+      if (crc and 1'u32) != 0'u32:
+        crc = (crc shr 1) xor 0xEDB88320'u32
+      else:
+        crc = crc shr 1
+  crc = not crc
+  f.typeName & $crc
+
+proc newTextFieldId*(): TextField =
+  result = TextField(
+    id: "text3208210256",
+    name: "id",
+    system: true,
+    primaryKey: true,
+    required: true,
+    min: 15,
+    max: 15,
+    pattern: "^[a-z0-9]+$",
+    autogeneratePattern: "[a-z0-9]{15}"
+  )
+
+# forward declarations for helpers used by multiple fields
+proc textValidatePlainValue(f: TextField, value: string): JsonNode
+
+# ---------------------------------------------------------------- text
+
+method typeName*(f: TextField): string = FieldTypeText
+method columnType*(f: TextField): string =
+  if f.primaryKey:
+    "TEXT PRIMARY KEY DEFAULT ('r'||lower(hex(randomblob(7)))) NOT NULL"
+  else:
+    "TEXT DEFAULT '' NOT NULL"
+method isMultiple*(f: TextField): bool = false
+method zeroValue*(f: TextField): JsonNode = newJString("")
+method prepareValue*(f: TextField, record: Record, raw: JsonNode): JsonNode =
+  newJString(jsonToString(cloneRaw(raw)))
+method toDbValue*(f: TextField, record: Record, value: JsonNode): DbValue =
+  dbValue(jsonToString(cloneRaw(value)))
+method fromDbValue*(f: TextField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+
+proc textValidatePlainValue(f: TextField, value: string): JsonNode =
+  if f.required or f.primaryKey:
+    if value.len == 0:
+      return errNode("validation_required", "Cannot be blank.")
+  if value.len == 0:
+    return nil
+  let length = runeLen(value)
+  if f.min > 0 and length < f.min:
+    return errNode("validation_min_text_constraint",
+      "Must be at least " & $f.min & " character(s).")
+  var maxLen = f.max
+  if maxLen == 0: maxLen = DefaultTextMax
+  if maxLen > 0 and length > maxLen:
+    return errNode("validation_max_text_constraint",
+      "Must be no more than " & $maxLen & " character(s).")
+  if f.pattern.len > 0:
+    if not regexSearch(f.pattern, value):
+      return errNode("validation_invalid_format", "Invalid value format.")
+  if f.primaryKey and f.pattern != DefaultLowercaseRecordIdPattern:
+    const forbidden = [".", "/", "\\", "|", "\"", "'", "`", "<", ">", ":", "?", "*", "%", "$",
+                       "\0", "\t", "\n", "\r", " "]
+    for ch in forbidden:
+      if ch in value:
+        return errNode("validation_forbidden_pk_character",
+          "'" & ch & "' is not a valid primary key character.")
+    const reservedPKs = ["CON", "PRN", "AUX", "NUL",
+      "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+      "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"]
+    if length <= 4:
+      for rsv in reservedPKs:
+        if value.toUpperAscii == rsv:
+          return errNode("validation_reserved_pk",
+            "The primary key '" & rsv & "' is reserved and cannot be used.")
+  nil
+
+method validateValue*(f: TextField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil or raw.kind != JString:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  let newVal = raw.str
+  if f.primaryKey:
+    if not record.isNew:
+      let oldVal = originalString(record, f.name)
+      if oldVal != newVal:
+        return errNode("validation_pk_change", "The record primary key cannot be changed.")
+      if oldVal.len > 0:
+        return nil
+    else:
+      if f.pattern != DefaultLowercaseRecordIdPattern:
+        if not app.isNil and not app.db.isNil and record.collection != nil:
+          try:
+            let row = app.db.queryOne(
+              "SELECT 1 FROM " & quoteIdent(record.collection.name) &
+              " WHERE \"id\" = ? COLLATE NOCASE LIMIT 1", dbValue(newVal))
+            if row.isSome:
+              return errNode("validation_pk_invalid", "The record primary key is invalid or already exists.")
+          except CatchableError:
+            discard
+  f.textValidatePlainValue(newVal)
+
+method validateSettings*(f: TextField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(true)
+
+  if f.primaryKey and f.name.len > 0 and f.name != "id" and not errors.hasKey("name"):
+    errors.setErr("name", "validation_in_invalid", "The primary key must be named \"id\".")
+
+  if f.primaryKey:
+    var totalPK = 0
+    if collection != nil:
+      for fld in collection.fields:
+        if fld of TextField and TextField(fld).primaryKey:
+          inc totalPK
+        if totalPK > 1:
+          errors.setErr("primaryKey", "validation_unsupported_composite_pk",
+            "Composite PKs are not supported and the collection must have only 1 PK.")
+          break
+
+  if f.min < 0:
+    errors.setErr("min", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+  elif f.min > MaxSafeJSONInt:
+    errors.setErr("min", "validation_max_less_equal_than_required",
+      "Must be no greater than " & $MaxSafeJSONInt & ".")
+
+  if f.max != 0 and f.max < f.min:
+    errors.setErr("max", "validation_min_greater_equal_than_required",
+      "Must be no less than " & $f.min & ".")
+  elif f.max > MaxSafeJSONInt:
+    errors.setErr("max", "validation_max_less_equal_than_required",
+      "Must be no greater than " & $MaxSafeJSONInt & ".")
+  elif f.max < 0:
+    errors.setErr("max", "validation_min_greater_equal_than_required",
+      "Must be no less than " & $f.min & ".")
+
+  if f.pattern.len == 0:
+    if f.primaryKey:
+      errors.setErr("pattern", "validation_required", "Cannot be blank.")
+  elif not regexValid(f.pattern):
+    errors.setErr("pattern", "validation_invalid_regex", "Invalid regular expression.")
+    if f.primaryKey and not errors.hasKey("pattern"):
+      errors.setErr("pattern", "validation_required", "Cannot be blank.")
+
+  if f.primaryKey and f.hidden:
+    errors.setErr("hidden", "validation_empty", "Must be blank.")
+  if f.primaryKey and not f.required:
+    errors.setErr("required", "validation_required", "Cannot be blank.")
+
+  if f.autogeneratePattern.len > 0:
+    if not regexValid(f.autogeneratePattern):
+      errors.setErr("autogeneratePattern", "validation_invalid_regex", "Invalid regular expression.")
+    else:
+      for _ in 0 ..< 10:
+        var generated: string
+        try:
+          generated = generateRandomByPattern(f.autogeneratePattern)
+        except ValueError as e:
+          errors.setErr("autogeneratePattern", "validation_invalid_autogenerate_pattern", e.msg)
+          break
+        let verr = textValidatePlainValue(f, generated)
+        if not verr.isNil:
+          let sample = $newJString(generated)
+          errors.setErr("autogeneratePattern", "validation_invalid_autogenerate_pattern_value",
+            "The provided autogenerate pattern could produce invalid field values, ex.: " &
+            sample & ".")
+          break
+
+  finishErrors(errors)
+
+method optionsToJson*(f: TextField, node: JsonNode) =
+  node["autogeneratePattern"] = newJString(f.autogeneratePattern)
+  node["max"] = newJInt(BiggestInt(f.max))
+  node["min"] = newJInt(BiggestInt(f.min))
+  node["pattern"] = newJString(f.pattern)
+  node["primaryKey"] = newJBool(f.primaryKey)
+  node["required"] = newJBool(f.required)
+
+method optionsFromJson*(f: TextField, node: JsonNode) =
+  if node.hasKey("min"): f.min = node["min"].getInt
+  if node.hasKey("max"): f.max = node["max"].getInt
+  if node.hasKey("pattern"): f.pattern = node{"pattern"}.getStr
+  if node.hasKey("autogeneratePattern"): f.autogeneratePattern = node{"autogeneratePattern"}.getStr
+  if node.hasKey("required"): f.required = node["required"].getBool
+  if node.hasKey("primaryKey"): f.primaryKey = node["primaryKey"].getBool
+
+method onRecordSave*(f: TextField, app: App, record: Record) =
+  if f.autogeneratePattern.len == 0 or record.isNil or not record.isNew:
+    return
+  let raw = rawField(record, f.name)
+  let cur = if raw.isNil: "" else: jsonToString(raw)
+  if cur.len > 0:
+    return
+  try:
+    let generated = generateRandomByPattern(f.autogeneratePattern)
+    if record.data.isNil:
+      record.data = newJObject()
+    record.data[f.name] = newJString(generated)
+  except ValueError as e:
+    raise newException(ValueError,
+      "failed to autogenerate \"" & f.name & "\" value: " & e.msg)
+
+# ---------------------------------------------------------------- number
+
+method typeName*(f: NumberField): string = FieldTypeNumber
+method columnType*(f: NumberField): string = "NUMERIC DEFAULT 0 NOT NULL"
+method isMultiple*(f: NumberField): bool = false
+method zeroValue*(f: NumberField): JsonNode = newJInt(0)
+method prepareValue*(f: NumberField, record: Record, raw: JsonNode): JsonNode =
+  numberJson(jsonToFloat(cloneRaw(raw)))
+method toDbValue*(f: NumberField, record: Record, value: JsonNode): DbValue =
+  if value.isNil: return dbValue(0)
+  case value.kind
+  of JInt: dbValue(value.getBiggestInt().int64)
+  of JFloat: dbValue(value.fnum)
+  else:
+    let v = jsonToFloat(value)
+    if v == trunc(v) and abs(v) < 1.0e15:
+      dbValue(int64(v))
+    else:
+      dbValue(v)
+method fromDbValue*(f: NumberField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: NumberField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil or raw.kind notin {JInt, JFloat}:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  let val = raw.getFloat
+  if classify(val) in {fcNan, fcInf, fcNegInf}:
+    return errNode("validation_not_a_number", "The submitted number is not properly formatted.")
+  if val == 0.0:
+    if f.required:
+      return errNode("validation_required", "Cannot be blank.")
+    return nil
+  if f.onlyInt and val != float64(int64(val)):
+    return errNode("validation_only_int_constraint", "Decimal numbers are not allowed.")
+  if f.min.isSome and val < f.min.get:
+    return errNode("validation_min_number_constraint",
+      "Must be greater or equal than " & formatNum(f.min.get) & ".")
+  if f.max.isSome and val > f.max.get:
+    return errNode("validation_max_number_constraint",
+      "Must be less or equal than " & formatNum(f.max.get) & ".")
+  nil
+
+method validateSettings*(f: NumberField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(true)
+  if f.min.isSome:
+    if f.onlyInt and f.min.get != float64(int64(f.min.get)):
+      errors.setErr("min", "validation_only_int_constraint", "Decimal numbers are not allowed.")
+  if f.max.isSome:
+    if f.onlyInt and f.max.get != float64(int64(f.max.get)):
+      errors.setErr("max", "validation_only_int_constraint", "Decimal numbers are not allowed.")
+    elif f.min.isSome and f.max.get < f.min.get:
+      errors.setErr("max", "validation_min_number_constraint",
+        "Must be greater or equal than " & formatNum(f.min.get) & ".")
+  finishErrors(errors)
+
+method optionsToJson*(f: NumberField, node: JsonNode) =
+  node["min"] = (if f.min.isSome: numberJson(f.min.get) else: newJNull())
+  node["max"] = (if f.max.isSome: numberJson(f.max.get) else: newJNull())
+  node["onlyInt"] = newJBool(f.onlyInt)
+  node["required"] = newJBool(f.required)
+
+method optionsFromJson*(f: NumberField, node: JsonNode) =
+  if node.hasKey("min"): f.min = readOptFloat(node["min"])
+  if node.hasKey("max"): f.max = readOptFloat(node["max"])
+  if node.hasKey("onlyInt"): f.onlyInt = node["onlyInt"].getBool
+  if node.hasKey("required"): f.required = node["required"].getBool
+
+method onRecordSave*(f: NumberField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- bool
+
+method typeName*(f: BoolField): string = FieldTypeBool
+method columnType*(f: BoolField): string = "BOOLEAN DEFAULT FALSE NOT NULL"
+method isMultiple*(f: BoolField): bool = false
+method zeroValue*(f: BoolField): JsonNode = newJBool(false)
+method prepareValue*(f: BoolField, record: Record, raw: JsonNode): JsonNode =
+  newJBool(jsonToBool(cloneRaw(raw)))
+method toDbValue*(f: BoolField, record: Record, value: JsonNode): DbValue =
+  dbValue(jsonToBool(cloneRaw(value)))
+method fromDbValue*(f: BoolField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: BoolField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil or raw.kind != JBool:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  if f.required and not raw.bval:
+    return errNode("validation_required", "Cannot be blank.")
+  nil
+method validateSettings*(f: BoolField, app: App, collection: Collection): JsonNode =
+  finishErrors(f.checkCommonSettings(true))
+method optionsToJson*(f: BoolField, node: JsonNode) =
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: BoolField, node: JsonNode) =
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: BoolField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- email / url shared
+
+proc domainSettingsErrors(fieldName: string, onlyD, exceptD: seq[string]): JsonNode =
+  result = newJObject()
+  if onlyD.len > 0:
+    if exceptD.len > 0:
+      result.setErr("exceptDomains", "validation_empty", "Must be blank.")
+  else:
+    for d in exceptD:
+      if not isDomainValid(d):
+        result.setErr("exceptDomains", "validation_is_domain", "Must be a valid domain.")
+        break
+  if exceptD.len > 0:
+    if onlyD.len > 0:
+      result.setErr("onlyDomains", "validation_empty", "Must be blank.")
+  else:
+    for d in onlyD:
+      if not isDomainValid(d):
+        result.setErr("onlyDomains", "validation_is_domain", "Must be a valid domain.")
+        break
+
+# ---------------------------------------------------------------- email
+
+method typeName*(f: EmailField): string = FieldTypeEmail
+method columnType*(f: EmailField): string = "TEXT DEFAULT '' NOT NULL"
+method isMultiple*(f: EmailField): bool = false
+method zeroValue*(f: EmailField): JsonNode = newJString("")
+method prepareValue*(f: EmailField, record: Record, raw: JsonNode): JsonNode =
+  newJString(jsonToString(cloneRaw(raw)))
+method toDbValue*(f: EmailField, record: Record, value: JsonNode): DbValue =
+  dbValue(jsonToString(cloneRaw(value)))
+method fromDbValue*(f: EmailField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: EmailField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil or raw.kind != JString:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  let val = raw.str
+  if f.required and val.len == 0:
+    return errNode("validation_required", "Cannot be blank.")
+  if val.len == 0:
+    return nil
+  if not isEmailValid(val):
+    return errNode("validation_is_email", "Must be a valid email address.")
+  let at = val.rfind('@')
+  let domain = if at >= 0: val[at + 1 .. ^1] else: ""
+  if f.onlyDomains.len > 0 and domain notin f.onlyDomains:
+    return errNode("validation_email_domain_not_allowed", "Email domain is not allowed.")
+  if f.exceptDomains.len > 0 and domain in f.exceptDomains:
+    return errNode("validation_email_domain_not_allowed", "Email domain is not allowed.")
+  nil
+method validateSettings*(f: EmailField, app: App, collection: Collection): JsonNode =
+  let errors = f.checkCommonSettings(true)
+  let domainErrs = domainSettingsErrors(f.name, f.onlyDomains, f.exceptDomains)
+  for k, v in domainErrs.fields:
+    if not errors.hasKey(k): errors[k] = v
+  finishErrors(errors)
+method optionsToJson*(f: EmailField, node: JsonNode) =
+  node["exceptDomains"] = sliceOptionJson(f.exceptDomains)
+  node["onlyDomains"] = sliceOptionJson(f.onlyDomains)
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: EmailField, node: JsonNode) =
+  if node.hasKey("exceptDomains"): f.exceptDomains = readStringSeq(node, "exceptDomains")
+  if node.hasKey("onlyDomains"): f.onlyDomains = readStringSeq(node, "onlyDomains")
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: EmailField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- url
+
+method typeName*(f: UrlField): string = FieldTypeUrl
+method columnType*(f: UrlField): string = "TEXT DEFAULT '' NOT NULL"
+method isMultiple*(f: UrlField): bool = false
+method zeroValue*(f: UrlField): JsonNode = newJString("")
+method prepareValue*(f: UrlField, record: Record, raw: JsonNode): JsonNode =
+  newJString(jsonToString(cloneRaw(raw)))
+method toDbValue*(f: UrlField, record: Record, value: JsonNode): DbValue =
+  dbValue(jsonToString(cloneRaw(value)))
+method fromDbValue*(f: UrlField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: UrlField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil or raw.kind != JString:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  let val = raw.str
+  if f.required and val.len == 0:
+    return errNode("validation_required", "Cannot be blank.")
+  if val.len == 0:
+    return nil
+  let parts = urlParts(val)
+  if not parts.valid:
+    return errNode("validation_invalid_url", "Must be a valid url.")
+  if f.onlyDomains.len > 0 and parts.host notin f.onlyDomains:
+    return errNode("validation_url_domain_not_allowed", "Url domain is not allowed.")
+  if f.exceptDomains.len > 0 and parts.host in f.exceptDomains:
+    return errNode("validation_url_domain_not_allowed", "Url domain is not allowed.")
+  nil
+method validateSettings*(f: UrlField, app: App, collection: Collection): JsonNode =
+  let errors = f.checkCommonSettings(true)
+  let domainErrs = domainSettingsErrors(f.name, f.onlyDomains, f.exceptDomains)
+  for k, v in domainErrs.fields:
+    if not errors.hasKey(k): errors[k] = v
+  finishErrors(errors)
+method optionsToJson*(f: UrlField, node: JsonNode) =
+  node["exceptDomains"] = sliceOptionJson(f.exceptDomains)
+  node["onlyDomains"] = sliceOptionJson(f.onlyDomains)
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: UrlField, node: JsonNode) =
+  if node.hasKey("exceptDomains"): f.exceptDomains = readStringSeq(node, "exceptDomains")
+  if node.hasKey("onlyDomains"): f.onlyDomains = readStringSeq(node, "onlyDomains")
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: UrlField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- editor
+
+method typeName*(f: EditorField): string = FieldTypeEditor
+method columnType*(f: EditorField): string = "TEXT DEFAULT '' NOT NULL"
+method isMultiple*(f: EditorField): bool = false
+method zeroValue*(f: EditorField): JsonNode = newJString("")
+method prepareValue*(f: EditorField, record: Record, raw: JsonNode): JsonNode =
+  newJString(jsonToString(cloneRaw(raw)))
+method toDbValue*(f: EditorField, record: Record, value: JsonNode): DbValue =
+  dbValue(jsonToString(cloneRaw(value)))
+method fromDbValue*(f: EditorField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: EditorField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil or raw.kind != JString:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  let val = raw.str
+  if f.required and val.len == 0:
+    return errNode("validation_required", "Cannot be blank.")
+  let maxSize = if f.maxSize > 0: f.maxSize else: DefaultEditorMaxSize
+  if val.len > maxSize:
+    return errNode("validation_content_size_limit",
+      "The maximum allowed content size is " & $maxSize & " bytes.")
+  nil
+method validateSettings*(f: EditorField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(true)
+  if f.maxSize < 0:
+    errors.setErr("maxSize", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+  elif f.maxSize > MaxSafeJSONInt:
+    errors.setErr("maxSize", "validation_max_less_equal_than_required",
+      "Must be no greater than " & $MaxSafeJSONInt & ".")
+  finishErrors(errors)
+method optionsToJson*(f: EditorField, node: JsonNode) =
+  node["maxSize"] = newJInt(BiggestInt(f.maxSize))
+  node["convertURLs"] = newJBool(f.convertURLs)
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: EditorField, node: JsonNode) =
+  if node.hasKey("maxSize"): f.maxSize = node["maxSize"].getInt
+  if node.hasKey("convertURLs"): f.convertURLs = node["convertURLs"].getBool
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: EditorField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- date
+
+method typeName*(f: DateField): string = FieldTypeDate
+method columnType*(f: DateField): string = "TEXT DEFAULT '' NOT NULL"
+method isMultiple*(f: DateField): bool = false
+method zeroValue*(f: DateField): JsonNode = newJString("")
+method prepareValue*(f: DateField, record: Record, raw: JsonNode): JsonNode =
+  newJString(dateFromRaw(cloneRaw(raw)))
+method toDbValue*(f: DateField, record: Record, value: JsonNode): DbValue =
+  dbValue(dateFromRaw(cloneRaw(value)))
+method fromDbValue*(f: DateField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: DateField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil or raw.kind != JString:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  let val = parseDateSafe(raw.str)
+  if not val.isSet:
+    if f.required:
+      return errNode("validation_required", "Cannot be blank.")
+    return nil
+  if f.min.len > 0:
+    let minD = parseDateSafe(f.min)
+    if minD.isSet and val < minD:
+      return errNode("validation_min_greater_equal_than_required",
+        "Must be no less than " & $minD & ".")
+  if f.max.len > 0:
+    let maxD = parseDateSafe(f.max)
+    if maxD.isSet and maxD < val:
+      return errNode("validation_max_less_equal_than_required",
+        "Must be no greater than " & $maxD & ".")
+  nil
+method validateSettings*(f: DateField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(true)
+  if f.min.len > 0:
+    let d = parseDateSafe(f.min)
+    if not d.isSet:
+      errors.setErr("min", "validation_date_invalid", "Must be a valid date.")
+  if f.max.len > 0:
+    let d = parseDateSafe(f.max)
+    if not d.isSet:
+      errors.setErr("max", "validation_date_invalid", "Must be a valid date.")
+  finishErrors(errors)
+method optionsToJson*(f: DateField, node: JsonNode) =
+  node["min"] = newJString(f.min)
+  node["max"] = newJString(f.max)
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: DateField, node: JsonNode) =
+  if node.hasKey("min"):
+    let d = dateFromRaw(node["min"])
+    f.min = d
+  if node.hasKey("max"):
+    let d = dateFromRaw(node["max"])
+    f.max = d
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: DateField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- autodate
+
+method typeName*(f: AutodateField): string = FieldTypeAutodate
+method columnType*(f: AutodateField): string = "TEXT DEFAULT '' NOT NULL"
+method isMultiple*(f: AutodateField): bool = false
+method zeroValue*(f: AutodateField): JsonNode = newJString("")
+method prepareValue*(f: AutodateField, record: Record, raw: JsonNode): JsonNode =
+  newJString(dateFromRaw(cloneRaw(raw)))
+method toDbValue*(f: AutodateField, record: Record, value: JsonNode): DbValue =
+  dbValue(dateFromRaw(cloneRaw(value)))
+method fromDbValue*(f: AutodateField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: AutodateField, app: App, record: Record): JsonNode = nil
+method validateSettings*(f: AutodateField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(false)
+  var oldOnCreate = f.onCreate
+  var oldOnUpdate = f.onUpdate
+  if not app.isNil and collection != nil and collection.id.len > 0:
+    let oldCol = findCachedCollection(app, collection.id)
+    if oldCol != nil:
+      for fld in oldCol.fields:
+        if fld.id == f.id and fld of AutodateField:
+          let oldField = AutodateField(fld)
+          oldOnCreate = oldField.onCreate
+          oldOnUpdate = oldField.onUpdate
+          break
+  if f.system:
+    if f.onCreate != oldOnCreate:
+      errors.setErr("onCreate", "validation_values_mismatch", "Values don't match.")
+    if f.onUpdate != oldOnUpdate:
+      errors.setErr("onUpdate", "validation_values_mismatch", "Values don't match.")
+  if not f.onUpdate and not f.onCreate:
+    errors.setErr("onCreate", "validation_required",
+      "Either onCreate or onUpdate must be enabled.")
+  if not f.onCreate and not f.onUpdate:
+    errors.setErr("onUpdate", "validation_required",
+      "Either onCreate or onUpdate must be enabled.")
+  finishErrors(errors)
+method optionsToJson*(f: AutodateField, node: JsonNode) =
+  if node.hasKey("help"): node.delete("help")
+  if node.hasKey("required"): node.delete("required")
+  node["onCreate"] = newJBool(f.onCreate)
+  node["onUpdate"] = newJBool(f.onUpdate)
+method optionsFromJson*(f: AutodateField, node: JsonNode) =
+  if node.hasKey("onCreate"): f.onCreate = node["onCreate"].getBool
+  if node.hasKey("onUpdate"): f.onUpdate = node["onUpdate"].getBool
+method onRecordSave*(f: AutodateField, app: App, record: Record) =
+  if record.isNil: return
+  let raw = rawField(record, f.name)
+  let cur = if raw.isNil: PbDateTime() else: parseDateSafe(jsonToString(raw))
+  let last = parseDateSafe(originalString(record, f.name))
+  let shouldUpdate = (record.isNew and f.onCreate) or (not record.isNew and f.onUpdate)
+  if shouldUpdate and cur == last:
+    if record.data.isNil:
+      record.data = newJObject()
+    record.data[f.name] = newJString($nowPb())
+
+# ---------------------------------------------------------------- select
+
+method typeName*(f: SelectField): string = FieldTypeSelect
+method isMultiple*(f: SelectField): bool = f.maxSelect > 1
+method columnType*(f: SelectField): string =
+  if f.isMultiple: "JSON DEFAULT '[]' NOT NULL" else: "TEXT DEFAULT '' NOT NULL"
+method zeroValue*(f: SelectField): JsonNode =
+  if f.isMultiple: newJArray() else: newJString("")
+method prepareValue*(f: SelectField, record: Record, raw: JsonNode): JsonNode =
+  let vals = jsonToUniqueStrings(cloneRaw(raw))
+  if not f.isMultiple:
+    if vals.len > 0: newJString(vals[^1]) else: newJString("")
+  else:
+    stringArrayJson(vals)
+method toDbValue*(f: SelectField, record: Record, value: JsonNode): DbValue =
+  let vals = jsonToUniqueStrings(cloneRaw(value))
+  if not f.isMultiple:
+    if vals.len > 0: dbValue(vals[^1]) else: dbValue("")
+  else:
+    dbValue($stringArrayJson(vals))
+method fromDbValue*(f: SelectField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: SelectField, app: App, record: Record): JsonNode =
+  let vals = jsonToUniqueStrings(rawField(record, f.name))
+  if vals.len == 0:
+    if f.required: return errNode("validation_required", "Cannot be blank.")
+    return nil
+  let maxSelect = if f.maxSelect > 1: f.maxSelect else: 1
+  if vals.len > maxSelect:
+    return errNode("validation_too_many_values", "Select no more than " & $maxSelect & ".")
+  for v in vals:
+    if v notin f.values:
+      return errNode("validation_invalid_value", "Invalid value " & v & ".")
+  nil
+method validateSettings*(f: SelectField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(true)
+  if f.values.len == 0:
+    errors.setErr("values", "validation_required", "Cannot be blank.")
+  var maxAllowed = f.values.len
+  if maxAllowed == 0: maxAllowed = 1
+  if f.maxSelect < 0:
+    errors.setErr("maxSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+  elif f.maxSelect > maxAllowed:
+    errors.setErr("maxSelect", "validation_max_less_equal_than_required",
+      "Must be no greater than " & $maxAllowed & ".")
+  finishErrors(errors)
+method optionsToJson*(f: SelectField, node: JsonNode) =
+  node["values"] = sliceOptionJson(f.values)
+  node["maxSelect"] = newJInt(BiggestInt(f.maxSelect))
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: SelectField, node: JsonNode) =
+  if node.hasKey("values"): f.values = readStringSeq(node, "values")
+  if node.hasKey("maxSelect"): f.maxSelect = node["maxSelect"].getInt
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: SelectField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- json
+
+method typeName*(f: JsonField): string = FieldTypeJson
+method columnType*(f: JsonField): string = "JSON DEFAULT NULL"
+method isMultiple*(f: JsonField): bool = false
+method zeroValue*(f: JsonField): JsonNode = newJNull()
+method prepareValue*(f: JsonField, record: Record, raw: JsonNode): JsonNode =
+  if raw.isNil: return newJNull()
+  if raw.kind != JString: return raw
+  let s = raw.str
+  if s.len == 0: return newJString("")
+  if s == "null": return newJNull()
+  if s == "true": return newJBool(true)
+  if s == "false": return newJBool(false)
+  if s[0] in {'0'..'9', '-', '"', '[', '{'}:
+    try:
+      return parseJson(s)
+    except CatchableError:
+      discard
+  newJString(s)
+method toDbValue*(f: JsonField, record: Record, value: JsonNode): DbValue =
+  let v = if value.isNil: newJNull() else: value
+  dbValue($v)
+method fromDbValue*(f: JsonField, record: Record, v: DbValue): JsonNode =
+  if v.kind == dvNull:
+    return newJNull()
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: JsonField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  let maxSize = if f.maxSize > 0: f.maxSize else: DefaultJSONMaxSize
+  let serialized = $raw
+  if serialized.len > maxSize:
+    return errNode("validation_json_size_limit",
+      "The maximum allowed JSON size is " & $maxSize & " bytes.")
+  if f.required:
+    var isEmpty = false
+    case raw.kind
+    of JNull: isEmpty = true
+    of JString: isEmpty = raw.str.len == 0
+    of JArray: isEmpty = raw.elems.len == 0
+    of JObject: isEmpty = raw.fields.len == 0
+    else: isEmpty = false
+    if isEmpty:
+      return errNode("validation_required", "Cannot be blank.")
+  nil
+method validateSettings*(f: JsonField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(true)
+  if f.maxSize < 0:
+    errors.setErr("maxSize", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+  elif f.maxSize > MaxSafeJSONInt:
+    errors.setErr("maxSize", "validation_max_less_equal_than_required",
+      "Must be no greater than " & $MaxSafeJSONInt & ".")
+  finishErrors(errors)
+method optionsToJson*(f: JsonField, node: JsonNode) =
+  node["maxSize"] = newJInt(BiggestInt(f.maxSize))
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: JsonField, node: JsonNode) =
+  if node.hasKey("maxSize"): f.maxSize = node["maxSize"].getInt
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: JsonField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- file helpers
+
+proc pendingFiles(record: Record, fieldName: string): seq[UploadedFile] =
+  if record.isNil: return @[]
+  if record.newFiles.hasKey(fieldName):
+    return record.newFiles[fieldName]
+  @[]
+
+proc oldExistingFileNames(app: App, record: Record, f: FileField): seq[string] =
+  var oldRaw: JsonNode = nil
+  if not record.isNil and not record.isNew and not app.isNil and not app.db.isNil and
+     record.collection != nil and record.id.len > 0:
+    try:
+      let rowOpt = app.db.queryOne(
+        "SELECT " & quoteIdent(f.name) & " FROM " & quoteIdent(record.collection.name) &
+        " WHERE \"id\" = ? LIMIT 1", dbValue(record.id))
+      if rowOpt.isSome:
+        let row = rowOpt.get
+        oldRaw = f.fromDbValue(record, row[f.name])
+    except CatchableError:
+      discard
+  if oldRaw.isNil and not record.isNil and record.original != nil and
+     record.original.kind == JObject and record.original.hasKey(f.name):
+    oldRaw = record.original[f.name]
+  uniqueStringsRaw(oldRaw)
+
+proc cutStr(s: string, maxLen: int): string =
+  if s.len > maxLen: s[0 ..< maxLen] & "..." else: s
+
+proc mimeMatches(detected, allowed: string): bool =
+  let d = detected.toLowerAscii
+  let a = allowed.toLowerAscii
+  if a == d: return true
+  if a.endsWith("/*"):
+    let prefix = a[0 ..< a.len - 1] # includes '/'
+    return d.startsWith(prefix)
+  if a.endsWith("/"):
+    return d.startsWith(a)
+  # allow parent type names like "text" / "image"
+  if "/" notin a:
+    return d.startsWith(a & "/")
+  false
+
+const LooseFilenamePattern = r"^[^\./\\][^/\\]+$"
+const ThumbSizePattern = r"^(\d+)x(\d+)(t|b|f)?$"
+
+proc uploadMime(upload: UploadedFile): string =
+  let detected = detectMime(upload.content, upload.filename)
+  if detected.len == 0 or detected == "application/octet-stream":
+    if upload.contentType.len > 0:
+      return upload.contentType
+  detected
+
+# ---------------------------------------------------------------- file
+
+method typeName*(f: FileField): string = FieldTypeFile
+method isMultiple*(f: FileField): bool = f.maxSelect > 1
+method columnType*(f: FileField): string =
+  if f.isMultiple: "JSON DEFAULT '[]' NOT NULL" else: "TEXT DEFAULT '' NOT NULL"
+method zeroValue*(f: FileField): JsonNode =
+  if f.isMultiple: newJArray() else: newJString("")
+method prepareValue*(f: FileField, record: Record, raw: JsonNode): JsonNode =
+  let vals = jsonToUniqueStrings(cloneRaw(raw))
+  if not f.isMultiple:
+    if vals.len > 0: newJString(vals[^1]) else: newJString("")
+  else:
+    stringArrayJson(vals)
+method toDbValue*(f: FileField, record: Record, value: JsonNode): DbValue =
+  let vals = jsonToUniqueStrings(cloneRaw(value))
+  if not f.isMultiple:
+    if vals.len > 0: dbValue(vals[^1]) else: dbValue("")
+  else:
+    dbValue($stringArrayJson(vals))
+method fromDbValue*(f: FileField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: FileField, app: App, record: Record): JsonNode =
+  let storedNames = jsonToUniqueStrings(rawField(record, f.name))
+  let pending = pendingFiles(record, f.name)
+  let oldExisting = oldExistingFileNames(app, record, f)
+
+  var pendingNames: seq[string]
+  for u in pending:
+    pendingNames.add u.filename
+
+  var invalidNew: seq[string]
+  for name in storedNames:
+    if name in oldExisting or name in pendingNames:
+      continue
+    let invalid = cutStr(name, 250)
+    if invalid notin invalidNew:
+      invalidNew.add invalid
+  if invalidNew.len > 0:
+    return errNode("validation_invalid_file",
+      "Invalid new files: [" & invalidNew.join(" ") & "].")
+
+  var allNames: seq[string]
+  for name in storedNames:
+    if name notin allNames: allNames.add name
+  for name in pendingNames:
+    if name notin allNames: allNames.add name
+  # pending uploads with an empty generated name still count as files
+  if pending.len > pendingNames.len:
+    for i in pendingNames.len ..< pending.len:
+      allNames.add ""
+  let maxSel = if f.maxSelect > 1: f.maxSelect else: 1
+  if allNames.len > maxSel:
+    return errNode("validation_too_many_files",
+      "The maximum allowed files is " & $maxSel & ".")
+  if allNames.len == 0:
+    if f.required:
+      return errNode("validation_required", "Cannot be blank.")
+    return nil
+
+  let maxSize = if f.maxSize > 0: f.maxSize else: DefaultFileMaxSize
+  for upload in pending:
+    let name = upload.filename
+    let nameLen = name.len
+    if nameLen < 1 or nameLen > 150:
+      return errNode("validation_length_out_of_range",
+        "The length must be between 1 and 150.")
+    if not regexSearch(LooseFilenamePattern, name) or
+       not (name.len > 0 and name[0] notin {'.', '/', '\\'} and '/' notin name and '\\' notin name):
+      return errNode("validation_match_invalid", "Must be in a valid format.")
+    if upload.content.len > maxSize:
+      let original = cutStr(name, 300)
+      return errNode("validation_file_size_limit",
+        "Failed to upload " & original & " - the maximum allowed file size is " &
+        $maxSize & " bytes.")
+    if f.mimeTypes.len > 0:
+      let detected = uploadMime(upload)
+      var matched = false
+      for t in f.mimeTypes:
+        if mimeMatches(detected, t):
+          matched = true
+          break
+      if not matched:
+        if detected.len == 0:
+          return errNode("validation_invalid_mime_type",
+            "Failed to upload \"" & cutStr(name, 300) & "\" due to unsupported file type.")
+        return errNode("validation_invalid_mime_type",
+          "\"" & name & "\" mime type must be one of: " & f.mimeTypes.join(", ") & ".")
+  nil
+method validateSettings*(f: FileField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(true)
+  if f.maxSelect < 0:
+    errors.setErr("maxSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+  elif f.maxSelect > MaxSafeJSONInt:
+    errors.setErr("maxSelect", "validation_max_less_equal_than_required",
+      "Must be no greater than " & $MaxSafeJSONInt & ".")
+  if f.maxSize < 0:
+    errors.setErr("maxSize", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+  elif f.maxSize > MaxSafeJSONInt:
+    errors.setErr("maxSize", "validation_max_less_equal_than_required",
+      "Must be no greater than " & $MaxSafeJSONInt & ".")
+  for t in f.thumbs:
+    if t in ["0x0", "0x0t", "0x0b", "0x0f"]:
+      errors.setErr("thumbs", "validation_not_in_invalid", "Must not be in list.")
+      break
+    if not regexValid(ThumbSizePattern) or not regexFullMatch(ThumbSizePattern, t):
+      errors.setErr("thumbs", "validation_match_invalid", "Must be in a valid format.")
+      break
+  finishErrors(errors)
+method optionsToJson*(f: FileField, node: JsonNode) =
+  node["maxSelect"] = newJInt(BiggestInt(f.maxSelect))
+  node["maxSize"] = newJInt(BiggestInt(f.maxSize))
+  node["mimeTypes"] = sliceOptionJson(f.mimeTypes)
+  node["thumbs"] = sliceOptionJson(f.thumbs)
+  node["protected"] = newJBool(f.protected)
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: FileField, node: JsonNode) =
+  if node.hasKey("maxSelect"): f.maxSelect = node["maxSelect"].getInt
+  if node.hasKey("maxSize"): f.maxSize = node["maxSize"].getInt
+  if node.hasKey("mimeTypes"): f.mimeTypes = readStringSeq(node, "mimeTypes")
+  if node.hasKey("thumbs"): f.thumbs = readStringSeq(node, "thumbs")
+  if node.hasKey("protected"): f.protected = node["protected"].getBool
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: FileField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- relation
+
+method typeName*(f: RelationField): string = FieldTypeRelation
+method isMultiple*(f: RelationField): bool = f.maxSelect > 1
+method columnType*(f: RelationField): string =
+  if f.isMultiple: "JSON DEFAULT '[]' NOT NULL" else: "TEXT DEFAULT '' NOT NULL"
+method zeroValue*(f: RelationField): JsonNode =
+  if f.isMultiple: newJArray() else: newJString("")
+method prepareValue*(f: RelationField, record: Record, raw: JsonNode): JsonNode =
+  let vals = jsonToUniqueStrings(cloneRaw(raw))
+  if not f.isMultiple:
+    if vals.len > 0: newJString(vals[^1]) else: newJString("")
+  else:
+    stringArrayJson(vals)
+method toDbValue*(f: RelationField, record: Record, value: JsonNode): DbValue =
+  let vals = jsonToUniqueStrings(cloneRaw(value))
+  if not f.isMultiple:
+    if vals.len > 0: dbValue(vals[^1]) else: dbValue("")
+  else:
+    dbValue($stringArrayJson(vals))
+method fromDbValue*(f: RelationField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: RelationField, app: App, record: Record): JsonNode =
+  let ids = jsonToUniqueStrings(rawField(record, f.name))
+  if ids.len == 0:
+    if f.required: return errNode("validation_required", "Cannot be blank.")
+    return nil
+  if f.minSelect > 0 and ids.len < f.minSelect:
+    return errNode("validation_not_enough_values", "Select at least " & $f.minSelect & ".")
+  let maxSelect = if f.maxSelect > 1: f.maxSelect else: 1
+  if ids.len > maxSelect:
+    return errNode("validation_too_many_values", "Select no more than " & $maxSelect & ".")
+  let relCollection = findCachedCollection(app, f.collectionId)
+  if relCollection.isNil:
+    return errNode("validation_missing_rel_collection",
+      "Relation connection is missing or cannot be accessed.")
+  var total = 0
+  if not app.db.isNil:
+    try:
+      var placeholders: seq[string]
+      var params: seq[DbValue]
+      for id in ids:
+        placeholders.add("?")
+        params.add(dbValue(id))
+      let row = app.db.queryOne(
+        "SELECT COUNT(*) AS cnt FROM " & quoteIdent(relCollection.name) &
+        " WHERE \"id\" IN (" & placeholders.join(",") & ")",
+        params)
+      if row.isSome:
+        total = int(row.get["cnt"].getInt)
+    except CatchableError:
+      total = 0
+  if total != ids.len:
+    return errNode("validation_missing_rel_records",
+      "Failed to find all relation records with the provided ids.")
+  nil
+
+proc relationCollectionIdError(f: RelationField, app: App, collection: Collection): JsonNode =
+  if f.collectionId.len == 0:
+    return errNode("validation_required", "Cannot be blank.")
+  var oldCollection: Collection = nil
+  if collection != nil and not app.isNil:
+    oldCollection = findCachedCollection(app, collection.id)
+  if oldCollection != nil:
+    for fld in oldCollection.fields:
+      if fld.id == f.id and fld of RelationField:
+        let oldField = RelationField(fld)
+        if oldField.collectionId != f.collectionId:
+          return errNode("validation_field_relation_change",
+            "The relation collection cannot be changed.")
+        break
+  let relCollection = findCachedCollection(app, f.collectionId)
+  if relCollection.isNil or relCollection.id != f.collectionId:
+    return errNode("validation_field_relation_missing_collection",
+      "The relation collection doesn't exist.")
+  if collection != nil and collection.kind != CollectionTypeView and
+     relCollection.kind == CollectionTypeView:
+    return errNode("validation_relation_field_non_view_base_collection",
+      "Only view collections are allowed to have relations to other views.")
+  nil
+
+method validateSettings*(f: RelationField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(true)
+  let colErr = f.relationCollectionIdError(app, collection)
+  if not colErr.isNil:
+    errors["collectionId"] = colErr
+  if f.minSelect < 0:
+    errors.setErr("minSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+  if f.minSelect > 0 and f.maxSelect == 0:
+    errors.setErr("maxSelect", "validation_required", "Cannot be blank.")
+  elif f.maxSelect != 0 and f.maxSelect < f.minSelect:
+    errors.setErr("maxSelect", "validation_min_greater_equal_than_required",
+      "Must be no less than " & $f.minSelect & ".")
+  elif f.minSelect == 0 and f.maxSelect < 0:
+    errors.setErr("maxSelect", "validation_min_greater_equal_than_required", "Must be no less than 0.")
+  finishErrors(errors)
+method optionsToJson*(f: RelationField, node: JsonNode) =
+  node["collectionId"] = newJString(f.collectionId)
+  node["cascadeDelete"] = newJBool(f.cascadeDelete)
+  node["minSelect"] = newJInt(BiggestInt(f.minSelect))
+  node["maxSelect"] = newJInt(BiggestInt(f.maxSelect))
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: RelationField, node: JsonNode) =
+  if node.hasKey("collectionId"): f.collectionId = node{"collectionId"}.getStr
+  if node.hasKey("cascadeDelete"): f.cascadeDelete = node["cascadeDelete"].getBool
+  if node.hasKey("minSelect"): f.minSelect = node["minSelect"].getInt
+  if node.hasKey("maxSelect"): f.maxSelect = node["maxSelect"].getInt
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: RelationField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- password
+
+method typeName*(f: PasswordField): string = FieldTypePassword
+method columnType*(f: PasswordField): string = "TEXT DEFAULT '' NOT NULL"
+method isMultiple*(f: PasswordField): bool = false
+method zeroValue*(f: PasswordField): JsonNode = newJString("")
+method prepareValue*(f: PasswordField, record: Record, raw: JsonNode): JsonNode =
+  newJString(jsonToString(cloneRaw(raw)))
+method toDbValue*(f: PasswordField, record: Record, value: JsonNode): DbValue =
+  dbValue(jsonToString(cloneRaw(value)))
+method fromDbValue*(f: PasswordField, record: Record, v: DbValue): JsonNode =
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: PasswordField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil or raw.kind != JString:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  let hash = raw.str
+  if f.required and hash.len == 0:
+    return errNode("validation_required", "Cannot be blank.")
+  if not record.passwordChanged:
+    return nil
+  let plain = record.plainPassword
+  if plain.len == 0:
+    return nil
+  let length = runeLen(plain)
+  if length < f.min:
+    return errNode("validation_min_text_constraint",
+      "Must be at least " & $f.min & " character(s).")
+  let maxLength = if f.max > 0: f.max else: DefaultPasswordMax
+  if length > maxLength:
+    return errNode("validation_max_text_constraint",
+      "Must be less than " & $maxLength & " character(s).")
+  if f.pattern.len > 0 and not regexSearch(f.pattern, plain):
+    return errNode("validation_invalid_format", "Invalid value format.")
+  nil
+method validateSettings*(f: PasswordField, app: App, collection: Collection): JsonNode =
+  var errors = f.checkCommonSettings(true)
+  if f.min != 0:
+    if f.min < 1:
+      errors.setErr("min", "validation_min_greater_equal_than_required", "Must be no less than 1.")
+    elif f.min > 71:
+      errors.setErr("min", "validation_max_less_equal_than_required", "Must be no greater than 71.")
+  if f.max != 0:
+    if f.max < f.min:
+      errors.setErr("max", "validation_min_greater_equal_than_required",
+        "Must be no less than " & $f.min & ".")
+    elif f.max > 71:
+      errors.setErr("max", "validation_max_less_equal_than_required", "Must be no greater than 71.")
+  if f.cost != 0:
+    if f.cost < BcryptMinCostConst:
+      errors.setErr("cost", "validation_min_greater_equal_than_required",
+        "Must be no less than " & $BcryptMinCostConst & ".")
+    elif f.cost > BcryptMaxCostConst:
+      errors.setErr("cost", "validation_max_less_equal_than_required",
+        "Must be no greater than " & $BcryptMaxCostConst & ".")
+  if f.pattern.len > 0 and not regexValid(f.pattern):
+    errors.setErr("pattern", "validation_invalid_regex", "Invalid regular expression.")
+  finishErrors(errors)
+method optionsToJson*(f: PasswordField, node: JsonNode) =
+  node["pattern"] = newJString(f.pattern)
+  node["min"] = newJInt(BiggestInt(f.min))
+  node["max"] = newJInt(BiggestInt(f.max))
+  node["cost"] = newJInt(BiggestInt(f.cost))
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: PasswordField, node: JsonNode) =
+  if node.hasKey("pattern"): f.pattern = node{"pattern"}.getStr
+  if node.hasKey("min"): f.min = node["min"].getInt
+  if node.hasKey("max"): f.max = node["max"].getInt
+  if node.hasKey("cost"): f.cost = node["cost"].getInt
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: PasswordField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- geoPoint
+
+proc geoPointJson(lon, lat: float): JsonNode =
+  result = newJObject()
+  result["lon"] = numberJson(lon)
+  result["lat"] = numberJson(lat)
+
+proc parseGeoPoint(raw: JsonNode): tuple[lon, lat: float, valid: bool] =
+  result = (0.0, 0.0, false)
+  if raw.isNil or raw.kind == JNull:
+    return (0.0, 0.0, true)
+  if raw.kind == JString:
+    if raw.str.len == 0: return (0.0, 0.0, true)
+    try:
+      let parsed = parseJson(raw.str)
+      return parseGeoPoint(parsed)
+    except CatchableError:
+      return (0.0, 0.0, false)
+  if raw.kind == JObject:
+    var lon = 0.0
+    var lat = 0.0
+    if raw.hasKey("lon"): lon = jsonToFloat(raw["lon"])
+    if raw.hasKey("lat"): lat = jsonToFloat(raw["lat"])
+    return (lon, lat, true)
+  return (0.0, 0.0, false)
+
+method typeName*(f: GeoPointField): string = FieldTypeGeoPoint
+method columnType*(f: GeoPointField): string =
+  "JSON DEFAULT '{\"lon\":0,\"lat\":0}' NOT NULL"
+method isMultiple*(f: GeoPointField): bool = false
+method zeroValue*(f: GeoPointField): JsonNode = geoPointJson(0.0, 0.0)
+method prepareValue*(f: GeoPointField, record: Record, raw: JsonNode): JsonNode =
+  let p = parseGeoPoint(cloneRaw(raw))
+  if p.valid: geoPointJson(p.lon, p.lat) else: geoPointJson(0.0, 0.0)
+method toDbValue*(f: GeoPointField, record: Record, value: JsonNode): DbValue =
+  let p = parseGeoPoint(cloneRaw(value))
+  if p.valid: dbValue($geoPointJson(p.lon, p.lat)) else: dbValue($geoPointJson(0.0, 0.0))
+method fromDbValue*(f: GeoPointField, record: Record, v: DbValue): JsonNode =
+  if v.kind == dvNull: return geoPointJson(0.0, 0.0)
+  f.prepareValue(record, v.toJson)
+method validateValue*(f: GeoPointField, app: App, record: Record): JsonNode =
+  let raw = rawField(record, f.name)
+  if raw.isNil or raw.kind != JObject:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  let p = parseGeoPoint(raw)
+  if not p.valid:
+    return errNode("validation_unsupported_value_type", "Invalid or unsupported value type.")
+  if p.lat == 0.0 and p.lon == 0.0:
+    if f.required:
+      return errNode("validation_required", "Cannot be blank.")
+    return nil
+  if p.lat < -90.0 or p.lat > 90.0:
+    return errNode("validation_invalid_latitude",
+      "Latitude must be between -90 and 90 degrees.")
+  if p.lon < -180.0 or p.lon > 180.0:
+    return errNode("validation_invalid_longitude",
+      "Longitude must be between -180 and 180 degrees.")
+  nil
+method validateSettings*(f: GeoPointField, app: App, collection: Collection): JsonNode =
+  finishErrors(f.checkCommonSettings(true))
+method optionsToJson*(f: GeoPointField, node: JsonNode) =
+  node["required"] = newJBool(f.required)
+method optionsFromJson*(f: GeoPointField, node: JsonNode) =
+  if node.hasKey("required"): f.required = node["required"].getBool
+method onRecordSave*(f: GeoPointField, app: App, record: Record) = discard
+
+# ---------------------------------------------------------------- fields list json + registration
+
+proc fieldsToJson*(fields: seq[Field]): JsonNode =
+  result = newJArray()
+  for f in fields:
+    if not f.isNil:
+      result.add fieldToJson(f)
+
+proc fieldsFromJson*(arr: JsonNode): seq[Field] =
+  result = @[]
+  if arr.isNil: return
+  if arr.kind == JNull: return
+  var items: seq[JsonNode]
+  if arr.kind == JArray:
+    items = arr.elems
+  elif arr.kind == JObject:
+    items = @[arr]
+  else:
+    raise newException(ValueError, "invalid fields definition")
+  for item in items:
+    result.add fieldFromJson(item)
+
+proc registerBuiltinFields*() =
+  registerFieldType(FieldTypeText, proc (): Field = TextField())
+  registerFieldType(FieldTypeNumber, proc (): Field = NumberField())
+  registerFieldType(FieldTypeBool, proc (): Field = BoolField())
+  registerFieldType(FieldTypeEmail, proc (): Field = EmailField())
+  registerFieldType(FieldTypeUrl, proc (): Field = UrlField())
+  registerFieldType(FieldTypeEditor, proc (): Field = EditorField())
+  registerFieldType(FieldTypeDate, proc (): Field = DateField())
+  registerFieldType(FieldTypeAutodate, proc (): Field = AutodateField())
+  registerFieldType(FieldTypeSelect, proc (): Field = SelectField())
+  registerFieldType(FieldTypeJson, proc (): Field = JsonField())
+  registerFieldType(FieldTypeFile, proc (): Field = FileField())
+  registerFieldType(FieldTypeRelation, proc (): Field = RelationField())
+  registerFieldType(FieldTypePassword, proc (): Field = PasswordField())
+  registerFieldType(FieldTypeGeoPoint, proc (): Field = GeoPointField())
+
+registerBuiltinFields()
