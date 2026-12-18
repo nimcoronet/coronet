@@ -1490,6 +1490,11 @@ proc calculateCollectionBodyLimit(collection: Collection): int64 =
 proc dynamicCollectionBodyLimit(e: RequestEvent) =
   let collection = findCollection(e.app, e.pathParam("collection"))
   if collection.isNil:
+    if e.store.hasKey("infoContext") and e.store["infoContext"].getStr == "batch":
+      # PocketBase's batch calls the record handlers directly (no route
+      # middlewares), so the handler's own "Missing collection context." wins.
+      e.next()
+      return
     raise notFoundError("Missing or invalid collection context.")
   let limit = calculateCollectionBodyLimit(collection)
   if int64(e.request.body.len) > limit:
