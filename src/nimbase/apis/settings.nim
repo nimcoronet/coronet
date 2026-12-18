@@ -210,7 +210,7 @@ proc settingsTestEmail(e: RequestEvent) =
   if collection.len > 0:
     if collection.len > 255:
       errs["collection"] = fieldError("validation_length_out_of_range",
-        "The length must be between 1 and 255.")
+        "The length must be between 1 and 255.", %*{"min": 1, "max": 255})
     else:
       let c = findCollection(e.app, collection)
       if c.isNil or not c.isAuth:
@@ -221,7 +221,7 @@ proc settingsTestEmail(e: RequestEvent) =
     errs["email"] = fieldError("validation_required", "Cannot be blank.")
   elif email.len > 255:
     errs["email"] = fieldError("validation_length_out_of_range",
-      "The length must be between 1 and 255.")
+      "The length must be between 1 and 255.", %*{"min": 1, "max": 255})
   elif not isValidEmail(email):
     errs["email"] = fieldError("validation_is_email",
       "Must be a valid email address.")
