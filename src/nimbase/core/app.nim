@@ -307,6 +307,7 @@ proc newApp*(config = AppConfig(dataDir: "data")): App =
   result.onSettingsListRequest = newHook[SettingsRequestEvent]()
   result.onSettingsUpdateRequest = newHook[SettingsRequestEvent]()
   result.onFileDownloadRequest = newHook[FileDownloadRequestEvent]()
+  result.onFileTokenRequest = newHook[FileTokenRequestEvent]()
   result.onBatchRequest = newHook[BatchRequestEvent]()
 
   # Keep app.filesystem in sync with the settings, whichever way they were

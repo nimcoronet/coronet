@@ -565,3 +565,32 @@ suite "files API with S3 storage":
     check res.stream != nil
     check res.headers["Content-Length"] == $big.len
     check not fileExists(app.dataPath("storage", key))
+
+suite "onFileTokenRequest hook":
+  test "fires with the auth record and can replace the token":
+    let dir = "tmp/test_file_token_hook"
+    removeDir(dir)
+    let app = newApp(AppConfig(dataDir: dir))
+    app.bootstrap()
+    app.router.bindMw(loadAuthToken())
+    bindFilesApi(app, app.router.group("/api"))
+    let su = newRecord(app.findCollection(CollectionNameSuperusers))
+    su.set("email", %"tok@example.com")
+    su.setPassword("1234567890")
+    app.saveRecord(su)
+    var seen = ""
+    app.onFileTokenRequest.tagged(CollectionNameSuperusers).bindFn(proc (e: FileTokenRequestEvent) =
+      seen = e.record.id & "|" & $(e.token.len > 0)
+      e.token = "replaced"
+      e.next())
+    let res = app.testRequest("POST", "/api/files/token",
+      headers = {"Authorization": newAuthToken(app, su)})
+    check res.status == 200
+    check parseJson(res.body)["token"].getStr == "replaced"
+    check seen == su.id & "|true"
+    # guests: 401 and the hook does not run
+    seen = ""
+    check app.testRequest("POST", "/api/files/token").status == 401
+    check seen == ""
+    app.close()
+    removeDir(dir)

@@ -320,6 +320,9 @@ type
   SettingsRequestEvent* = ref object of RequestEvent
     oldSettings*: JsonNode
     newSettings*: JsonNode
+  FileTokenRequestEvent* = ref object of RequestEvent
+    record*: Record               ## the auth record the token is for
+    token*: string                ## handlers may replace it
   FileDownloadRequestEvent* = ref object of RequestEvent
     collection*: Collection
     record*: Record
@@ -439,6 +442,7 @@ type
     onSettingsListRequest*: Hook[SettingsRequestEvent]
     onSettingsUpdateRequest*: Hook[SettingsRequestEvent]
     onFileDownloadRequest*: Hook[FileDownloadRequestEvent]
+    onFileTokenRequest*: Hook[FileTokenRequestEvent]
     onBatchRequest*: Hook[BatchRequestEvent]
 
 # ---------------------------------------------------------------- tags (for TaggedHook)
@@ -462,6 +466,9 @@ proc tags*(e: RecordAuthRequestEvent): seq[string] =
   if e.collection != nil: result = @[e.collection.id, e.collection.name]
 proc tags*(e: RecordAuthFlowRequestEvent): seq[string] =
   if e.collection != nil: result = @[e.collection.id, e.collection.name]
+proc tags*(e: FileTokenRequestEvent): seq[string] =
+  if e.record != nil and e.record.collection != nil:
+    result = @[e.record.collection.id, e.record.collection.name]
 proc tags*(e: FileDownloadRequestEvent): seq[string] =
   if e.collection != nil: result = @[e.collection.id, e.collection.name]
 

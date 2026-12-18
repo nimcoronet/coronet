@@ -466,7 +466,9 @@ proc fileToken(e: RequestEvent) =
   except CatchableError:
     raise internalError("Failed to generate file token")
 
-  e.json(200, %*{"token": token})
+  let event = inherit(e, FileTokenRequestEvent(record: e.auth, token: token))
+  e.app.onFileTokenRequest.trigger(event, proc (ev: FileTokenRequestEvent) =
+    ev.json(200, %*{"token": ev.token}))
 
 proc downloadFile(e: RequestEvent) =
   let collection = findCollection(e.app, e.pathParam("collection"))
