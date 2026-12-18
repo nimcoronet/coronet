@@ -1,0 +1,262 @@
+## Settings REST API (port of PocketBase `apis/settings.go`).
+##
+## All routes require a superuser auth record. Responses always use the
+## redacted settings shape (secrets omitted).
+
+import std/[json, strutils]
+import ../core/[types, request]
+from ../core/settings import saveSettings, redactedSettings
+from ../core/collections_db import findCollection
+
+export request
+
+# ---------------------------------------------------------------------------
+# Local helpers
+# ---------------------------------------------------------------------------
+
+proc inherit[T: RequestEvent](e: RequestEvent, ev: T): T =
+  ev.app = e.app
+  ev.request = e.request
+  ev.response = e.response
+  ev.auth = e.auth
+  ev.bodyData = e.bodyData
+  ev.bodyFiles = e.bodyFiles
+  ev.parsedBodyFlag = e.parsedBodyFlag
+  ev.store = e.store
+  ev
+
+proc requireSuperuser(e: RequestEvent) =
+  if e.auth.isNil:
+    raise newApiError(401, "Missing or invalid authentication.")
+  if not e.auth.isSuperuser:
+    raise newApiError(403, "You are not allowed to perform this request.")
+  e.next()
+
+proc cloneSettingsObj(app: App): JsonNode =
+  if app.settings.isNil or app.settings.kind != JObject:
+    newJObject()
+  else:
+    app.settings.copy()
+
+proc mergeDeepJson(base, patch: JsonNode): JsonNode =
+  if patch.isNil:
+    return if base.isNil: newJObject() else: base.copy()
+  if base.isNil or base.kind != JObject or patch.kind != JObject:
+    return patch.copy()
+  result = base.copy()
+  for k, v in patch.pairs:
+    if result.hasKey(k) and result[k].kind == JObject and v.kind == JObject:
+      result[k] = mergeDeepJson(result[k], v)
+    else:
+      result[k] = v.copy()
+
+proc saveSettingsResponse(app: App): JsonNode =
+  if app.settings.isNil:
+    newJObject()
+  else:
+    redactedSettings(app.settings)
+
+proc isValidEmail(s: string): bool =
+  if s.len == 0 or s.len > 320: return false
+  let at = s.rfind('@')
+  if at <= 0 or at == s.len - 1: return false
+  if s.find('@') != at: return false
+  let local = s[0 ..< at]
+  let domain = s[at + 1 .. ^1]
+  if local.len > 64 or local.startsWith(".") or local.endsWith(".") or ".." in local:
+    return false
+  const allowedLocal = {'a'..'z', 'A'..'Z', '0'..'9', '!', '#', '$', '%', '&', '\'',
+                        '*', '+', '-', '/', '=', '?', '^', '_', '`', '{', '|', '}', '~', '.'}
+  for c in local:
+    if c notin allowedLocal: return false
+  if domain.len == 0 or '.' notin domain or domain.startsWith(".") or
+     domain.endsWith(".") or ".." in domain:
+    return false
+  for c in domain:
+    if c notin {'a'..'z', 'A'..'Z', '0'..'9', '-', '.'}: return false
+  true
+
+proc isObj(n: JsonNode): bool = not n.isNil and n.kind == JObject
+
+# ---------------------------------------------------------------------------
+# Pluggable test hooks (wired to real S3 / SMTP implementations later).
+#
+# Both proc vars return an empty string on success, or a raw error message
+# that is wrapped into the PocketBase-style 400 response. The defaults make
+# the endpoints fail with a 400 "not configured" error.
+# ---------------------------------------------------------------------------
+
+type
+  SettingsTestS3Proc* = proc (app: App, config: JsonNode): string {.closure.}
+  SettingsTestEmailProc* = proc (app: App, body: JsonNode): string {.closure.}
+
+var testS3Impl*: SettingsTestS3Proc = proc (app: App, config: JsonNode): string =
+  "S3 storage filesystem is not configured."
+
+var testEmailImpl*: SettingsTestEmailProc = proc (app: App, body: JsonNode): string =
+  "SMTP is not configured."
+
+# ---------------------------------------------------------------------------
+# Handlers
+# ---------------------------------------------------------------------------
+
+proc settingsList(e: RequestEvent) =
+  let clone = cloneSettingsObj(e.app)
+  let ev = inherit(e, SettingsRequestEvent(
+    oldSettings: clone.copy(), newSettings: clone))
+  e.app.onSettingsListRequest.trigger(ev, proc (ev: SettingsRequestEvent) =
+    let outNode = if ev.newSettings.isNil: newJObject()
+                  else: redactedSettings(ev.newSettings)
+    e.json(200, outNode))
+
+proc settingsSet(e: RequestEvent) =
+  let oldClone = cloneSettingsObj(e.app)
+  let newClone = cloneSettingsObj(e.app)
+
+  var body: JsonNode
+  try:
+    body = e.body
+  except ApiError:
+    raise badRequestError("An error occurred while loading the submitted data.")
+
+  let merged = mergeDeepJson(newClone, body)
+  let ev = inherit(e, SettingsRequestEvent(
+    oldSettings: oldClone, newSettings: merged))
+
+  e.app.onSettingsUpdateRequest.trigger(ev, proc (ev: SettingsRequestEvent) =
+    try:
+      saveSettings(e.app, ev.newSettings)
+    except ValidationError as ve:
+      raise badRequestError(
+        "An error occurred while saving the new settings.", ve.errors)
+    except CatchableError:
+      raise badRequestError("An error occurred while saving the new settings.")
+    e.json(200, saveSettingsResponse(e.app)))
+
+proc settingsTestS3(e: RequestEvent) =
+  var body: JsonNode
+  try:
+    body = e.body
+  except ApiError:
+    raise badRequestError("An error occurred while loading the submitted data.")
+
+  var fsName = ""
+  if body.hasKey("filesystem"):
+    let n = body["filesystem"]
+    case n.kind
+    of JString: fsName = n.str
+    of JNull: fsName = ""
+    else:
+      raise badRequestError("An error occurred while loading the submitted data.")
+
+  var errs = newJObject()
+  if fsName.len == 0:
+    errs["filesystem"] = fieldError("validation_required", "Cannot be blank.")
+  elif fsName notin ["storage", "backups"]:
+    errs["filesystem"] = fieldError("validation_in_invalid", "Must be a valid value.")
+  if errs.len > 0:
+    raise badRequestError("Failed to test the S3 filesystem.", errs)
+
+  var cfg: JsonNode = nil
+  if fsName == "backups":
+    if isObj(e.app.settings) and e.app.settings.hasKey("backups") and
+       isObj(e.app.settings["backups"]):
+      cfg = e.app.settings["backups"].getOrDefault("s3")
+  else:
+    if isObj(e.app.settings):
+      cfg = e.app.settings.getOrDefault("s3")
+  let enabled = isObj(cfg) and cfg.hasKey("enabled") and cfg["enabled"].kind == JBool and
+                cfg["enabled"].bval
+  if not enabled:
+    raise badRequestError(
+      "Failed to test the S3 filesystem. Raw error: \nS3 storage filesystem is not enabled.")
+
+  var rawErr = ""
+  try:
+    rawErr = testS3Impl(e.app, cfg)
+  except ApiError:
+    raise
+  except CatchableError as err:
+    rawErr = err.msg
+  if rawErr.len > 0:
+    raise badRequestError("Failed to test the S3 filesystem. Raw error: \n" & rawErr)
+  e.noContent(204)
+
+proc settingsTestEmail(e: RequestEvent) =
+  var body: JsonNode
+  try:
+    body = e.body
+  except ApiError:
+    raise badRequestError("An error occurred while loading the submitted data.")
+
+  proc getStrField(key: string): string =
+    if not body.hasKey(key): return ""
+    let n = body[key]
+    case n.kind
+    of JString: n.str
+    of JNull: ""
+    else: ""
+
+  for key in ["email", "template", "collection"]:
+    if body.hasKey(key) and body[key].kind notin {JString, JNull}:
+      raise badRequestError("An error occurred while loading the submitted data.")
+
+  let email = getStrField("email")
+  let templateName = getStrField("template")
+  let collection = getStrField("collection")
+
+  var errs = newJObject()
+
+  if collection.len > 0:
+    if collection.len > 255:
+      errs["collection"] = fieldError("validation_length_out_of_range",
+        "The length must be between 1 and 255.")
+    else:
+      let c = findCollection(e.app, collection)
+      if c.isNil or not c.isAuth:
+        errs["collection"] = fieldError("validation_invalid_auth_collection",
+          "Must be a valid auth collection id or name.")
+
+  if email.len == 0:
+    errs["email"] = fieldError("validation_required", "Cannot be blank.")
+  elif email.len > 255:
+    errs["email"] = fieldError("validation_length_out_of_range",
+      "The length must be between 1 and 255.")
+  elif not isValidEmail(email):
+    errs["email"] = fieldError("validation_is_email",
+      "Must be a valid email address.")
+
+  if templateName.len == 0:
+    errs["template"] = fieldError("validation_required", "Cannot be blank.")
+  elif templateName notin ["verification", "password-reset", "email-change", "otp", "login-alert"]:
+    errs["template"] = fieldError("validation_in_invalid", "Must be a valid value.")
+
+  if errs.len > 0:
+    raise badRequestError("Failed to send the test email.", errs)
+
+  var rawErr = ""
+  try:
+    rawErr = testEmailImpl(e.app, body)
+  except ApiError:
+    raise
+  except CatchableError as err:
+    rawErr = err.msg
+  if rawErr.len > 0:
+    raise badRequestError("Failed to send the test email. Raw error: \n" & rawErr)
+  e.noContent(204)
+
+# ---------------------------------------------------------------------------
+# Registration
+# ---------------------------------------------------------------------------
+
+proc bindSettingsApi*(app: App, api: RouterGroup[RequestEvent]) =
+  ## Registers the `/api/settings` routes on the `/api` group.
+  let group = api.group("/settings")
+  group.bindMw(Middleware[RequestEvent](
+    id: "nimbaseRequireSuperuserAuthSettings",
+    priority: 0,
+    fn: requireSuperuser))
+  group.get("", settingsList)
+  group.patch("", settingsSet)
+  group.post("/test/s3", settingsTestS3)
+  group.post("/test/email", settingsTestEmail)
