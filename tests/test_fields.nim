@@ -211,9 +211,26 @@ suite "text field":
     check not settingsErr(pk2.validateSettings(app, c2), "primaryKey").isNil
 
     let badPattern = TextField(id: "test", name: "test", pattern: "(invalid")
-    check not settingsErr(badPattern.validateSettings(app, c), "pattern").isNil
+    let badPatternErr = settingsErr(badPattern.validateSettings(app, c), "pattern")
+    check not badPatternErr.isNil
+    check badPatternErr["code"].getStr == "validation_invalid_regex"
+    check badPatternErr["message"].getStr == "Error parsing regexp: missing closing ): `(invalid`."
     let badAuto = TextField(id: "test", name: "test", autogeneratePattern: "(invalid")
-    check not settingsErr(badAuto.validateSettings(app, c), "autogeneratePattern").isNil
+    let badAutoErr = settingsErr(badAuto.validateSettings(app, c), "autogeneratePattern")
+    check not badAutoErr.isNil
+    check badAutoErr["message"].getStr == "Error parsing regexp: missing closing ): `(invalid`."
+    for (pat, expMsg) in [
+      ("[unclosed", "Error parsing regexp: missing closing ]: `[unclosed`."),
+      ("*abc", "Error parsing regexp: missing argument to repetition operator: `*`."),
+      ("a**", "Error parsing regexp: invalid nested repetition operator: `**`."),
+      ("a{2,1}", "Error parsing regexp: invalid repeat count: `{2,1}`."),
+      ("[z-a]", "Error parsing regexp: invalid character class range: `z-a`."),
+      ("\\", "Error parsing regexp: trailing backslash at end of expression: ``."),
+    ]:
+      let reErr = settingsErr(TextField(id: "test", name: "test", pattern: pat).validateSettings(app, c), "pattern")
+      check not reErr.isNil
+      check reErr["code"].getStr == "validation_invalid_regex"
+      check reErr["message"].getStr == expMsg
     let conflict = TextField(id: "test", name: "test", pattern: "\\d+", autogeneratePattern: "[a-z]+")
     check not settingsErr(conflict.validateSettings(app, c), "autogeneratePattern").isNil
     let validAuto = TextField(id: "test", name: "test", autogeneratePattern: "[a-z]+")
@@ -608,6 +625,15 @@ suite "select, json, file and relation fields":
     for thumb in ["0x0", "0x0t", "0x0b", "0x0f", "100x"]:
       check not settingsErr(FileField(id: "test", name: "test", thumbs: @["100x200", thumb]).validateSettings(app, c), "thumbs").isNil
     check FileField(id: "test", name: "test", thumbs: @["100x200", "100x40"]).validateSettings(app, c).isNil
+    check FileField(id: "test", name: "test", thumbs: @["", "100x200"]).validateSettings(app, c).isNil
+    let thumbErrs = settingsErr(FileField(id: "test", name: "test",
+      thumbs: @["0x0", "bad"]).validateSettings(app, c), "thumbs")
+    check not thumbErrs.isNil
+    check thumbErrs.kind == JObject
+    check thumbErrs["0"]["code"].getStr == "validation_not_in_invalid"
+    check thumbErrs["0"]["message"].getStr == "Must not be in list."
+    check thumbErrs["1"]["code"].getStr == "validation_match_invalid"
+    check thumbErrs["1"]["message"].getStr == "Must be in a valid format."
     check not settingsErr(FileField(id: "test", name: "test", maxSize: 1 shl 53).validateSettings(app, c), "maxSize").isNil
     check not settingsErr(FileField(id: "test", name: "test", maxSelect: -1).validateSettings(app, c), "maxSelect").isNil
     close(app.db)
@@ -700,7 +726,9 @@ suite "password and geoPoint fields":
 
     let app = testApp()
     check PasswordField(id: "test", name: "test").validateSettings(app, c).isNil
-    check not settingsErr(PasswordField(id: "test", name: "test", pattern: "(invalid").validateSettings(app, c), "pattern").isNil
+    let badPassErr = settingsErr(PasswordField(id: "test", name: "test", pattern: "(invalid").validateSettings(app, c), "pattern")
+    check not badPassErr.isNil
+    check badPassErr["message"].getStr == "Error parsing regexp: missing closing ): `(invalid`."
     check not settingsErr(PasswordField(id: "test", name: "test", min: -1).validateSettings(app, c), "min").isNil
     check not settingsErr(PasswordField(id: "test", name: "test", min: 72).validateSettings(app, c), "min").isNil
     check not settingsErr(PasswordField(id: "test", name: "test", min: 2, max: 1).validateSettings(app, c), "max").isNil

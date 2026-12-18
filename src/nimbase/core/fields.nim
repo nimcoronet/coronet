@@ -271,13 +271,384 @@ proc stringArrayJson(values: seq[string]): JsonNode =
 proc sliceOptionJson(values: seq[string]): JsonNode =
   stringArrayJson(values)
 
-proc regexValid(pattern: string): bool =
-  if pattern.len == 0: return true
+proc hexVal(c: char): int =
+  if c in {'0'..'9'}: ord(c) - ord('0')
+  elif c in {'a'..'f'}: ord(c) - ord('a') + 10
+  elif c in {'A'..'F'}: ord(c) - ord('A') + 10
+  else: -1
+
+proc goEscape(s: string, start: int): tuple[value, next: int, code, expr: string] =
+  ## Validates a Go regexp/syntax ordinary escape sequence starting at `\\`.
+  result.next = start
+  if start + 1 >= s.len:
+    return (0, start, "trailing backslash at end of expression", "")
+  var j = start + 1
+  let r = s.runeAt(j)
+  let sz = max(1, s.runeLenAt(j))
+  j += sz
+  let c = r.int
+  case c
+  of ord('a'): return (7, j, "", "")
+  of ord('f'): return (12, j, "", "")
+  of ord('n'): return (10, j, "", "")
+  of ord('r'): return (13, j, "", "")
+  of ord('t'): return (9, j, "", "")
+  of ord('v'): return (11, j, "", "")
+  of ord('x'):
+    if j >= s.len:
+      return (0, j, "invalid escape sequence", s[start ..< j])
+    if s[j] == '{':
+      inc j
+      var nhex = 0
+      var val = 0
+      while j < s.len and s[j] != '}':
+        let h = hexVal(s[j])
+        if h < 0:
+          inc j
+          return (0, j, "invalid escape sequence", s[start ..< j])
+        inc j
+        inc nhex
+        val = val * 16 + h
+        if val > 0x10FFFF:
+          return (0, j, "invalid escape sequence", s[start ..< j])
+      if j < s.len and s[j] == '}' and nhex > 0:
+        inc j
+        return (val, j, "", "")
+      return (0, j, "invalid escape sequence", s[start ..< j])
+    else:
+      if j >= s.len:
+        return (0, j, "invalid escape sequence", s[start ..< j])
+      let h1 = hexVal(s[j])
+      inc j
+      if j >= s.len:
+        return (0, j, "invalid escape sequence", s[start ..< j])
+      let h2 = hexVal(s[j])
+      inc j
+      if h1 < 0 or h2 < 0:
+        return (0, j, "invalid escape sequence", s[start ..< j])
+      return (h1 * 16 + h2, j, "", "")
+  of ord('0'):
+    var val = 0
+    var count = 0
+    while count < 3 and j < s.len and s[j] in {'0'..'7'}:
+      val = val * 8 + (ord(s[j]) - ord('0'))
+      inc j
+      inc count
+    return (val, j, "", "")
+  of ord('1')..ord('7'):
+    if j >= s.len or s[j] notin {'0'..'7'}:
+      return (0, j, "invalid escape sequence", s[start ..< j])
+    var val = c - ord('0')
+    var count = 1
+    while count < 3 and j < s.len and s[j] in {'0'..'7'}:
+      val = val * 8 + (ord(s[j]) - ord('0'))
+      inc j
+      inc count
+    return (val, j, "", "")
+  else:
+    if c < 128 and not (c in ord('0')..ord('9') or
+                        c in ord('A')..ord('Z') or
+                        c in ord('a')..ord('z')):
+      return (c, j, "", "")
+    return (0, j, "invalid escape sequence", s[start ..< j])
+
+proc goUnicodeClass(s: string, start: int): tuple[next: int, code, expr: string] =
+  ## Validates the shape of a Go regexp/syntax `\\p`/`\\P` class.
+  var j = start + 2
+  if j >= s.len:
+    return (j, "invalid character class range", s[start ..< s.len])
+  let r = s.runeAt(j)
+  let sz = max(1, s.runeLenAt(j))
+  if r.int == ord('{'):
+    let closePos = s.find('}', j + 1)
+    if closePos < 0:
+      return (s.len, "invalid character class range", s[start ..< s.len])
+    if closePos == j + 1:
+      return (closePos + 1, "invalid character class range", s[start ..< closePos + 1])
+    return (closePos + 1, "", "")
+  let next = j + sz
+  if r.int notin [ord('L'), ord('M'), ord('N'), ord('P'), ord('S'), ord('Z'), ord('C')]:
+    return (next, "invalid character class range", s[start ..< next])
+  (next, "", "")
+
+proc parseGoRepeat(s: string, start: int): tuple[ok: bool, next, minv, maxv: int, overflow: bool] =
+  if start + 1 >= s.len or s[start] != '{' or s[start + 1] notin {'0'..'9'}:
+    return (false, start, 0, 0, false)
+  var j = start + 1
+  var v = 0
+  var ov = false
+  while j < s.len and s[j] in {'0'..'9'}:
+    if not ov:
+      v = v * 10 + (ord(s[j]) - ord('0'))
+      if v > 1000000:
+        ov = true
+    inc j
+  var minv = if ov: -1 else: v
+  var maxv = minv
+  if j < s.len and s[j] == ',':
+    inc j
+    if j >= s.len:
+      return (false, start, 0, 0, false)
+    if s[j] == '}':
+      return (true, j + 1, minv, -1, ov)
+    if s[j] notin {'0'..'9'}:
+      return (false, start, 0, 0, false)
+    var v2 = 0
+    var ov2 = false
+    while j < s.len and s[j] in {'0'..'9'}:
+      if not ov2:
+        v2 = v2 * 10 + (ord(s[j]) - ord('0'))
+        if v2 > 1000000:
+          ov2 = true
+      inc j
+    if j >= s.len or s[j] != '}':
+      return (false, start, 0, 0, false)
+    if ov2:
+      minv = -1
+      maxv = -1
+    else:
+      maxv = v2
+    return (true, j + 1, minv, maxv, ov or ov2)
+  if j >= s.len or s[j] != '}':
+    return (false, start, 0, 0, false)
+  (true, j + 1, minv, maxv, ov)
+
+const GoPosixClasses = ["alnum", "alpha", "ascii", "blank", "cntrl", "digit",
+  "graph", "lower", "print", "punct", "space", "upper", "word", "xdigit"]
+
+proc goRegexError(pattern: string): tuple[code, expr: string] =
+  ## Detects common Go regexp/syntax compile errors and returns its exact
+  ## Go error code/expression pair. Returns code="" when no error was found.
+  result = ("", "")
+  let n = pattern.len
+  var i = 0
+  var openParens = 0
+  var hasAtom = false
+  var lastRepeatStart = -1
+
+  template fail(c, e: string) =
+    result = (c, e)
+    return
+
+  while i < n:
+    let prevRepeatStart = lastRepeatStart
+    lastRepeatStart = -1
+    let start = i
+    let ch = pattern[i]
+
+    case ch
+    of '(':
+      if i + 1 < n and pattern[i + 1] == '?':
+        let remLen = n - i
+        let startsWithP = remLen > 4 and pattern[i + 2] == 'P' and pattern[i + 3] == '<'
+        let startsWithName = remLen > 3 and pattern[i + 2] == '<'
+        if startsWithP or startsWithName:
+          let exprStart = if startsWithP: i + 4 else: i + 3
+          let gt = pattern.find('>', i)
+          if gt < 0:
+            fail("invalid named capture", pattern[i ..< n])
+          let name = pattern[exprStart ..< gt]
+          var valid = name.len > 0
+          for c in name:
+            if not (c in {'A'..'Z'} or c in {'a'..'z'} or c in {'0'..'9'} or c == '_'):
+              valid = false
+              break
+          if not valid:
+            fail("invalid named capture", pattern[i ..< gt + 1])
+          inc openParens
+          i = gt + 1
+          hasAtom = false
+          continue
+        var j = i + 2
+        var sign = 1
+        var sawFlag = false
+        var closed = false
+        while j < n:
+          let r = pattern.runeAt(j)
+          let sz = max(1, pattern.runeLenAt(j))
+          j += sz
+          let c = r.int
+          case c
+          of ord('i'), ord('m'), ord('s'), ord('U'):
+            sawFlag = true
+          of ord('-'):
+            if sign < 0:
+              fail("invalid or unsupported Perl syntax", pattern[i ..< j])
+            sign = -1
+            sawFlag = false
+          of ord(':'), ord(')'):
+            if sign < 0 and not sawFlag:
+              fail("invalid or unsupported Perl syntax", pattern[i ..< j])
+            if c == ord(':'):
+              inc openParens
+              hasAtom = false
+            closed = true
+            i = j
+            break
+          else:
+            fail("invalid or unsupported Perl syntax", pattern[i ..< j])
+        if not closed:
+          fail("invalid or unsupported Perl syntax", pattern[i ..< n])
+        continue
+      inc openParens
+      inc i
+      hasAtom = false
+    of ')':
+      if openParens == 0:
+        fail("unexpected )", pattern)
+      dec openParens
+      inc i
+      hasAtom = true
+    of '|':
+      inc i
+      hasAtom = false
+    of '[':
+      let classStart = i
+      var j = i + 1
+      var first = true
+      if j < n and pattern[j] == '^':
+        inc j
+      while true:
+        if j < n and pattern[j] == ']' and not first:
+          break
+        if j >= n:
+          fail("missing closing ]", pattern[classStart ..< n])
+        first = false
+        if j + 1 < n and pattern[j] == '[' and pattern[j + 1] == ':':
+          let endPos = pattern.find(":]", j + 2)
+          if endPos >= 0:
+            let name = pattern[j + 2 ..< endPos]
+            if name notin GoPosixClasses:
+              fail("invalid character class range", pattern[j ..< endPos + 2])
+            j = endPos + 2
+            continue
+        if j + 1 < n and pattern[j] == '\\' and pattern[j + 1] in {'p', 'P'}:
+          let u = goUnicodeClass(pattern, j)
+          if u.code.len > 0:
+            fail(u.code, u.expr)
+          j = u.next
+          continue
+        if j + 1 < n and pattern[j] == '\\' and pattern[j + 1] in {'d', 'D', 's', 'S', 'w', 'W'}:
+          j += 2
+          continue
+        var loVal: int
+        let loStart = j
+        if pattern[j] == '\\':
+          let e = goEscape(pattern, j)
+          if e.code.len > 0:
+            fail(e.code, e.expr)
+          loVal = e.value
+          j = e.next
+        else:
+          loVal = pattern.runeAt(j).int
+          j += max(1, pattern.runeLenAt(j))
+        if j + 1 < n and pattern[j] == '-' and pattern[j + 1] != ']':
+          var hiVal: int
+          inc j
+          if pattern[j] == '\\':
+            let e = goEscape(pattern, j)
+            if e.code.len > 0:
+              fail(e.code, e.expr)
+            hiVal = e.value
+            j = e.next
+          else:
+            hiVal = pattern.runeAt(j).int
+            j += max(1, pattern.runeLenAt(j))
+          if hiVal < loVal:
+            fail("invalid character class range", pattern[loStart ..< j])
+      i = j + 1
+      hasAtom = true
+    of '\\':
+      if i + 1 >= n:
+        fail("trailing backslash at end of expression", "")
+      let nc = pattern[i + 1]
+      case nc
+      of 'A', 'b', 'B', 'z':
+        i += 2
+        hasAtom = true
+      of 'C':
+        fail("invalid escape sequence", pattern[i ..< i + 2])
+      of 'Q':
+        let contentStart = i + 2
+        let endPos = pattern.find("\\E", contentStart)
+        if endPos < 0:
+          if contentStart < n: hasAtom = true
+          i = n
+        else:
+          if endPos > contentStart: hasAtom = true
+          i = endPos + 2
+      of 'p', 'P':
+        let u = goUnicodeClass(pattern, i)
+        if u.code.len > 0:
+          fail(u.code, u.expr)
+        i = u.next
+        hasAtom = true
+      of 'd', 'D', 's', 'S', 'w', 'W':
+        i += 2
+        hasAtom = true
+      else:
+        let e = goEscape(pattern, i)
+        if e.code.len > 0:
+          fail(e.code, e.expr)
+        i = e.next
+        hasAtom = true
+    of '*', '+', '?':
+      inc i
+      if i < n and pattern[i] == '?':
+        inc i
+      let tokenEnd = i
+      if prevRepeatStart >= 0:
+        fail("invalid nested repetition operator", pattern[prevRepeatStart ..< tokenEnd])
+      if not hasAtom:
+        fail("missing argument to repetition operator", pattern[start ..< tokenEnd])
+      lastRepeatStart = start
+    of '{':
+      let rep = parseGoRepeat(pattern, i)
+      if not rep.ok:
+        inc i
+        hasAtom = true
+      else:
+        let rawToken = pattern[i ..< rep.next]
+        if rep.overflow or rep.minv < 0 or rep.minv > 1000 or
+           (rep.maxv >= 0 and (rep.maxv > 1000 or rep.minv > rep.maxv)):
+          fail("invalid repeat count", rawToken)
+        var endPos = rep.next
+        if endPos < n and pattern[endPos] == '?':
+          inc endPos
+        if prevRepeatStart >= 0:
+          fail("invalid nested repetition operator", pattern[prevRepeatStart ..< endPos])
+        if not hasAtom:
+          fail("missing argument to repetition operator", pattern[i ..< endPos])
+        lastRepeatStart = i
+        i = endPos
+    of '.':
+      inc i
+      hasAtom = true
+    else:
+      let sz = max(1, pattern.runeLenAt(i))
+      i += sz
+      hasAtom = true
+
+  if openParens > 0:
+    return ("missing closing )", pattern)
+  return ("", "")
+
+proc regexErrorMessage(pattern: string): string =
+  ## Returns PocketBase/API-formatted regexp compile error, or "" if valid.
+  if pattern.len == 0: return ""
+  let ge = goRegexError(pattern)
+  if ge.code.len > 0:
+    return "Error parsing regexp: " & ge.code & ": `" & ge.expr & "`."
   try:
     discard re2(pattern)
-    true
-  except RegexError:
-    false
+    ""
+  except CatchableError, Defect:
+    # The Nim regex engine rejected a pattern our Go-syntax scanner accepted
+    # (or hit an internal engine error). Keep the same validation structure.
+    "Invalid regular expression."
+
+proc regexValid(pattern: string): bool =
+  regexErrorMessage(pattern).len == 0
 
 proc regexSearch(pattern, value: string): bool =
   if pattern.len == 0: return true
@@ -618,10 +989,10 @@ method validateSettings*(f: TextField, app: App, collection: Collection): JsonNo
   if f.pattern.len == 0:
     if f.primaryKey:
       errors.setErr("pattern", "validation_required", "Cannot be blank.")
-  elif not regexValid(f.pattern):
-    errors.setErr("pattern", "validation_invalid_regex", "Invalid regular expression.")
-    if f.primaryKey and not errors.hasKey("pattern"):
-      errors.setErr("pattern", "validation_required", "Cannot be blank.")
+  else:
+    let reErr = regexErrorMessage(f.pattern)
+    if reErr.len > 0:
+      errors.setErr("pattern", "validation_invalid_regex", reErr)
 
   if f.primaryKey and f.hidden:
     errors.setErr("hidden", "validation_empty", "Must be blank.")
@@ -629,8 +1000,9 @@ method validateSettings*(f: TextField, app: App, collection: Collection): JsonNo
     errors.setErr("required", "validation_required", "Cannot be blank.")
 
   if f.autogeneratePattern.len > 0:
-    if not regexValid(f.autogeneratePattern):
-      errors.setErr("autogeneratePattern", "validation_invalid_regex", "Invalid regular expression.")
+    let reErr = regexErrorMessage(f.autogeneratePattern)
+    if reErr.len > 0:
+      errors.setErr("autogeneratePattern", "validation_invalid_regex", reErr)
     else:
       for _ in 0 ..< 10:
         var generated: string
@@ -1345,13 +1717,16 @@ method validateSettings*(f: FileField, app: App, collection: Collection): JsonNo
     errors.setErr("maxSize", "validation_max_less_equal_than_required",
       "Must be no greater than " & $MaxSafeJSONInt & ".",
       %*{"threshold": MaxSafeJSONInt})
-  for t in f.thumbs:
+  var thumbErrs = newJObject()
+  for idx, t in f.thumbs:
+    if t.len == 0:
+      continue
     if t in ["0x0", "0x0t", "0x0b", "0x0f"]:
-      errors.setErr("thumbs", "validation_not_in_invalid", "Must not be in list.")
-      break
-    if not regexValid(ThumbSizePattern) or not regexFullMatch(ThumbSizePattern, t):
-      errors.setErr("thumbs", "validation_match_invalid", "Must be in a valid format.")
-      break
+      thumbErrs[$idx] = errNode("validation_not_in_invalid", "Must not be in list.")
+    elif not regexFullMatch(ThumbSizePattern, t):
+      thumbErrs[$idx] = errNode("validation_match_invalid", "Must be in a valid format.")
+  if thumbErrs.fields.len > 0:
+    errors["thumbs"] = thumbErrs
   finishErrors(errors)
 method optionsToJson*(f: FileField, node: JsonNode) =
   node["maxSelect"] = newJInt(BiggestInt(f.maxSelect))
@@ -1544,8 +1919,10 @@ method validateSettings*(f: PasswordField, app: App, collection: Collection): Js
       errors.setErr("cost", "validation_max_less_equal_than_required",
         "Must be no greater than " & $BcryptMaxCostConst & ".",
         %*{"threshold": BcryptMaxCostConst})
-  if f.pattern.len > 0 and not regexValid(f.pattern):
-    errors.setErr("pattern", "validation_invalid_regex", "Invalid regular expression.")
+  if f.pattern.len > 0:
+    let reErr = regexErrorMessage(f.pattern)
+    if reErr.len > 0:
+      errors.setErr("pattern", "validation_invalid_regex", reErr)
   finishErrors(errors)
 method optionsToJson*(f: PasswordField, node: JsonNode) =
   node["pattern"] = newJString(f.pattern)
