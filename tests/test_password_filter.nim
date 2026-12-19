@@ -1,7 +1,7 @@
 ## Password fields can't be filtered or sorted on by non-superusers (a
 ## deliberate Coronet divergence), and client filters on realtime
 ## subscriptions can't reference hidden or password fields.
-import std/[unittest, os, json, strutils, uri, options]
+import std/[unittest, os, json, uri, options]
 import coronet/core/[types, app, collections, collections_db, records, tokens, resolver]
 import coronet/apis/[server, middlewares, records_crud]
 

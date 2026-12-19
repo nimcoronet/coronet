@@ -1,4 +1,4 @@
-import std/[unittest, os, json, options, strutils]
+import std/[unittest, os, json]
 import coronet/core/[app, collections_db, collections, logs]
 
 suite "app bootstrap":

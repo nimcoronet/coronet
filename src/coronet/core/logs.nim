@@ -1,6 +1,6 @@
 ## Application logs stored in auxiliary.db `_logs` (PocketBase compatible).
 
-import std/[json, times, strutils]
+import std/[json, times]
 import types
 import ../tools/[datetime, security]
 

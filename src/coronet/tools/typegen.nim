@@ -8,7 +8,7 @@
 ## `RecordService<...Response>`). Kotlin output is made of plain data classes
 ## (optionally annotated for kotlinx.serialization).
 
-import std/[json, options, strutils, tables, algorithm, os]
+import std/[strutils, tables, algorithm, os]
 import ../core/[types, fields, collections_db, app]
 
 # ---------------------------------------------------------------------------

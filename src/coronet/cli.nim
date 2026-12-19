@@ -6,7 +6,7 @@
 ##   coronet migrate [up|down [N]|history]
 ##   coronet version
 
-import std/[parseopt, strutils, os, json, tables, asyncdispatch]
+import std/[parseopt, strutils, os, json, asyncdispatch]
 import core/[app, records, collections_db, migrations, types]
 import apis/base
 import apis/records_anonymous

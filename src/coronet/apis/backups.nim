@@ -24,9 +24,9 @@
 ## ("stored" method); the reader also supports deflated (method 8) entries,
 ## so backups created by PocketBase or other zip tools can be restored.
 
-import std/[os, strutils, times, json, algorithm]
+import std/[os, strutils, times, json]
 import ../core/[types, request, app, records, tokens, filesystem]
-import ../tools/[zip, datetime, inflector, mime, security]
+import ../tools/[zip, datetime, mime, security]
 import ./[server, helpers, middlewares]
 
 export types

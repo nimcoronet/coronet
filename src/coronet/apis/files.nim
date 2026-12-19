@@ -13,7 +13,7 @@ import regex
 import ../core/[types, request, collections_db, collections, fields, records,
                 resolver, tokens, filesystem, logs]
 import ../db/sqlite
-import ../tools/[mime, thumbs, inflector, servecontent]
+import ../tools/[mime, thumbs, servecontent]
 import ./helpers
 import ./middlewares
 from ./records_auth import collectionRateLimitMw

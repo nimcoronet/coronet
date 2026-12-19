@@ -357,7 +357,6 @@ proc nameOf(n: NimNode): string =
     s
   else:
     error("expected a name, got: " & n.repr, n)
-    ""
 
 proc literal(n: NimNode, want, what: string): JsonNode =
   ## Converts a literal option value; `want` is int | float | bool | string | strings.
@@ -365,7 +364,6 @@ proc literal(n: NimNode, want, what: string): JsonNode =
     let article = if want == "int": "an " else: "a "
     error(what & " must be " & article & (if want == "strings": "[\"string\", ...] array"
           else: want & " literal") & ", got: " & n.repr, n)
-    newJNull()
   case want
   of "int":
     if n.kind in {nnkIntLit .. nnkInt64Lit}: return %n.intVal

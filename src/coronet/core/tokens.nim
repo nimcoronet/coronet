@@ -4,7 +4,7 @@
 ## Mirrors PocketBase `core/record_tokens.go` and `FindAuthRecordByToken`
 ## from `core/record_query.go`.
 
-import std/[json, tables, options]
+import std/[json, tables]
 import types, records
 import ../tools/security
 

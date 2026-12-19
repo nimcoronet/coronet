@@ -210,7 +210,7 @@ proc etagWeakMatch(a, b: string): bool =
   let bx = if b.startsWith("W/"): b[2 .. ^1] else: b
   ax == bx
 
-proc checkIfMatch*(ifMatch, etag = ""): ConditionResult =
+proc checkIfMatch*(ifMatch = "", etag = ""): ConditionResult =
   ## Go `checkIfMatch`. With no ETag only `*` matches.
   var im = ifMatch
   if im.len == 0:
@@ -243,7 +243,7 @@ proc checkIfUnmodifiedSince*(ifUnmodifiedSince: string,
     return crTrue
   crFalse
 
-proc checkIfNoneMatch*(ifNoneMatch, etag = ""): ConditionResult =
+proc checkIfNoneMatch*(ifNoneMatch = "", etag = ""): ConditionResult =
   ## Go `checkIfNoneMatch`. With no ETag only `*` matches.
   var inm = ifNoneMatch
   if inm.len == 0:

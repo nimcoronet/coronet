@@ -3,7 +3,7 @@
 ## to embed another build, or `-d:coronetNoUi` to skip embedding. The old
 ## `-d:nimbaseUiDir` / `-d:nimbaseNoUi` names are still accepted (deprecated).
 
-import std/[os, strutils, tables, json]
+import std/[os, strutils, tables]
 import ../core/[types, request]
 import ../tools/mime
 

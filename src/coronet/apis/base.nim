@@ -1,6 +1,6 @@
 ## Route registration, superuser installer and the `serve` entry point.
 
-import std/[asyncdispatch, json, os, strutils, times, options]
+import std/[asyncdispatch, json, os, strutils]
 when defined(posix):
   import std/posix
 import ../core/[types, app, request, records, tokens, logs, collections_db]

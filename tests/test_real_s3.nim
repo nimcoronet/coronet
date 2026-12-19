@@ -14,7 +14,7 @@
 ##
 ## Credentials are never printed.
 
-import std/[unittest, os, json, strutils, options, base64, asyncdispatch,
+import std/[unittest, os, json, strutils, base64, asyncdispatch,
             asyncnet, net]
 import coronet/core/[types, app, records, collections, collections_db,
                     tokens, filesystem]
@@ -88,7 +88,7 @@ proc hval(res: Response, key: string): string =
     return ""
   res.headers.getOrDefault(key).toString
 
-proc api(app: App, httpMethod, url, token = "", body = "",
+proc api(app: App, httpMethod = "", url = "", token = "", body = "",
          headers: seq[(string, string)] = @[]): Response =
   var hs = headers
   if token.len > 0:

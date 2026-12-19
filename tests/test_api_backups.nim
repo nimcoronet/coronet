@@ -1,4 +1,4 @@
-import std/[unittest, os, json, strutils, options, tables, sequtils]
+import std/[unittest, os, json, strutils, tables, sequtils]
 import coronet/core/[types, app, collections, collections_db, records,
                     request, tokens, filesystem]
 import coronet/db/sqlite

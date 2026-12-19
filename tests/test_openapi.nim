@@ -1,4 +1,4 @@
-import std/[unittest, os, json, strutils, options, tables, algorithm, sequtils]
+import std/[unittest, os, json, strutils, options, tables, sequtils]
 import coronet/core/[types, app, collections, collections_db, records, tokens,
                     request, fields]
 import coronet/apis/[server, middlewares, openapi]
@@ -26,7 +26,7 @@ proc makeUser(app: App, c: Collection, email, password: string): Record =
   result.setPassword(password)
   saveRecord(app, result)
 
-proc request(app: App, httpMethod, url, token = ""): Response =
+proc request(app: App, httpMethod = "", url = "", token = ""): Response =
   var hs: seq[(string, string)]
   if token.len > 0:
     hs.add(("Authorization", "Bearer " & token))

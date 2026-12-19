@@ -1,10 +1,10 @@
 import std/[unittest, os, json, strutils, asyncdispatch, asyncnet, base64,
             net, httpcore]
 import std/httpclient except Response, Request, HttpHeaders
-import coronet/core/[types, app, collections, collections_db, records, tokens,
+import coronet/core/[types, app, collections, collections_db, records,
                       fields, filesystem]
 import coronet/apis/[server, files, middlewares]
-import coronet/tools/[security, servecontent, s3]
+import coronet/tools/[servecontent, s3]
 import fakes3
 
 proc newTestApp(dir: string): App =

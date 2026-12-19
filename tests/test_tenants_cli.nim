@@ -1,12 +1,11 @@
 ## Multi-tenancy CLI + closed-tenant maintenance tests.
 
-import std/[unittest, os, json, strutils, tables, options, asyncdispatch,
+import std/[unittest, os, json, strutils, tables, asyncdispatch,
             times]
 import coronet/core/[types, app, records, collections_db, settings]
 import coronet/apis/server
 import coronet/cli
 import coronet/tenants
-import coronet/tenants_control
 import coronet/tools/datetime
 import coronet/db/sqlite
 

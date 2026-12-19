@@ -6,7 +6,7 @@ import std/[json, strutils, options, tables, math, os, times]
 import ../core/[types, request, collections_db, records, resolver, fields,
                  expand, logs as coreLogs]
 import ../core/fields as coreFields
-import ../tools/[search, picker, security, inflector, bcrypt]
+import ../tools/[search, security, inflector, bcrypt]
 import ../db/[sqlite, query]
 import ./helpers
 

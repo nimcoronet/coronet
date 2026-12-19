@@ -1,6 +1,6 @@
-import std/[unittest, os, json, strutils, options, tables, times, asyncdispatch]
+import std/[unittest, os, json, strutils, options, times]
 import coronet/core/[types, app, collections, collections_db, records, tokens,
-                    logs, request, fields, filesystem, settings]
+                    logs, request, fields, settings]
 import coronet/db/sqlite
 import coronet/tools/[zip, cron]
 import coronet/apis/[server, middlewares, logs as logsApi, files as filesApi]
@@ -27,7 +27,7 @@ proc makeRegularUser(app: App, email = "user@example.com"): Record =
   result.setPassword("1234567890")
   saveRecord(app, result)
 
-proc request(app: App, httpMethod, url, token = "", body = "",
+proc request(app: App, httpMethod = "", url = "", token = "", body = "",
              headers: seq[(string, string)] = @[]): Response =
   var hs = headers
   if token.len > 0:

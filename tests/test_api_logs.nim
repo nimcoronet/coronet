@@ -1,4 +1,4 @@
-import std/[unittest, os, json, strutils, options]
+import std/[unittest, os, json]
 import coronet/core/[types, app, collections, collections_db, records, tokens, logs]
 import coronet/apis/[server, logs as logsApi]
 
@@ -36,7 +36,7 @@ proc makeRegularUser(app: App, email = "user@example.com"): Record =
   saveRecord(app, r)
   r
 
-proc request(app: App, httpMethod, url, token = "", body = "",
+proc request(app: App, httpMethod = "", url = "", token = "", body = "",
              headers: seq[(string, string)] = @[]): Response =
   var hs = headers
   if token.len > 0:

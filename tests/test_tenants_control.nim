@@ -2,7 +2,7 @@
 ## persistence and the public 503) and migrate reporting. Uses in-process
 ## requests against `newControlApp` (the same app the control listener serves).
 
-import std/[unittest, os, json, strutils, tables, options]
+import std/[unittest, os, json, strutils, tables]
 import coronet/core/[types, app, records, collections_db]
 import coronet/apis/server
 import coronet/tenants
