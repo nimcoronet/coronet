@@ -16,6 +16,16 @@ import tenants_control
 
 const CoronetVersion* = "0.2.0"
 const NimbaseVersion* {.deprecated: "use CoronetVersion".} = CoronetVersion
+const DefaultHooksPool* = 15
+
+type
+  CliJsvmOptions* = object
+    hooksDir*: string
+    hooksWatch*: bool
+    hooksPool*: int
+    hooksTimeoutMs*: int
+
+  CliJsvmHook* = proc (app: App, options: CliJsvmOptions) {.closure.}
 
 proc usage(): string = """Coronet v""" & CoronetVersion & """ - PocketBase compatible backend in a single binary
 
@@ -43,6 +53,10 @@ Flags:
   --anonymousAuth=LIST
                      comma separated auth collections with anonymous auth
                      enabled (optional :days retention per entry, e.g. users:7,guests:0)
+  --hooksDir=PATH    JS hooks directory (default parent(dataDir)/pb_hooks)
+  --hooksWatch       restart on JS hooks file changes (default true; =false disables)
+  --hooksPool=N      accepted for PocketBase compatibility (ignored)
+  --hooksTimeout=MS  per JS invocation timeout in milliseconds (default 30000; 0 = none)
 """
 
 proc fail(msg: string) =
@@ -103,6 +117,7 @@ type
     command*: string
     args*: seq[string]
     cfg*: TenantHostConfig
+    jsvm*: CliJsvmOptions
     controlAddr*: string
     anonymousAuth*: seq[tuple[collection: string, retentionDays: int]]
     superuserEmail*: string
@@ -117,7 +132,8 @@ Usage:
                           [--http=127.0.0.1:8090] [--publicUrl=https://{slug}.example.com]
                           [--maxOpen=50] [--idleTimeout=600] [--queryTimeout=5000] [--cacheKb=8000]
                           [--maintenance=3600] [--control=127.0.0.1:8099] [--anonymousAuth=users]
-                          [--dev] [--encryptionEnv=NAME] [--prefix=/t/]
+                          [--hooksDir=PATH] [--hooksWatch=BOOL] [--hooksPool=N]
+                          [--hooksTimeout=MS] [--dev] [--encryptionEnv=NAME] [--prefix=/t/]
   coronet tenants create  <slug> [--root=..] [--publicUrl=..]
                           [--superuser=email --password=pass]
   coronet tenants list    [--root=..] [--json]
@@ -141,11 +157,42 @@ proc parseIntOpt(name, val: string): int =
   except ValueError:
     raise newException(ValueError, "--" & name & ": invalid integer \"" & val & "\"")
 
+proc defaultCliJsvmOptions*(): CliJsvmOptions =
+  ## Defaults matching PocketBase's JSVM flags (plus Coronet's --hooksTimeout).
+  CliJsvmOptions(hooksDir: "", hooksWatch: true, hooksPool: DefaultHooksPool,
+                 hooksTimeoutMs: 30_000)
+
+proc setCliJsvmOption*(opts: var CliJsvmOptions, key, val: string): bool =
+  ## Applies a JSVM-related CLI flag (`key` without leading dashes).
+  ## Returns false when `key` is not a JSVM flag; raises ValueError on bad values.
+  case key
+  of "hooksDir":
+    opts.hooksDir = val
+    true
+  of "hooksWatch":
+    opts.hooksWatch = parseBoolOpt("hooksWatch", val)
+    true
+  of "hooksPool":
+    let n = parseIntOpt("hooksPool", val)
+    if n < 0:
+      raise newException(ValueError, "--hooksPool: expected a non-negative integer")
+    opts.hooksPool = n
+    true
+  of "hooksTimeout":
+    let n = parseIntOpt("hooksTimeout", val)
+    if n < 0:
+      raise newException(ValueError, "--hooksTimeout: expected a non-negative integer")
+    opts.hooksTimeoutMs = n
+    true
+  else:
+    false
+
 proc parseTenantsCommand*(cfg: TenantHostConfig,
                           cmdline: seq[string]): TenantsOptions =
   ## Parses a `tenants` command line (with or without the leading `tenants`
   ## positional). Raises `ValueError` on unknown flags/invalid values.
   result.cfg = cfg
+  result.jsvm = defaultCliJsvmOptions()
   var positional: seq[string] = @[]
   var help = false
   var p = initOptParser(cmdline)
@@ -189,7 +236,8 @@ proc parseTenantsCommand*(cfg: TenantHostConfig,
       of "json": result.jsonOut = parseBoolOpt("json", val)
       of "h", "help": help = true
       else:
-        raise newException(ValueError, "unknown flag --" & key)
+        if not setCliJsvmOption(result.jsvm, key, val):
+          raise newException(ValueError, "unknown flag --" & key)
     of cmdEnd: discard
   if help:
     result.command = "help"
@@ -221,11 +269,20 @@ proc modeName(mode: TenantMode): string =
   of tmBoth: "both"
 
 proc execTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
-                     cmdline: seq[string] = commandLineParams()): int =
+                     cmdline: seq[string] = commandLineParams(),
+                     jsvmHook: CliJsvmHook = nil): int =
   ## Runs a `tenants` subcommand and returns the process exit code (0 on
   ## success, 1 on errors). `serve` runs forever; the other commands return.
   try:
     let opts = parseTenantsCommand(cfg, cmdline)
+    let userConfigure = configure
+    let hook = jsvmHook
+    let hookOpts = opts.jsvm
+    let configureWithHooks: TenantConfigure = proc (app: App) =
+      if not userConfigure.isNil:
+        userConfigure(app)
+      if not hook.isNil:
+        hook(app, hookOpts)
     case opts.command
     of "help":
       echo tenantsUsage()
@@ -243,11 +300,9 @@ proc execTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
             " environment variable")
       var hostCfg = opts.cfg
       hostCfg.serve.showStartBanner = false
-      let userConfigure = configure
       let anon = opts.anonymousAuth
       let configureAll: TenantConfigure = proc (app: App) =
-        if not userConfigure.isNil:
-          userConfigure(app)
+        configureWithHooks(app)
         for entry in anon:
           app.enableAnonymousAuth(entry.collection, entry.retentionDays)
       let host = newTenantHost(hostCfg, configureAll)
@@ -278,7 +333,7 @@ proc execTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
         raise newException(ValueError, "missing --password for --superuser")
       if opts.superuserPassword.len > 0 and opts.superuserEmail.len == 0:
         raise newException(ValueError, "missing --superuser for --password")
-      let host = newTenantHost(opts.cfg, configure)
+      let host = newTenantHost(opts.cfg, configureWithHooks)
       try:
         let app = createTenant(host, slug)
         if opts.superuserEmail.len > 0:
@@ -304,7 +359,7 @@ proc execTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
         host.closeAll()
       return 0
     of "list":
-      let host = newTenantHost(opts.cfg, configure)
+      let host = newTenantHost(opts.cfg, configureWithHooks)
       let items = listTenants(host)
       if opts.jsonOut:
         var arr = newJArray()
@@ -329,7 +384,7 @@ proc execTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
       if not opts.yes:
         raise newException(ValueError, "delete requires --yes")
       let slug = opts.args[0]
-      let host = newTenantHost(opts.cfg, configure)
+      let host = newTenantHost(opts.cfg, configureWithHooks)
       try:
         deleteTenant(host, slug)
       except ValueError as e:
@@ -337,7 +392,7 @@ proc execTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
       echo "Deleted tenant \"", slug, "\"."
       return 0
     of "migrate":
-      let host = newTenantHost(opts.cfg, configure)
+      let host = newTenantHost(opts.cfg, configureWithHooks)
       let res = migrateAllTenants(host)
       for slug in res.ok:
         echo "OK ", slug
@@ -359,16 +414,21 @@ proc execTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
     return 1
 
 proc runTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
-                    cmdline: seq[string] = commandLineParams()) =
+                    cmdline: seq[string] = commandLineParams(),
+                    jsvmHook: CliJsvmHook = nil) =
   ## Multi-tenant CLI entry point mirroring `runCli`: library users call this
   ## with their own TenantHostConfig and per-tenant `configure` hook.
-  let code = execTenantsCli(cfg, configure, cmdline)
+  let code = execTenantsCli(cfg, configure, cmdline, jsvmHook)
   if code != 0:
     quit(code)
 
-proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
+proc runCli*(app: App, cmdline: seq[string] = commandLineParams(),
+            jsvmHook: CliJsvmHook = nil) =
   ## Parses the command line and runs the requested command with `app`.
-  ## Flags update app.config before bootstrap.
+  ## Flags update app.config before bootstrap. `jsvmHook`, when provided (the
+  ## binary sets it to register the JS hooks plugin), receives each App right
+  ## before it is served/bootstrapped; the library facade coronet.nim does not
+  ## depend on jsvm.
   # `typegen` has its own flags (--lang, --out, ...): hand it the rest of the
   # command line before the global flag parser rejects them.
   for i, a in cmdline:
@@ -377,11 +437,12 @@ proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
       runTypegenCommand(app, cmdline[0 ..< i] & cmdline[i + 1 .. ^1])
       return
     if a == "tenants":
-      runTenantsCli(defaultTenantHostConfig(), nil, cmdline)
+      runTenantsCli(defaultTenantHostConfig(), nil, cmdline, jsvmHook)
       return
     break
   var positional: seq[string]
   var cfg = defaultServeConfig()
+  var jsvmOpts = defaultCliJsvmOptions()
   var publicDirSet = false
   var p = initOptParser(cmdline)
   for kind, key, val in p.getopt():
@@ -410,11 +471,15 @@ proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
       of "v", "version":
         echo "Coronet v", CoronetVersion
         quit(0)
-      else: fail("unknown flag --" & key)
+      else:
+        if not setCliJsvmOption(jsvmOpts, key, val):
+          fail("unknown flag --" & key)
     of cmdEnd: discard
   if not publicDirSet and dirExists("public"): cfg.publicDir = "public"
   let cmd = if positional.len > 0: positional[0] else: "serve"
   let rest = if positional.len > 1: positional[1 .. ^1] else: @[]
+  if not jsvmHook.isNil and cmd in ["serve", "superuser", "migrate"]:
+    jsvmHook(app, jsvmOpts)
   case cmd
   of "serve": serve(app, cfg)
   of "superuser": superuserCmd(app, rest)

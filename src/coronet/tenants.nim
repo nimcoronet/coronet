@@ -21,6 +21,7 @@ import apis/[server, base]
 import apis/records_anonymous
 import apis/backups   # only for ActiveBackupStoreKey
 import tools/cron
+from vendor/asynchttpserver import splitHeaderLine
 
 # ---------------------------------------------------------------------------
 # Types and errors
@@ -245,6 +246,21 @@ proc isTenantPinned*(entry: TenantEntry): bool =
   if app.isNil: return false
   app.realtimeClients.len > 0 or app.store.hasKey(ActiveBackupStoreKey)
 
+proc closeTenantApp(app: App) =
+  ## Closes an open tenant App by running its onTerminate hooks first (so
+  ## per-app resources such as the JS VM are freed) and then closing the DB.
+  ## Apps that were already terminated by a restore are just closed again.
+  if app.isNil: return
+  if app.bootstrapped:
+    try:
+      app.terminate()
+    except CatchableError:
+      discard
+  try:
+    app.close()
+  except CatchableError:
+    discard
+
 proc evictApp*(host: TenantHost, app: App) =
   ## Removes and closes the entry that still holds `app` (no-op when the
   ## entry was replaced or removed in the meantime). Used by the delayed
@@ -259,10 +275,7 @@ proc evictApp*(host: TenantHost, app: App) =
       break
   if found:
     host.tenants.del(slug)
-  try:
-    app.close()
-  except CatchableError:
-    discard
+  closeTenantApp(app)
 
 proc evict*(host: TenantHost, slug: string) =
   ## Closes the tenant `slug` if open; no-op otherwise.
@@ -270,10 +283,7 @@ proc evict*(host: TenantHost, slug: string) =
   if entry.isNil: return
   host.tenants.del(slug)
   if not entry.app.isNil:
-    try:
-      entry.app.close()
-    except CatchableError:
-      discard
+    closeTenantApp(entry.app)
 
 proc closeAll*(host: TenantHost) =
   ## Closes every open tenant.
@@ -348,6 +358,10 @@ proc openTenant(host: TenantHost, slug: string): App =
     app.cron.start()
   except CatchableError:
     try:
+      app.terminate()
+    except CatchableError:
+      discard
+    try:
       app.close()
     except CatchableError:
       discard
@@ -359,11 +373,19 @@ proc openTenant(host: TenantHost, slug: string): App =
   let h = host
   app.onTerminate.bindFn(proc (e: TerminateEvent) =
     e.next()
-    proc evictLater() {.async.} =
-      await sleepAsync(500)
-      {.cast(gcsafe).}:
-        evictApp(h, closedApp)
-    asyncCheck evictLater())
+    # A normal eviction has already removed the entry before terminating the
+    # app; only a restore leaves it registered for delayed eviction.
+    var stillRegistered = false
+    for entry in h.tenants.values:
+      if entry.app == closedApp:
+        stillRegistered = true
+        break
+    if stillRegistered:
+      proc evictLater() {.async.} =
+        await sleepAsync(500)
+        {.cast(gcsafe).}:
+          evictApp(h, closedApp)
+      asyncCheck evictLater())
   app
 
 proc getOrOpen*(host: TenantHost, slug: string): App =
@@ -652,8 +674,8 @@ proc testRequest*(host: TenantHost, httpMethod, url: string, body = "",
   ## prefix), like `server.testRequest`. Stream responses are not run.
   var h = newHttpHeaders()
   for (k, v) in headers:
-    # split comma lists exactly like the socket server's header parser
-    for part in httpcore.parseHeader(k & ": " & v).value: h.add(k, part)
+    # store values exactly like the socket server's header parser
+    for (hk, hv) in splitHeaderLine(k & ": " & v): h.add(hk, hv)
   if body.len > 0 and not h.hasKey("Content-Type"):
     h["Content-Type"] = "application/json"
   let req = newRequest(httpMethod, url, body, h)

@@ -384,6 +384,11 @@ proc extractApiError(vm: JsVm, exc: JSValue): ref ApiError =
 
   result = newApiError(status, message, data)
 
+proc newJsGoError*(message: string): ref JsError =
+  ## A Go-style error exposed to JS as an Error whose name is "GoError".
+  result = newException(JsError, message)
+  result.jsName = "GoError"
+
 proc takeException(vm: JsVm): ref Exception =
   ## Reads and clears the pending JS exception, converting it to a Nim
   ## exception (ApiError for PocketBase error instances, JsError otherwise).
@@ -470,9 +475,22 @@ proc throwApiErrorToJs(vm: JsVm, err: ref ApiError): JSValue =
     return obj
   result = JS_Throw(vm.ctx, obj)
 
+proc throwNamedJsError(vm: JsVm, msg, jsName: string): JSValue =
+  let obj = JS_NewError(vm.ctx)
+  if jsIsException(obj):
+    return obj
+  discard JS_SetPropertyStr(vm.ctx, obj, "message".cstring, vm.newString(msg))
+  if jsName.len > 0 and jsName != "Error":
+    discard JS_SetPropertyStr(vm.ctx, obj, "name".cstring, vm.newString(jsName))
+  result = JS_Throw(vm.ctx, obj)
+
 proc throwNimExceptionToJs(vm: JsVm, err: ref Exception): JSValue =
   if err of ApiError:
     return throwApiErrorToJs(vm, (ref ApiError)(err))
+  if err of JsError:
+    let je = (ref JsError)(err)
+    if je.jsName.len > 0 and je.jsName != "Error":
+      return throwNamedJsError(vm, je.msg, je.jsName)
   result = qjs_throw_error(vm.ctx, err.msg.cstring)
 
 # ---------------------------------------------------------------------------
@@ -523,6 +541,31 @@ proc defineMethod*(vm: JsVm, obj: JSValue, name: string, fn: JsNativeFn,
                    length = 0) =
   let f = vm.newNativeFunction(name, fn, length)
   vm.setProperty(obj, name, f)
+
+proc definePropertyGetSet*(vm: JsVm, obj: JSValue, name: string,
+                           getter: JsNativeFn, setter: JsNativeFn = nil) =
+  var g = qjs_undefined()
+  var s = qjs_undefined()
+  if getter != nil:
+    g = vm.newNativeFunction("get " & name, getter, 0)
+  if setter != nil:
+    s = vm.newNativeFunction("set " & name, setter, 1)
+  let flags = JS_PROP_CONFIGURABLE or JS_PROP_ENUMERABLE
+  if qjs_define_getset(vm.ctx, obj, name.cstring, g, s, cint(flags)) < 0:
+    raise pendingExceptionToNim(vm)
+
+proc setPrototypeAccessor*(vm: JsVm, classId: JSClassID, name: string,
+                           getter: JsNativeFn, setter: JsNativeFn = nil) =
+  let proto = JS_GetClassProto(vm.ctx, classId)
+  if jsIsException(proto):
+    raise pendingExceptionToNim(vm)
+  try:
+    vm.definePropertyGetSet(proto, name, getter, setter)
+  finally:
+    jsFree(vm, proto)
+
+proc isNoRowsError*(err: ref Exception): bool =
+  err != nil and err of JsError and err.msg == "sql: no rows in result set"
 
 # ---------------------------------------------------------------------------
 # classes / wrapped Nim refs

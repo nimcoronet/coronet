@@ -47,6 +47,10 @@ JSValue qjs_new_cfunction_data(JSContext *ctx,
 /* Throw a plain Error with the given message (takes ownership of message). */
 JSValue qjs_throw_error(JSContext *ctx, const char *msg);
 
+/* Define a getter/setter accessor property; consumes getter/setter. */
+int qjs_define_getset(JSContext *ctx, JSValueConst obj, const char *name,
+                      JSValueConst getter, JSValueConst setter, int flags);
+
 #ifdef __cplusplus
 }
 #endif

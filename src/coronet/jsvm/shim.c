@@ -54,3 +54,16 @@ JSValue qjs_throw_error(JSContext *ctx, const char *msg) {
     JS_SetPropertyStr(ctx, err, "message", JS_NewString(ctx, msg));
     return JS_Throw(ctx, err);
 }
+
+int qjs_define_getset(JSContext *ctx, JSValueConst obj, const char *name,
+                      JSValue getter, JSValue setter, int flags) {
+    JSAtom atom = JS_NewAtom(ctx, name);
+    if (atom == JS_ATOM_NULL) {
+        JS_FreeValue(ctx, getter);
+        JS_FreeValue(ctx, setter);
+        return -1;
+    }
+    int r = JS_DefinePropertyGetSet(ctx, obj, atom, getter, setter, flags);
+    JS_FreeAtom(ctx, atom);
+    return r;
+}

@@ -96,6 +96,8 @@ proc qjs_new_cfunction_data*(ctx: JSContextPtr, fn: QjsCFunctionData,
                              name: cstring, length: cint, magic: cint,
                              dataLen: cint, data: ptr JSValue): JSValue
 proc qjs_throw_error*(ctx: JSContextPtr, msg: cstring): JSValue
+proc qjs_define_getset*(ctx: JSContextPtr, obj: JSValue, name: cstring,
+                        getter, setter: JSValue, flags: cint): cint
 {.pop.}
 
 # ---------------------------------------------------------------------------

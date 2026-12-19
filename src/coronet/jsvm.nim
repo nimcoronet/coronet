@@ -5,7 +5,11 @@ import std/[os, json, strutils, tables, algorithm]
 import regex
 import ./core/[types, app, logs, request]
 import ./tools/hook as hookmod
-import ./jsvm/[quickjs, config, vm]
+import ./jsvm/[quickjs, config, vm, utils_binds]
+import ./jsvm/models as jsvmModels
+import ./jsvm/app_binds as jsvmAppBinds
+import ./jsvm/hooks_binds as jsvmHooksBinds
+import ./jsvm/router_binds as jsvmRouterBinds
 
 export config.JsvmConfig, config.defaultJsvmConfig, config.DefaultJsvmHooksFilesPattern,
        config.DefaultJsvmTimeoutMs, config.DefaultJsvmMemoryLimitMb
@@ -164,24 +168,48 @@ globalThis.console = {
   debug: function() { __consoleLog("debug", __pbFormatArgs(arguments)); }
 };
 
+globalThis.__pbParseQuery = function(raw) {
+  var values = {};
+  var dec = function(x) {
+    try { return decodeURIComponent(x.replace(/\+/g, " ")); } catch (_) { return x; }
+  };
+  String(raw || "").split("&").forEach(function(pair) {
+    if (!pair) return;
+    var i = pair.indexOf("=");
+    var k = dec(i < 0 ? pair : pair.slice(0, i));
+    var v = i < 0 ? "" : dec(pair.slice(i + 1));
+    (values[k] = values[k] || []).push(v);
+  });
+  return {
+    get: function(k) { var a = values[String(k)]; return a && a.length ? a[0] : ""; },
+    getAll: function(k) { return (values[String(k)] || []).slice(); },
+    has: function(k) { return Object.prototype.hasOwnProperty.call(values, String(k)); },
+    encode: function() {
+      return Object.keys(values).sort().map(function(k) {
+        return values[k].map(function(v) {
+          return encodeURIComponent(k) + "=" + encodeURIComponent(v);
+        }).join("&");
+      }).join("&");
+    }
+  };
+};
+
 globalThis.__pbMakeRequest = function(e) {
-  var scheme = e.__reqScheme();
-  var host = e.__reqHost();
   var path = e.__reqPath();
   var rawQuery = e.__reqRawQuery();
   var url = {
-    scheme: scheme,
-    host: host,
+    scheme: "",
+    host: "",
     path: path,
     rawQuery: rawQuery,
     toString: function() {
-      var s = scheme ? scheme + "://" : "";
-      if (host) s += host;
-      s += path;
+      var s = path;
       if (rawQuery) s += "?" + rawQuery;
       return s;
     },
-    string: function() { return this.toString(); }
+    string: function() { return this.toString(); },
+    // Go url.Values: get(k) ("" when missing), getAll(k), has(k), encode()
+    query: function() { return __pbParseQuery(rawQuery); }
   };
   return {
     method: e.__reqMethod(),
@@ -457,11 +485,13 @@ proc setupGlobals(vm: JsVm, hooksDir: string) =
   vm.setGlobal("__hooks", vm.newString(hooksDir))
   vm.defineFunction("__consoleLog", consoleLogProc, 2)
   vm.defineFunction("sleep", sleepProc, 1)
-  vm.defineFunction("routerAdd", routerAddProc, 3)
-  vm.defineFunction("onBootstrap", onBootstrapProc, 1)
   let res = vm.evalString(Prelude, "<jsvm prelude>")
   jsFree(vm, res)
-  setupEvents(vm)
+  jsvmModels.setupModels(vm)
+  jsvmAppBinds.setupAppBinds(vm)
+  jsvmHooksBinds.setupHooksBinds(vm)
+  jsvmRouterBinds.setupRouterBinds(vm)
+  setupUtilsBinds(vm)
 
 # ---------------------------------------------------------------------------
 # hook file loading
