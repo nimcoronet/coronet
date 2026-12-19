@@ -43,6 +43,7 @@ nav:
       - Configuration and the data directory: wiki/getting-started/configuration.md
       - Deployment: wiki/getting-started/deployment.md
       - Kotlin SDK (Coronet): https://nimcoronet.github.io/kotlin-sdk/
+      - PHP SDK (Coronet): https://nimcoronet.github.io/php-sdk/
       - Calling from Kotlin (no SDK): wiki/getting-started/kotlin-client.md
       - Dart and Flutter (official SDK): wiki/getting-started/dart-flutter.md
   - Concepts:

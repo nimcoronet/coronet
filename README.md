@@ -8,6 +8,8 @@ REST and realtime API: the official `pocketbase` JS and Dart SDKs work with it u
 - **Docs:** https://nimcoronet.github.io/coronet/
 - **Kotlin/Android SDK:** [nimcoronet/kotlin-sdk](https://github.com/nimcoronet/kotlin-sdk)
   ([docs](https://nimcoronet.github.io/kotlin-sdk/)), works with both Coronet and PocketBase
+- **PHP SDK:** [nimcoronet/php-sdk](https://github.com/nimcoronet/php-sdk)
+  ([docs](https://nimcoronet.github.io/php-sdk/)), `composer require nimcoronet/php-sdk`, with a Symfony example app
 
 - **SQLite** built into the binary (amalgamation vendored, no system library needed)
 - **Collections** (base, auth, view) with 14 field types, API rules, indexes, and the PocketBase filter language
