@@ -24,6 +24,8 @@ No breaking changes: everything new is additive or opt-in, and single-tenant `co
 - `GET /api/openapi.json` (superuser-only by default) and `coronet typegen --lang=ts|kotlin`.
 - Dashboard: record external-auth list, Apple secret generator, API preview pages, accent color theme, Dart snippets.
 - Docs site with a landing page: https://nimcoronet.github.io/coronet/
+- `Makefile` for everyday work: `make dev`, `make dev-tenants`, `make release`, `make test`, `make e2e`, `make docs`
+  (`make help` lists all targets).
 
 ### Fixed
 - `POST` without `Content-Length` gets an empty body instead of `411` (as Go's net/http does).
