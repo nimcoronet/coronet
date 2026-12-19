@@ -1,8 +1,8 @@
 # Testing
 
-Source: `tests/run_all.sh`, `tests/config.nims`, `tests/test_*.nim`, `tests/fakes3.nim`, `tests/e2e/run.mjs`, `tests/e2e/lib/helpers.mjs`, `tests/e2e/scenarios/`, `tests/e2e/accepted-diffs.json`, `tests/e2e/package.json`, `scripts/install-check.sh`, `.github/workflows/ci.yml`, `.forgejo/workflows/ci.yml`, `coronet.nimble`
+Source: `tests/run_all.sh`, `tests/config.nims`, `tests/test_*.nim`, `tests/fakes3.nim`, `tests/e2e/run.mjs`, `tests/e2e/lib/helpers.mjs`, `tests/e2e/lib/mail.mjs`, `tests/e2e/scenarios/`, `tests/e2e/accepted-diffs.json`, `tests/e2e/package.json`, `scripts/install-check.sh`, `.github/workflows/ci.yml`, `.forgejo/workflows/ci.yml`, `coronet.nimble`
 
-Coronet has two test layers: Nim `std/unittest` suites under `tests/` (`tests/test_*.nim`) and a differential Node.js end-to-end harness under `tests/e2e/` (109 scenario files) that runs the official PocketBase JS SDK against a reference PocketBase server and Coronet (or two reference servers) and diffs normalized results. CI (GitHub Actions, with a Forgejo mirror) runs unit tests, the differential e2e harness, the UI build check and a library-install check; see [CI jobs and running them locally](#ci-jobs-and-running-them-locally).
+Coronet has two test layers: Nim `std/unittest` suites under `tests/` (`tests/test_*.nim`) and a differential Node.js end-to-end harness under `tests/e2e/` (115 scenario files) that runs the official PocketBase JS SDK against a reference PocketBase server and Coronet (or two reference servers) and diffs normalized results. CI (GitHub Actions, with a Forgejo mirror) runs unit tests, the differential e2e harness, the UI build check and a library-install check; see [CI jobs and running them locally](#ci-jobs-and-running-them-locally).
 
 ## Unit tests
 
@@ -70,6 +70,9 @@ node tests/e2e/run.mjs --only=files   # only scenarios whose name or filename co
 | `--only=<substring>` | none | Runs only scenario modules where `mod.name.includes(substring)` or the scenario filename includes the substring. Only the first `--only=` argument is considered. If none match: `No scenarios found` (throws, exit 1). |
 | `E2E_SLOT` | empty | Suffix `_<slot>` appended to `tmp/e2e_ref`, `tmp/e2e_nb`, `tmp/e2e_ref2`, their migrations dirs, and `tmp/e2e_report<suffix>.txt`, for isolating concurrent runs. It does not change ports; combine with distinct `E2E_PORT_BASE`. Server log files (`tmp/e2e_ref.log`, `tmp/e2e_nb.log`, `tmp/e2e_ref2.log`) do not include the slot suffix. |
 | `E2E_PORT_BASE` | `8191` | Base port: reference = base, Coronet (or second reference) = base + 1, self second reference = base + 2. |
+| `E2E_MAILPIT_BIN` | `tmp/tools/mailpit` | Mailpit binary spawned by the harness (SMTP + HTTP API on free ports, fresh DB under `tmp/e2e_mailpit<suffix>.db`, log `tmp/e2e_mailpit<suffix>.log`). Download the linux amd64 release binary there (not committed). Missing binary and no external service → mail scenarios are skipped. |
+| `E2E_MAILPIT_SMTP` | — | Existing Mailpit SMTP address (`host:port`, e.g. `127.0.0.1:1025` or `mailpit:1025`); use together with `E2E_MAILPIT_API` instead of spawning the binary (CI service container). |
+| `E2E_MAILPIT_API` | — | Existing Mailpit HTTP API base URL (`http://host:port` or `host:port`); must be set with `E2E_MAILPIT_SMTP`. |
 
 Ports and files (without `E2E_SLOT`):
 
@@ -82,6 +85,7 @@ Ports and files (without `E2E_SLOT`):
 | Reference migrations dirs | `tmp/e2e_ref_migrations` | `tmp/e2e_ref_migrations`, `tmp/e2e_ref2_migrations` |
 | Report | `tmp/e2e_report.txt` | `tmp/e2e_report.txt` |
 | Server logs | `tmp/e2e_ref.log`, `tmp/e2e_nb.log` | `tmp/e2e_ref.log`, `tmp/e2e_ref2.log` |
+| Mailpit (when spawned) | free SMTP/API ports, DB `tmp/e2e_mailpit<suffix>.db`, log `tmp/e2e_mailpit<suffix>.log` | same |
 
 ### Server lifecycle
 
@@ -98,6 +102,31 @@ For each of the two servers (in differential mode: reference and Coronet; in sel
 4. Waits up to 30 seconds for `GET /api/health` to return HTTP ok with JSON `code === 200` (polls every 100 ms; checks whether the process exited early and includes the log tail on failure).
 5. On shutdown (normal end, SIGINT/SIGTERM, uncaught exception/rejection, or process exit) sends SIGTERM to all live children, waits up to 2.5 seconds, then SIGKILLs any survivors. The test superuser credentials are constants `admin@example.com` / `1234567890`.
 
+### Mailpit capture and mail-driven scenarios
+
+Email-driven auth flows (OTP codes, MFA, verification, password reset, email change, template rendering) are tested end-to-end with [Mailpit](https://mailpit.axllent.org/) as the SMTP sink. The harness:
+
+1. Uses an existing Mailpit when both `E2E_MAILPIT_SMTP` and `E2E_MAILPIT_API` are set; otherwise spawns `E2E_MAILPIT_BIN` (default `tmp/tools/mailpit`) on two free localhost ports with an isolated SQLite DB. The Mailpit process is tracked as a harness child and stopped on shutdown.
+2. Once both servers are healthy, PATCHes each target's `/api/settings` as superuser to enable `smtp` (`host`, `port`, no TLS/auth, sender `mailflows@example.com`) pointing at Mailpit. Each target gets a distinct plus-tag suffix in every recipient address (`<local>+<runId>-<target>@mailflows.test` via `ctx.mail.address(local)`), so messages from the two servers never mix even when sharing one Mailpit instance. `ctx.mail.canonical` / `canonicalize` strip the suffix again before comparison.
+3. If neither the binary nor an external Mailpit is available, scenarios exporting `requiresMail = true` are not run: they print `SKIP     NN <name>`, are counted in the summary as skipped, and do not fail the run (exit 0). The report's `mailpit:` line records the API/SMTP endpoints or the skip reason.
+
+`tests/e2e/lib/mail.mjs` exports `createMailHelper({apiUrl, target, runId})`; the harness puts the instance on `ctx.mail` with:
+
+- `address(local)` → target-unique recipient address; `canonical(str)` / `canonicalize(value)` → strip the target suffix (deep for objects/arrays).
+- `waitFor({to, subjectIncludes, timeoutMs = 15000})` → polls Mailpit's `/api/v1/messages` list, then fetches `/api/v1/message/{ID}`, returning the full message (subject, HTML/Text, recipients, ...) once matched.
+- `extractTokenFromLink(messageOrBody, route)` → token from `.../_/#/auth/confirm-verification|confirm-password-reset|confirm-email-change/<token>` links (fallback: any JWT).
+- `extractOTP(messageOrBody, length = 8)` → code from `<strong>...</strong>` or the first `length`-digit run.
+- `bodyText(message)` → Mailpit `Text` or stripped HTML text; `normalizeMailContent(text, appUrl)` → replaces the app URL with `__APP_URL__`, JWT tokens with `__TOKEN__` and canonicalizes recipient addresses.
+
+Mail-driven scenarios (each runs against both servers and compares normalized outputs):
+
+- `users_otp_auth_success`: `requestOTP` → read code → wrong code rejected, correct `authWithOTP` returns `{token, record}`, reused code is rejected.
+- `users_mfa_password_then_otp`: MFA+OTP collection; `authWithPassword` answers 401 with `mfaId`, `requestOTP` → read code → `authWithOTP` with `mfaId` succeeds.
+- `users_password_reset_confirm`: reset link token → `confirmPasswordReset`; old password fails, new works, reset token and pre-reset auth token are invalidated.
+- `users_verification_confirm`: verification link token → `confirmVerification` sets `verified: true`; token reuse returns 204.
+- `users_email_change_confirm`: authenticated `requestEmailChange` (mail goes to the new address) → wrong password rejected, `confirmEmailChange` changes email + marks verified, old email login fails, new email works, token reuse fails.
+- `mail_template_rendering`: custom `verificationTemplate` using `{APP_NAME}`, `{APP_URL}`, `{TOKEN}`, `{RECORD:email}`; compares normalized subject and body text with tokens/URLs/recipient suffixes placeholderized.
+
 ### Scenarios and context
 
 Scenarios live in `tests/e2e/scenarios/*.mjs`, are imported and sorted by filename, and must export:
@@ -105,11 +134,12 @@ Scenarios live in `tests/e2e/scenarios/*.mjs`, are imported and sorted by filena
 - `name`: non-empty string (required; loader throws otherwise).
 - `run(pb, ctx)`: async function (required).
 - `timeoutMs`: optional scenario timeout, default 30000 ms. Note that `timeoutMs` is read from the scenario object created by `{...mod, file}`.
+- `requiresMail`: optional `true` for scenarios that need Mailpit/`ctx.mail`; skipped when Mailpit is unavailable.
 
 `run` receives:
 
 - `pb`: a fresh PocketBase client for that server with auto-cancellation disabled (`autoCancellation(false)`) and a `beforeSend` hook that sleeps 5 ms before non-GET/HEAD/OPTIONS requests (so separate mutating requests get distinct timestamps for deterministic date normalization). Before `run`, the harness authenticates `pb` as the superuser (`authWithPassword`).
-- `ctx`: object with `baseUrl`, `superuserEmail`, `superuserPassword`, `sleep(ms)`, `guest()` (new unauthenticated client), async `newClient()`, async `superuser()` (new superuser-authenticated client), `capture(fn)` (returns the awaited result or, if a `ClientResponseError` is thrown, `{status, response}`), `waitFor(check, {timeout = 5000, interval = 50})` (polls until truthy or throws with timeout), and `withTimeout(promise, ms, label = 'operation')`.
+- `ctx`: object with `baseUrl`, `superuserEmail`, `superuserPassword`, `sleep(ms)`, `guest()` (new unauthenticated client), async `newClient()`, async `superuser()` (new superuser-authenticated client), `capture(fn)` (returns the awaited result or, if a `ClientResponseError` is thrown, `{status, response}`), `waitFor(check, {timeout = 5000, interval = 50})` (polls until truthy or throws with timeout), `withTimeout(promise, ms, label = 'operation')`, and `mail` (the Mailpit helper described above; only valid when Mailpit is available).
 
 If `run` throws a `ClientResponseError`, the harness converts it into `{status, response}` as the side's result (so a failure on one server and success on the other becomes a DIFF). Any other thrown error (or timeout) marks that side as failed and the scenario as ERROR. The same scenario runs sequentially against the reference then the candidate; each server keeps state between scenarios (scenarios create uniquely prefixed collections).
 
@@ -125,7 +155,7 @@ Shared scenario helpers in `tests/e2e/lib/helpers.mjs`:
 - `fetchResult(url, options = {})` → fetches response, returns `{status, contentType, contentDisposition, cacheControl, contentSecurityPolicy, contentLength}` plus `text` for JSON/text content types or `sha256` for binary content
 - `PNG_1X1_BASE64` test image constant
 
-Scenarios cover collections CRUD/defaults/validation/import/indexes/truncate/scaffolds/dry-run, records CRUD/modifiers/normalization/validation/autodates/password/relations/view errors, auth (users/superusers password refresh OTP reset/verification/impersonate/auth methods), rules, filters, sort, pagination, fields picker/excerpt, expand, files/protected/thumb/validation, realtime CRUD/subscriptions/validation, logs, settings/secrets/validation/partial update, crons, health, and batch CRUD/limits/rollback/disabled.
+Scenarios cover collections CRUD/defaults/validation/import/indexes/truncate/scaffolds/dry-run, records CRUD/modifiers/normalization/validation/autodates/password/relations/view errors, auth (users/superusers password refresh OTP/MFA/reset/verification/email-change/impersonate/auth methods, including the Mailpit-backed confirmation flows and mail template rendering), rules, filters, sort, pagination, fields picker/excerpt, expand, files/protected/thumb/validation, realtime CRUD/subscriptions/validation, logs, settings/secrets/validation/partial update, crons, health, and batch CRUD/limits/rollback/disabled.
 
 The harness also installs a minimal `MiniEventSource` polyfill for Node (global `EventSource` when absent) that parses SSE `id`/`event`/`data` frames over `fetch` streams.
 
@@ -147,15 +177,16 @@ If both sides completed, the two normalized pretty-printed JSON strings are comp
 - Different and the scenario name is listed in `tests/e2e/accepted-diffs.json` → `ACCEPTED`: the console line is followed by the allowlist reason, and the full unified line diff is still written to the report for review.
 - Different and not allowlisted → `DIFF`, with a unified line diff (LCS with 3 lines of context) shown first; compact console output shows up to 40 diff lines per scenario, while the report file contains the full diff.
 - Either side failed → `ERROR` with up to 20 lines of error text in the console and full error in the report.
+- Scenario exports `requiresMail = true` and Mailpit is unavailable → `SKIP` (the only case a scenario is not run); reported with the skip reason in the report.
 
-Output lines are `PASS     NN <scenario name>` / `ACCEPTED` / `DIFF` / `ERROR` (status column padded to 8 characters), followed by a summary `DIFFERENTIAL SUMMARY: <p> passed, <a> accepted, <d> diff, <e> error (<total> scenarios)` (or `SELF-CHECK SUMMARY: ...`) and `Full report: tmp/e2e_report.txt`. The full report includes mode, server URLs/binaries, scenario count, allowlist path, per-scenario statuses/diffs/errors, stale allowlist warnings, summary, and elapsed seconds.
+Output lines are `PASS     NN <scenario name>` / `ACCEPTED` / `SKIP` / `DIFF` / `ERROR` (status column padded to 8 characters), followed by a summary `DIFFERENTIAL SUMMARY: <p> passed, <a> accepted, <d> diff, <e> error, <s> skipped (<total> scenarios)` (or `SELF-CHECK SUMMARY: ...`) and `Full report: tmp/e2e_report.txt`. The full report includes mode, server URLs/binaries, Mailpit endpoint/status, scenario count, allowlist path, per-scenario statuses/diffs/errors/skip reasons, stale allowlist warnings, summary, and elapsed seconds.
 
 Allowlist entries (`tests/e2e/accepted-diffs.json`, a JSON object mapping scenario name to a short reason string) are loaded at startup; a missing/malformed file or non-string/empty reason throws and exits 1. In differential runs, an allowlisted scenario that now `PASS`es produces a `STALE` line (also recorded in the report) telling you to remove it from the allowlist; an allowlist key matching no scenario in a full (non-`--only`) run is reported the same way. Stale entries do not fail the run. In `--self` mode stale entries are not reported.
 
 Exit status (both differential and `--self` modes):
 
 - Exit **1** if any scenario is `ERROR`, or `DIFF` without being allowlisted; or on fatal harness failures (missing binaries, bad allowlist, startup failure, no scenarios, uncaught exception/rejection, interruption).
-- Exit **0** otherwise — `PASS` and allowlisted `ACCEPTED` diffs do not fail the run. Stale allowlist warnings do not change the exit code.
+- Exit **0** otherwise — `PASS`, allowlisted `ACCEPTED` diffs and `SKIP`ped mail scenarios do not fail the run. Stale allowlist warnings do not change the exit code.
 
 This makes differential mode safe as a CI gate. `--self` mode (reference vs reference) is still useful to verify that the reference server and normalization are deterministic (a self-check should report zero diffs and errors).
 
@@ -175,7 +206,7 @@ Only add an entry for a deliberate, already documented divergence (see `docs/DEC
 | Job | What CI runs | Run locally from the repository root |
 |---|---|---|
 | `unit` | `nimble test` (all `tests/test_*.nim` suites via `tests/run_all.sh`, each with its own `--nimcache`) | `nimble install -y --depsOnly && nimble test` (or `bash tests/run_all.sh`) |
-| `e2e` | Builds `tmp/coronet-dev` (`nim c -d:release -o:tmp/coronet-dev src/coronet_main.nim`), downloads the PocketBase v0.43.1 linux_amd64 release zip and unpacks its `pocketbase` binary as `tmp/pocketbase-ref`, runs `npm ci` in `tests/e2e`, then `node run.mjs` with `E2E_REF_BIN=$GITHUB_WORKSPACE/tmp/pocketbase-ref`; uploads `tmp/e2e_report*.txt` and `tmp/e2e_*.log` as the `e2e-report` artifact on failure | Put the reference binary at `tmp/pocketbase-ref` (or set `E2E_REF_BIN=/path/to/pocketbase-ref`), build `nim c -d:release -o:tmp/coronet-dev src/coronet_main.nim`, then `cd tests/e2e && npm ci && node run.mjs` (or `node tests/e2e/run.mjs` from the root). For concurrent local runs use `E2E_SLOT=<name> E2E_PORT_BASE=<port>`. |
+| `e2e` | Builds `tmp/coronet-dev` (`nim c -d:release -o:tmp/coronet-dev src/coronet_main.nim`), downloads the PocketBase v0.43.1 linux_amd64 release zip and unpacks its `pocketbase` binary as `tmp/pocketbase-ref`, runs `npm ci` in `tests/e2e`, then `node run.mjs` with `E2E_REF_BIN=$GITHUB_WORKSPACE/tmp/pocketbase-ref` (and a Mailpit service container via `E2E_MAILPIT_SMTP=mailpit:1025`, `E2E_MAILPIT_API=http://mailpit:8025`); uploads `tmp/e2e_report*.txt` and `tmp/e2e_*.log` as the `e2e-report` artifact on failure | Put the reference binary at `tmp/pocketbase-ref` (or set `E2E_REF_BIN=/path/to/pocketbase-ref`), put the Mailpit binary at `tmp/tools/mailpit` (or run one and set `E2E_MAILPIT_SMTP`/`E2E_MAILPIT_API`), build `nim c -d:release -o:tmp/coronet-dev src/coronet_main.nim`, then `cd tests/e2e && npm ci && node run.mjs` (or `node tests/e2e/run.mjs` from the root). Without Mailpit the six mail scenarios print `SKIP`. For concurrent local runs use `E2E_SLOT=<name> E2E_PORT_BASE=<port>`. |
 | `ui` | Node 22: `cd ui && npm ci && npm run lint && npm run build`, then fails if `git status --porcelain src/coronet/ui_dist` shows changes | `cd ui && npm ci && npm run lint && npm run build && git status --porcelain src/coronet/ui_dist`. `npm run build` is deterministic (two builds into temporary outDirs are byte-identical), so the committed `src/coronet/ui_dist/` must match the sources; rebuild with `npm run build`/`nimble ui` and commit it with the source change. |
 | `install` | Runs `bash scripts/install-check.sh` | `nimble install -y --depsOnly && bash scripts/install-check.sh`. The script copies only files under `src/` whose extension is in `installExt` from `coronet.nimble` (the same filter nimble applies) into a temporary package layout, checks `coronet.nim` and `ui_dist/index.html` are present, then compiles and runs a tiny program that does `import coronet`, bootstraps an `App` against a temporary data directory, checks the system collections exist and closes it. |
 

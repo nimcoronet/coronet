@@ -40,6 +40,12 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
+    services:
+      mailpit:
+        image: axllent/mailpit:v1.35.1
+        ports:
+          - 1025:1025
+          - 8025:8025
     steps:
       - uses: actions/checkout@v4
       - name: Cache Nim 2.4.2
@@ -83,6 +89,8 @@ jobs:
         working-directory: tests/e2e
         env:
           E2E_REF_BIN: ${{ github.workspace }}/tmp/pocketbase-ref
+          E2E_MAILPIT_SMTP: localhost:1025
+          E2E_MAILPIT_API: http://localhost:8025
         run: node run.mjs
       - name: Upload e2e report on failure
         if: failure()

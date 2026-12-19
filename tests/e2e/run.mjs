@@ -8,10 +8,12 @@
  */
 
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import PocketBase, { BaseAuthStore, ClientResponseError } from 'pocketbase';
+import { createMailHelper } from './lib/mail.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -522,6 +524,153 @@ function prepareDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
+// ---------------------------------------------------------------------------
+// Mailpit (email capture for the auth mail-flow scenarios)
+// ---------------------------------------------------------------------------
+
+async function freePorts(count) {
+  const servers = [];
+  const ports = [];
+  try {
+    for (let i = 0; i < count; i++) {
+      const srv = net.createServer();
+      await new Promise((resolve, reject) => {
+        srv.once('error', reject);
+        srv.listen(0, '127.0.0.1', resolve);
+      });
+      ports.push(srv.address().port);
+      servers.push(srv);
+    }
+  } finally {
+    for (const srv of servers) {
+      await new Promise((resolve) => srv.close(resolve));
+    }
+  }
+  return ports;
+}
+
+function parseHostPort(raw, defaultPort) {
+  let value = String(raw).trim().replace(/^smtp:\/\//i, '').replace(/\/+$/, '');
+  if (value.startsWith('[')) {
+    const end = value.indexOf(']');
+    const host = value.slice(1, end);
+    const rest = value.slice(end + 1);
+    const port = rest.startsWith(':') ? Number(rest.slice(1)) : defaultPort;
+    return { host, port };
+  }
+  const idx = value.lastIndexOf(':');
+  if (idx > 0 && /^\d+$/.test(value.slice(idx + 1))) {
+    return { host: value.slice(0, idx), port: Number(value.slice(idx + 1)) };
+  }
+  return { host: value, port: defaultPort };
+}
+
+async function waitForMailpitApi(apiUrl, child = null, timeoutMs = 15000) {
+  const start = Date.now();
+  let lastErr = null;
+  while (Date.now() - start < timeoutMs) {
+    if (child && child.exitCode !== null) {
+      throw new Error(`Mailpit exited early (code=${child.exitCode})`);
+    }
+    try {
+      const res = await fetch(`${apiUrl}/api/v1/messages?limit=1`);
+      if (res.ok) return;
+      lastErr = new Error(`Mailpit HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    await sleep(100);
+  }
+  throw new Error(
+    `Timed out waiting for Mailpit API at ${apiUrl}${lastErr ? `: ${lastErr.message}` : ''}`,
+  );
+}
+
+async function startMailpit() {
+  const envSmtp = process.env.E2E_MAILPIT_SMTP;
+  const envApi = process.env.E2E_MAILPIT_API;
+  if (envSmtp && envApi) {
+    const { host, port } = parseHostPort(envSmtp, 1025);
+    let apiUrl = String(envApi).trim();
+    if (!/^https?:\/\//i.test(apiUrl)) apiUrl = 'http://' + apiUrl;
+    apiUrl = apiUrl.replace(/\/+$/, '');
+    await waitForMailpitApi(apiUrl);
+    return { enabled: true, owned: false, smtpHost: host, smtpPort: port, apiUrl };
+  }
+  if (envSmtp || envApi) {
+    throw new Error('E2E_MAILPIT_SMTP and E2E_MAILPIT_API must be set together');
+  }
+  const bin = process.env.E2E_MAILPIT_BIN
+    ? path.resolve(process.env.E2E_MAILPIT_BIN)
+    : path.join(ROOT, 'tmp/tools/mailpit');
+  if (!fs.existsSync(bin)) {
+    return {
+      enabled: false,
+      reason: `Mailpit binary not found at ${bin} and E2E_MAILPIT_SMTP/E2E_MAILPIT_API are not set`,
+    };
+  }
+  const [smtpPort, apiPort] = await freePorts(2);
+  const dbPath = path.join(ROOT, `tmp/e2e_mailpit${SLOT_SUFFIX}.db`);
+  for (const suffix of ['', '-wal', '-shm']) {
+    fs.rmSync(dbPath + suffix, { force: true });
+  }
+  const logPath = path.join(ROOT, `tmp/e2e_mailpit${SLOT_SUFFIX}.log`);
+  const logFd = fs.openSync(logPath, 'w');
+  const child = spawn(
+    bin,
+    [
+      '--smtp',
+      `127.0.0.1:${smtpPort}`,
+      '--listen',
+      `127.0.0.1:${apiPort}`,
+      '--database',
+      dbPath,
+      '--disable-version-check',
+      '--quiet',
+    ],
+    { cwd: ROOT, stdio: ['ignore', logFd, logFd], env: { ...process.env } },
+  );
+  fs.closeSync(logFd);
+  children.push(child);
+  child.on('exit', (code, signal) => {
+    if (!shuttingDown) child._e2eExit = { code, signal };
+  });
+  const apiUrl = `http://127.0.0.1:${apiPort}`;
+  try {
+    await waitForMailpitApi(apiUrl, child);
+  } catch (err) {
+    let logTail = '';
+    try {
+      logTail = fs.readFileSync(logPath, 'utf8').slice(-2000);
+    } catch {
+      /* ignore */
+    }
+    throw new Error(`${err.message}\n${logTail}`);
+  }
+  return { enabled: true, owned: true, smtpHost: '127.0.0.1', smtpPort, apiUrl, dbPath, logPath };
+}
+
+async function configureMailSmtp(server, mailpit) {
+  const pb = makeClient(server.url);
+  await pb.collection('_superusers').authWithPassword(SUPERUSER_EMAIL, SUPERUSER_PASSWORD);
+  await pb.settings.update({
+    smtp: {
+      enabled: true,
+      host: mailpit.smtpHost,
+      port: mailpit.smtpPort,
+      username: '',
+      password: '',
+      authMethod: '',
+      tls: false,
+      localName: '',
+    },
+    meta: {
+      senderName: 'Support',
+      senderAddress: 'mailflows@example.com',
+    },
+  });
+}
+
 function runUpsert(bin, dir, isCoronet) {
   const args = isCoronet
     ? ['superuser', 'upsert', SUPERUSER_EMAIL, SUPERUSER_PASSWORD, `--dir=${dir}`]
@@ -629,9 +778,10 @@ function makeClient(baseUrl) {
   return pb;
 }
 
-function makeCtx(server) {
+function makeCtx(server, mail) {
   const ctx = {
     baseUrl: server.url,
+    mail,
     superuserEmail: SUPERUSER_EMAIL,
     superuserPassword: SUPERUSER_PASSWORD,
     sleep,
@@ -681,13 +831,13 @@ function makeCtx(server) {
 // Scenario execution
 // ---------------------------------------------------------------------------
 
-async function runOneSide(scenario, server) {
+async function runOneSide(scenario, server, mail) {
   const normalized = { ok: false, text: null, error: null, raw: null };
   let pb;
   try {
     pb = makeClient(server.url);
     await pb.collection('_superusers').authWithPassword(SUPERUSER_EMAIL, SUPERUSER_PASSWORD);
-    const ctx = makeCtx(server);
+    const ctx = makeCtx(server, mail);
     let result;
     let timeoutId;
     try {
@@ -785,6 +935,21 @@ async function main() {
   ];
   await Promise.all(servers.map((s) => waitForHealth(s)));
 
+  // Mailpit is optional: when available, reconfigure both targets' SMTP
+  // settings to point at it and expose per-target capture helpers on ctx.mail.
+  const mailpit = await startMailpit();
+  const mailByLabel = new Map();
+  if (mailpit.enabled) {
+    const runId = `${process.pid.toString(36)}${Date.now().toString(36)}`;
+    for (const server of servers) {
+      mailByLabel.set(
+        server.label,
+        createMailHelper({ apiUrl: mailpit.apiUrl, target: server.label, runId }),
+      );
+    }
+    await Promise.all(servers.map((server) => configureMailSmtp(server, mailpit)));
+  }
+
   // Load scenarios sorted by filename.
   const scenariosDir = path.join(__dirname, 'scenarios');
   const files = fs
@@ -815,6 +980,15 @@ async function main() {
   reportLines.push(
     `servers: ${servers[0].label}=${servers[0].url} (${REF_BIN}), ${servers[1].label}=${servers[1].url} (${secondSpec.bin})`,
   );
+  reportLines.push(
+    `mailpit: ${
+      mailpit.enabled
+        ? `${mailpit.apiUrl} (smtp ${mailpit.smtpHost}:${mailpit.smtpPort}, ${
+            mailpit.owned ? 'spawned' : 'external'
+          })`
+        : `unavailable (${mailpit.reason})`
+    }`,
+  );
   reportLines.push(`scenarios: ${scenarios.length}`);
   reportLines.push(`accepted-diffs allowlist: ${path.relative(ROOT, ACCEPTED_DIFFS_PATH)}`);
   reportLines.push('');
@@ -823,8 +997,23 @@ async function main() {
   for (let i = 0; i < scenarios.length; i++) {
     const scenario = scenarios[i];
     const idx = String(i + 1).padStart(2, '0');
-    const left = await runOneSide(scenario, servers[0]);
-    const right = await runOneSide(scenario, servers[1]);
+    if (scenario.requiresMail && !mailpit.enabled) {
+      const line = `${'SKIP'.padEnd(8)} ${idx} ${scenario.name}`;
+      compactLines.push(line);
+      reportLines.push(line, `skipped: ${mailpit.reason}`, '');
+      results.push({
+        scenario,
+        status: 'SKIP',
+        diff: '',
+        errorText: '',
+        acceptedReason: null,
+        left: null,
+        right: null,
+      });
+      continue;
+    }
+    const left = await runOneSide(scenario, servers[0], mailByLabel.get(servers[0].label));
+    const right = await runOneSide(scenario, servers[1], mailByLabel.get(servers[1].label));
 
     let status;
     let diff = '';
@@ -895,7 +1084,7 @@ async function main() {
     }
   }
 
-  const counts = { pass: 0, accepted: 0, diff: 0, error: 0 };
+  const counts = { pass: 0, accepted: 0, diff: 0, error: 0, skip: 0 };
   for (const r of results) counts[r.status.toLowerCase()]++;
 
   if (staleAccepted.length) {
@@ -906,7 +1095,7 @@ async function main() {
     reportLines.push('');
   }
 
-  const summary = `${counts.pass} passed, ${counts.accepted} accepted, ${counts.diff} diff, ${counts.error} error (${results.length} scenarios)`;
+  const summary = `${counts.pass} passed, ${counts.accepted} accepted, ${counts.diff} diff, ${counts.error} error, ${counts.skip} skipped (${results.length} scenarios)`;
   const summaryLine = `${SELF ? 'SELF-CHECK' : 'DIFFERENTIAL'} SUMMARY: ${summary}`;
   compactLines.push('');
   compactLines.push(summaryLine);
