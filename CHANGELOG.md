@@ -3,6 +3,30 @@
 All notable changes to Coronet. Versions follow `vX.Y.Z` git tags; Coronet is 0.x, so minor versions may still
 change library APIs (the PocketBase-compatible HTTP API stays compatible).
 
+## Unreleased
+
+### Added
+- **Generic model hooks:** PocketBase's `onModelValidate`, `onModelCreate`, `onModelCreateExecute`,
+  `onModelAfterCreateSuccess`, `onModelAfterCreateError`, and the Update/Delete counterparts (13 hooks total) on
+  `App`. Each `ModelEvent` carries `{app, model: Model{kind, record, collection}, requestInfo}` (`ModelErrorEvent`
+  adds `error`); model hooks wrap the matching record/collection hook in order, are tagged by collection id/name
+  for records and `_collections` for collections, and skip the operation's work when a handler does not call
+  `e.next()`. No handlers bound means unchanged behaviour and cost. Settings saves do not fire model hooks
+  (known difference; see `docs/DECISIONS.md` and `docs/wiki/library/hooks.md`).
+- **Backup hooks:** `onBackupCreate` and `onBackupRestore` (`BackupEvent{app, name, exclude}`) around
+  `createBackup` / `restoreBackup`. Handlers can rename the archive, change excluded data-dir entries, or abort
+  by not calling `e.next()`; busy guards still run before the hook, exceptions propagate, and the auto-backup
+  cron path fires `onBackupCreate`. See `docs/wiki/library/hooks.md` and `docs/wiki/api/backups.md`.
+
+### Fixed
+- **Comma-separated request headers were truncated.** Nim's HTTP parser splits every header line on commas and
+  Coronet read only the first piece. Effects: CORS preflights echoed only the first of
+  `Access-Control-Request-Headers` (browsers then blocked requests sending `Authorization` + `Content-Type` from
+  another origin), `@request.headers.*` in API rules saw only the first item, and with `trustedProxy` the
+  `X-Forwarded-For` list was read wrongly (`useLeftmostIP` returned the rightmost IP). Header readers now join the
+  pieces back (`a, b`). The in-process `testRequest` helper splits headers like the socket server so tests see what
+  production sees.
+
 ## v0.2.0 (2026-12-19)
 
 No breaking changes: everything new is additive or opt-in, and single-tenant `coronet serve` behaves as before.

@@ -94,7 +94,8 @@ proc makeRequestInfo(e: RequestEvent): RequestInfo =
 
 proc headerValue(e: RequestEvent, name: string): string =
   if e.isNil or e.request.isNil or e.request.headers.isNil: return ""
-  e.request.headers.getOrDefault(name).toString
+  # all comma-split values, joined back (see request.header)
+  seq[string](e.request.headers.getOrDefault(name)).join(", ")
 
 # ---------------------------------------------------------------------------
 # Collection auth option accessors

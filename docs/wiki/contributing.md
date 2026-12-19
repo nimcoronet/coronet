@@ -94,8 +94,9 @@ Practical workflow:
   server, SSE realtime fan-out and file streaming are async. Slow outbound SMTP runs on a background
   thread via a channel.
 - **Hooks:** follow PocketBase's model: handlers must call `e.next()` to continue the chain and can
-  change the event or raise an `ApiError` to stop. Only `OnRecord*` and `OnCollection*` hooks exist
-  (no `OnModel*`; see `DECISIONS.md`). Record after-success hooks inside transactions are deferred
+  change the event or raise an `ApiError` to stop. Generic `onModel*` hooks wrap the
+  `onRecord*` / `onCollection*` phases (plus `onBackupCreate` / `onBackupRestore`; see
+  `docs/wiki/library/hooks.md`). Record after-success hooks inside transactions are deferred
   until the outermost transaction commits (`DbConn.onTxComplete`).
 - **SQLite:** the database layer is vendored SQLite through `db/sqlite.nim`; quote identifiers with
   `quoteIdent`; use named parameters (`:name`) or positional `?`; nested transactions use

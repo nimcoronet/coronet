@@ -105,6 +105,10 @@ proc restoreBackup*(app: App, name: string) =
   ## contents (keeping `backups/` and the special temp dirs in place) and
   ## marks the app for restart (`app.store["__restartRequested"]` +
   ## `app.terminate(isRestart = true)`).
+  ##
+  ## The busy guard runs first, then `onBackupRestore` is triggered with the
+  ## actual restore as its final callback. Handlers may change `e.name` /
+  ## `e.exclude` before calling `e.next()`; not calling it skips the restore.
   if app.isActiveBackup():
     raise newException(ValueError,
       "try again later - another backup/restore operation has already been started")
@@ -112,56 +116,65 @@ proc restoreBackup*(app: App, name: string) =
   app.setActiveBackup(name)
   defer: app.clearActiveBackup()
 
-  let localTemp = app.tempDir()
-  createDir(localTemp)
+  let ev = BackupEvent(app: app, name: name,
+    exclude: @[BackupsDirName, TempDirName, AutocertCacheDirName,
+               LostFoundDirName])
 
-  let fsys = app.newBackupsFilesystem()
-  if not fsys.exists(name):
-    raise newException(ValueError, "missing or invalid backup file " & name)
+  proc doRestoreBackup(e: BackupEvent) =
+    let a = if e.app.isNil: app else: e.app
+    let localTemp = a.tempDir()
+    createDir(localTemp)
 
-  let tempZipPath = localTemp / ("pb_restore_zip_" & pseudorandomString(8))
-  let extractedDir = localTemp / ("pb_restore_" & pseudorandomString(8))
-  let oldDataDir = localTemp / ("old_pb_data_" & pseudorandomString(8))
-  let exclude = @[BackupsDirName, TempDirName, AutocertCacheDirName,
-                  LostFoundDirName]
+    let fsys = a.newBackupsFilesystem()
+    if not fsys.exists(e.name):
+      raise newException(ValueError, "missing or invalid backup file " & e.name)
 
-  try:
-    writeFile(tempZipPath, fsys.read(name))
-    extractZip(tempZipPath, extractedDir)
-    if not fileExists(extractedDir / "data.db"):
-      raise newException(ValueError, "data.db file is missing or invalid")
+    let tempZipPath = localTemp / ("pb_restore_zip_" & pseudorandomString(8))
+    let extractedDir = localTemp / ("pb_restore_" & pseudorandomString(8))
+    let oldDataDir = localTemp / ("old_pb_data_" & pseudorandomString(8))
 
-    # move the current data out, then the extracted data in
-    moveDirContent(app.config.dataDir, oldDataDir, exclude)
     try:
-      moveDirContent(extractedDir, app.config.dataDir, exclude)
-    except CatchableError:
-      # revert the dir changes on failure
+      writeFile(tempZipPath, fsys.read(e.name))
+      extractZip(tempZipPath, extractedDir)
+      if not fileExists(extractedDir / "data.db"):
+        raise newException(ValueError, "data.db file is missing or invalid")
+
+      # move the current data out, then the extracted data in
+      moveDirContent(a.config.dataDir, oldDataDir, e.exclude)
       try:
-        moveDirContent(app.config.dataDir, extractedDir, exclude)
+        moveDirContent(extractedDir, a.config.dataDir, e.exclude)
+      except CatchableError:
+        # revert the dir changes on failure
+        try:
+          moveDirContent(a.config.dataDir, extractedDir, e.exclude)
+        except CatchableError:
+          discard
+        moveDirContent(oldDataDir, a.config.dataDir, e.exclude)
+        raise
+    finally:
+      try:
+        if fileExists(tempZipPath):
+          removeFile(tempZipPath)
       except CatchableError:
         discard
-      moveDirContent(oldDataDir, app.config.dataDir, exclude)
-      raise
-  finally:
-    try:
-      if fileExists(tempZipPath):
-        removeFile(tempZipPath)
-    except CatchableError:
-      discard
-    try:
-      removeDir(extractedDir)
-    except CatchableError:
-      discard
+      try:
+        removeDir(extractedDir)
+      except CatchableError:
+        discard
 
-  # The data files were swapped while open: close the app first (like
-  # PocketBase restarting the process) and only then remove the old data.
-  app.store[RestartRequestedStoreKey] = %true
-  app.terminate(isRestart = true)
-  try:
-    removeDir(oldDataDir)
-  except CatchableError:
-    discard # cleaned up on the next start
+    # The data files were swapped while open: close the app first (like
+    # PocketBase restarting the process) and only then remove the old data.
+    a.store[RestartRequestedStoreKey] = %true
+    a.terminate(isRestart = true)
+    try:
+      removeDir(oldDataDir)
+    except CatchableError:
+      discard # cleaned up on the next start
+
+  if app.onBackupRestore.isNil or app.onBackupRestore.len == 0:
+    doRestoreBackup(ev)
+  else:
+    app.onBackupRestore.trigger(ev, doRestoreBackup)
 
 # ---------------------------------------------------------------------------
 # Handlers

@@ -100,7 +100,7 @@ All created by `newApp`:
 
 Fields on `RecordEvent`: `app`, `record`, `requestInfo` (nil outside a request). Error events (`RecordErrorEvent`) add `error: ref Exception`. Tags are the collection id and name. All are initialized in `newApp`.
 
-Hook execution order in `saveRecord(app, r, validate = true, requestInfo = nil)`:
+Hook execution order in `saveRecord(app, r, validate = true, requestInfo = nil)` (each phase is wrapped by its generic model hook, e.g. `onModelCreate` → `onRecordCreate`, `onModelValidate` → `onRecordValidate`, `onModelAfterCreateSuccess` → `onRecordAfterCreateSuccess`; see [Hooks reference](../library/hooks.md#generic-model-hooks)):
 
 1. If `r.isNew`, `preCreateAutogen` runs **before** any model hook: fills empty text fields that have `autogeneratePattern` using `generateRandomByPattern`, and generates an auth record's `tokenKey` if empty (using the tokenKey field's `autogeneratePattern` or a random 50-char string).
 2. For creates:
@@ -123,7 +123,7 @@ Important details:
 - On immediate errors before/within execute (validation failure, DB error, hook exception), the save path fires `onRecordAfterCreateError` or `onRecordAfterUpdateError` (errors in error hooks are swallowed) and re-raises the original exception.
 - `onRecordEnrich` fires from the API response layer for each record being serialized (see `apis/records_crud.nim` `triggerRecordEnrichHooks`); handlers can set custom visibility/data on the record (`customVisibility`, `customData`, `ignoreEmailVisibility`). Realtime also triggers enrich for broadcast records.
 - Deleting/updating cascaded relation records invokes the normal record hooks recursively through `saveRecord`/`deleteRecord`.
-- There are no `OnModel*` generic hooks (PocketBase has model hooks for models in general); record and collection hooks cover those models. See [Compatibility](compatibility.md).
+- Generic `onModel*` hooks wrap the record and collection hooks below (order diagrams and tagging in [Hooks reference](../library/hooks.md#generic-model-hooks)); `onBackupCreate` / `onBackupRestore` cover backups. See [Compatibility](compatibility.md).
 
 Record model hooks list: `onRecordCreate`, `onRecordCreateExecute`, `onRecordAfterCreateSuccess`, `onRecordAfterCreateError`, `onRecordUpdate`, `onRecordUpdateExecute`, `onRecordAfterUpdateSuccess`, `onRecordAfterUpdateError`, `onRecordDelete`, `onRecordDeleteExecute`, `onRecordAfterDeleteSuccess`, `onRecordAfterDeleteError`, `onRecordValidate`, `onRecordEnrich`.
 

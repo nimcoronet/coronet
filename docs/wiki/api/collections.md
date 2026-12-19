@@ -359,7 +359,7 @@ Captured errors:
 
 - Lookup by id/name; missing → `404` default.
 - View collection → `400 {"data":{},"message":"View collections cannot be truncated since they don't store their own records.","status":400}`.
-- `truncateCollection` deletes every record by loading records in batches of 500 and calling `deleteRecord` inside a transaction, so relation cascades, file cleanup and record hooks run. No collection-level request/model hooks are fired, and no requestInfo is passed to record hooks.
+- `truncateCollection` deletes every record by loading records in batches of 500 and calling `deleteRecord` inside a transaction, so relation cascades, file cleanup and record (including model) hooks run. No collection-level request hooks are fired, and no requestInfo is passed to record hooks.
 - Failure (for example a required relation reference blocks deletion) → `400 "Failed to truncate collection (most likely due to required cascade delete record references)."`.
 - Success: `204` empty.
 
@@ -382,9 +382,9 @@ Behaviour:
 
 - Each item is parsed with `collectionFromJson`; existing collections are found by id or (case-insensitive) name; their existing state is used as the base and system fields are preserved. When `deleteMissing` is true and an existing item omits `fields`, its fields are reset to `[]` before base merge; system fields remain.
 - Non-view collections are sorted before view collections, then by `created`, `updated` (stable insertion sort).
-- The import runs inside one transaction: when `deleteMissing`, existing collections not in the import and not system are deleted without hooks and without reference checks; each imported collection is saved with `validate=false` (so `onCollectionValidate` is not fired, but collection create/update model hooks still fire); then every imported collection is validated against its original state. Any validation error rolls back the whole transaction and returns the `validation_collections_import_failure` error.
+- The import runs inside one transaction: when `deleteMissing`, existing collections not in the import and not system are deleted without collection hooks (but their generic model delete hooks fire) and without reference checks; each imported collection is saved with `validate=false` (so `onCollectionValidate` is not fired, but collection create/update hooks and their generic model wrappers still fire); then every imported collection is validated against its original state. Any validation error rolls back the whole transaction and returns the `validation_collections_import_failure` error.
 - After successful import the collection cache is reloaded; `204` empty.
-- Hooks: no collection request hooks; `onCollectionCreate`/`onCollectionAfterCreateSuccess` or `onCollectionUpdate`/`onCollectionAfterUpdateSuccess` fire during save; `deleteMissing` deletions skip hooks; no `onCollectionValidate` during save (validation is called explicitly after saves, which does not trigger the hook).
+- Hooks: no collection request hooks; `onCollectionCreate`/`onCollectionAfterCreateSuccess` or `onCollectionUpdate`/`onCollectionAfterUpdateSuccess` (wrapped by `onModel*` hooks) fire during save; `deleteMissing` deletions skip collection hooks but fire model delete hooks; no `onCollectionValidate` during save (validation is called explicitly after saves, which does not trigger the hook).
 
 Captured validation error (importing a collection with an invalid name):
 

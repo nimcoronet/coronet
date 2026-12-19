@@ -141,8 +141,11 @@ proc realIp*(e: RequestEvent): string =
     let vals = headerValues(e, h)
     if vals.len == 0:
       continue
-    let raw = vals[^1]
-    if raw.len == 0:
+    # The HTTP parser already split the header line on commas (and repeated
+    # lines are appended), so rebuild the whole IP list from every piece.
+    # (Go reads only the last line; repeated proxy header lines are rare.)
+    let raw = vals.join(",")
+    if raw.strip.len == 0:
       continue
     let ips = raw.split(',')
     if useLeftmost:

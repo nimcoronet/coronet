@@ -390,7 +390,7 @@ Record validation creates field errors in collection field order and stops befor
 | `onRecordDelete` → `onRecordDeleteExecute` → `onRecordAfterDeleteSuccess` / `onRecordAfterDeleteError` | Record delete chain. |
 | `onRecordEnrich` | Every returned record and expanded related record; may alter `record.customVisibility`, `record.expand`, data. |
 
-Record create/update/delete route hooks are tagged by collection id and collection name. After-success hooks and storage file deletion are deferred until the outermost transaction commits (including when called from the batch API); on rollback, the after-error hooks fire instead. There are no `onModel*` hooks; only the `onRecord*`/`onCollection*` hooks listed in [Hooks reference](../library/hooks.md).
+Record create/update/delete route hooks are tagged by collection id and collection name. After-success hooks and storage file deletion are deferred until the outermost transaction commits (including when called from the batch API); on rollback, the after-error hooks fire instead. Generic `onModel*` hooks wrap each record/collection phase and back both models and backups; see [Hooks reference](../library/hooks.md).
 
 ## Examples
 

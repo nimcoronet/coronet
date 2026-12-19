@@ -743,14 +743,48 @@ proc fireHook[T: HookEvent](h: Hook[T], ev: T,
   else:
     h.trigger(ev, final)
 
+proc modelRecordEvent(app: App, r: Record,
+                      requestInfo: RequestInfo): ModelEvent =
+  ModelEvent(app: app, model: Model(kind: mkRecord, record: r),
+             requestInfo: requestInfo)
+
+proc modelRecordErrorEvent(app: App, r: Record, requestInfo: RequestInfo,
+                           error: ref CatchableError): ModelErrorEvent =
+  ModelErrorEvent(app: app, model: Model(kind: mkRecord, record: r),
+                  requestInfo: requestInfo, error: error)
+
+proc modelRecordOr(e: ModelEvent, fallback: Record): Record =
+  if e.model.kind == mkRecord and not e.model.record.isNil:
+    e.model.record
+  else:
+    fallback
+
+proc triggerModelHook[T: HookEvent](h: Hook[T], ev: T,
+                                    final: proc (e: T) {.closure.}) =
+  ## Runs a model hook with the existing inner hook trigger as its final
+  ## callback. With no handlers bound this calls `final` directly (same cost
+  ## and behaviour as before model hooks existed).
+  if h.isNil or h.len == 0:
+    final(ev)
+  else:
+    h.trigger(ev, final)
+
 proc validateRecordInternal(app: App, r: Record, requestInfo: RequestInfo) =
-  let ev = RecordEvent(app: app, record: r, requestInfo: requestInfo)
-  if app.isNil or app.onRecordValidate.isNil:
-    validateFields(if ev.app.isNil: app else: ev.app, ev.record)
-    return
-  fireHook(app.onRecordValidate, ev, proc (e: RecordEvent) =
-    let a = if e.app.isNil: app else: e.app
-    validateFields(a, e.record)
+  let modelHook: Hook[ModelEvent] =
+    if app.isNil: nil else: app.onModelValidate
+  let modelEv = modelRecordEvent(app, r, requestInfo)
+  triggerModelHook(modelHook, modelEv, proc (me: ModelEvent) =
+    let a = if me.app.isNil: app else: me.app
+    let rec = modelRecordOr(me, r)
+    let ev = RecordEvent(app: a, record: rec, requestInfo: requestInfo)
+    if a.isNil or a.onRecordValidate.isNil:
+      validateFields(a, rec)
+    else:
+      fireHook(a.onRecordValidate, ev, proc (e: RecordEvent) =
+        let a2 = if e.app.isNil: a else: e.app
+        let rec2 = if not e.record.isNil: e.record else: rec
+        validateFields(a2, rec2)
+      )
   )
 
 proc validateRecord*(app: App, r: Record) =
@@ -993,6 +1027,21 @@ proc fireErrorHook[T: HookEvent](h: Hook[T], ev: T) =
   except CatchableError:
     discard
 
+proc triggerModelErrorHook[T: HookEvent](h: Hook[T], ev: T,
+                                         final: proc (e: T) {.closure.}) =
+  ## Runs a model error hook with the inner record error hook as final; handler
+  ## exceptions are swallowed just like record error hooks.
+  if h.isNil or h.len == 0:
+    try:
+      final(ev)
+    except CatchableError:
+      discard
+  else:
+    try:
+      h.trigger(ev, final)
+    except CatchableError:
+      discard
+
 proc preCreateAutogen(r: Record) =
   if r.isNil or r.collection.isNil or not r.isNew: return
   ensureData(r)
@@ -1028,49 +1077,63 @@ proc saveRecord*(app: App, r: Record, validate = true,
   var uploadedKeys: seq[string]
 
   try:
-    if isCreate:
-      let ev = RecordEvent(app: app, record: current, requestInfo: requestInfo)
-      fireHook(app.onRecordCreate, ev, proc (e: RecordEvent) =
+    let modelMain = if isCreate: app.onModelCreate else: app.onModelUpdate
+    let modelEv = modelRecordEvent(app, current, requestInfo)
+    triggerModelHook(modelMain, modelEv, proc (me: ModelEvent) =
+      if me.model.kind == mkRecord and not me.model.record.isNil:
+        current = me.model.record
+      let a = if me.app.isNil: app else: me.app
+      let recMain = if isCreate: a.onRecordCreate else: a.onRecordUpdate
+      let ev = RecordEvent(app: a, record: current, requestInfo: requestInfo)
+      fireHook(recMain, ev, proc (e: RecordEvent) =
         if not e.record.isNil: current = e.record
-        let a = if e.app.isNil: app else: e.app
-        let rec = current
+        let a2 = if e.app.isNil: a else: e.app
+        if me.model.kind == mkRecord: me.model.record = current
         if validate:
-          validateRecordInternal(a, rec, requestInfo)
-        let exEv = RecordEvent(app: a, record: rec, requestInfo: requestInfo)
-        fireHook(a.onRecordCreateExecute, exEv, proc (e2: RecordEvent) =
-          if not e2.record.isNil: current = e2.record
-          let a2 = if e2.app.isNil: a else: e2.app
-          performSaveExecute(a2, current, true, filesToDelete, uploadedKeys, didWrite)
+          validateRecordInternal(a2, current, requestInfo)
+        let rec = current
+        let modelExec = if isCreate: a2.onModelCreateExecute
+                        else: a2.onModelUpdateExecute
+        let mev2 = modelRecordEvent(a2, rec, requestInfo)
+        triggerModelHook(modelExec, mev2, proc (me2: ModelEvent) =
+          if me2.model.kind == mkRecord and not me2.model.record.isNil:
+            current = me2.model.record
+          let a3 = if me2.app.isNil: a2 else: me2.app
+          if me2.model.kind == mkRecord: me2.model.record = current
+          let recExec = if isCreate: a3.onRecordCreateExecute
+                        else: a3.onRecordUpdateExecute
+          let exEv = RecordEvent(app: a3, record: current, requestInfo: requestInfo)
+          fireHook(recExec, exEv, proc (e2: RecordEvent) =
+            if not e2.record.isNil: current = e2.record
+            let a4 = if e2.app.isNil: a3 else: e2.app
+            if me2.model.kind == mkRecord: me2.model.record = current
+            performSaveExecute(a4, current, isCreate, filesToDelete,
+                               uploadedKeys, didWrite)
+          )
         )
       )
-    else:
-      let ev = RecordEvent(app: app, record: current, requestInfo: requestInfo)
-      fireHook(app.onRecordUpdate, ev, proc (e: RecordEvent) =
-        if not e.record.isNil: current = e.record
-        let a = if e.app.isNil: app else: e.app
-        let rec = current
-        if validate:
-          validateRecordInternal(a, rec, requestInfo)
-        let exEv = RecordEvent(app: a, record: rec, requestInfo: requestInfo)
-        fireHook(a.onRecordUpdateExecute, exEv, proc (e2: RecordEvent) =
-          if not e2.record.isNil: current = e2.record
-          let a2 = if e2.app.isNil: a else: e2.app
-          performSaveExecute(a2, current, false, filesToDelete, uploadedKeys, didWrite)
-        )
-      )
+    )
   except CatchableError as e:
     saveErr = e
 
   if not saveErr.isNil:
     if isCreate:
       current.isNew = true
-    let errEv = RecordErrorEvent(app: app, record: current,
-                                 requestInfo: requestInfo,
-                                 error: cast[ref Exception](saveErr))
-    if isCreate:
-      fireErrorHook(app.onRecordAfterCreateError, errEv)
-    else:
-      fireErrorHook(app.onRecordAfterUpdateError, errEv)
+    let errEv = modelRecordErrorEvent(app, current, requestInfo, saveErr)
+    let modelErrHook = if isCreate: app.onModelAfterCreateError
+                       else: app.onModelAfterUpdateError
+    triggerModelErrorHook(modelErrHook, errEv, proc (me: ModelErrorEvent) =
+      let rec = modelRecordOr(me, current)
+      let a = if me.app.isNil: app else: me.app
+      let err = if not me.error.isNil: me.error else: saveErr
+      let recErrEv = RecordErrorEvent(app: a, record: rec,
+                                      requestInfo: requestInfo,
+                                      error: cast[ref Exception](err))
+      if isCreate:
+        fireErrorHook(a.onRecordAfterCreateError, recErrEv)
+      else:
+        fireErrorHook(a.onRecordAfterUpdateError, recErrEv)
+    )
     raise saveErr
 
   if didWrite:
@@ -1089,16 +1152,23 @@ proc saveRecord*(app: App, r: Record, validate = true,
   let isCreateFinal = isCreate
   let toDelete = filesToDelete
   let uploads = uploadedKeys
+  let reqInfo = requestInfo
   app.db.onTxComplete(proc (committed: bool) =
     if committed:
       for name in toDelete:
         deleteStorageFile(app, recFinal, name)
-      if isCreateFinal:
-        fireHook(app.onRecordAfterCreateSuccess,
-                 RecordEvent(app: app, record: recFinal, requestInfo: requestInfo))
-      else:
-        fireHook(app.onRecordAfterUpdateSuccess,
-                 RecordEvent(app: app, record: recFinal, requestInfo: requestInfo))
+      let modelOkHook = if isCreateFinal: app.onModelAfterCreateSuccess
+                        else: app.onModelAfterUpdateSuccess
+      let mev = modelRecordEvent(app, recFinal, reqInfo)
+      triggerModelHook(modelOkHook, mev, proc (me: ModelEvent) =
+        let rec = modelRecordOr(me, recFinal)
+        let a = if me.app.isNil: app else: me.app
+        let recEv = RecordEvent(app: a, record: rec, requestInfo: reqInfo)
+        if isCreateFinal:
+          fireHook(a.onRecordAfterCreateSuccess, recEv)
+        else:
+          fireHook(a.onRecordAfterUpdateSuccess, recEv)
+      )
     else:
       # The enclosing transaction was rolled back: the record changes were
       # undone, so cleanup the freshly uploaded files and fire the
@@ -1111,14 +1181,23 @@ proc saveRecord*(app: App, r: Record, validate = true,
             discard
       if isCreateFinal:
         recFinal.isNew = true
-      let errEv = RecordErrorEvent(app: app, record: recFinal,
-                                   requestInfo: requestInfo,
-                                   error: cast[ref Exception](newException(
-                                     ValueError, "the transaction was rolled back")))
-      if isCreateFinal:
-        fireErrorHook(app.onRecordAfterCreateError, errEv)
-      else:
-        fireErrorHook(app.onRecordAfterUpdateError, errEv))
+      let rbErr = newException(ValueError, "the transaction was rolled back")
+      let errEv = modelRecordErrorEvent(app, recFinal, reqInfo, rbErr)
+      let modelErrHook = if isCreateFinal: app.onModelAfterCreateError
+                         else: app.onModelAfterUpdateError
+      triggerModelErrorHook(modelErrHook, errEv, proc (me: ModelErrorEvent) =
+        let rec = modelRecordOr(me, recFinal)
+        let a = if me.app.isNil: app else: me.app
+        let err = if not me.error.isNil: me.error else: rbErr
+        let recErrEv = RecordErrorEvent(app: a, record: rec,
+                                        requestInfo: reqInfo,
+                                        error: cast[ref Exception](err))
+        if isCreateFinal:
+          fireErrorHook(a.onRecordAfterCreateError, recErrEv)
+        else:
+          fireErrorHook(a.onRecordAfterUpdateError, recErrEv)
+      )
+  )
 
 # ---------------------------------------------------------------------------
 # Delete + cascade
@@ -1221,26 +1300,41 @@ proc deleteRecord*(app: App, r: Record, requestInfo: RequestInfo = nil) =
   var delErr: ref CatchableError = nil
 
   try:
-    let ev = RecordEvent(app: app, record: current, requestInfo: requestInfo)
-    fireHook(app.onRecordDelete, ev, proc (e: RecordEvent) =
-      if not e.record.isNil: current = e.record
-      let a = if e.app.isNil: app else: e.app
-      let rec = current
-      if rec.isNew or rec.id.len == 0:
-        raise newException(ValueError,
-          "the model can be deleted only if it is existing and has a non-empty primary key")
-      let exEv = RecordEvent(app: a, record: rec, requestInfo: requestInfo)
-      fireHook(a.onRecordDeleteExecute, exEv, proc (e2: RecordEvent) =
-        if not e2.record.isNil: current = e2.record
-        let a2 = if e2.app.isNil: a else: e2.app
-        let rec2 = current
-        let refs = findCachedCollectionRefs(a2, rec2.collection)
-        a2.db.transaction(proc () =
-          discard a2.db.exec(
-            "DELETE FROM " & quoteIdent(rec2.collection.name) &
-            " WHERE " & quoteIdent(FieldNameId) & " = ?",
-            dbValue(rec2.id))
-          cascadeDeleteRefs(a2, rec2, refs)
+    let modelEv = modelRecordEvent(app, current, requestInfo)
+    triggerModelHook(app.onModelDelete, modelEv, proc (me: ModelEvent) =
+      if me.model.kind == mkRecord and not me.model.record.isNil:
+        current = me.model.record
+      let a = if me.app.isNil: app else: me.app
+      let ev = RecordEvent(app: a, record: current, requestInfo: requestInfo)
+      fireHook(a.onRecordDelete, ev, proc (e: RecordEvent) =
+        if not e.record.isNil: current = e.record
+        let a2 = if e.app.isNil: a else: e.app
+        if me.model.kind == mkRecord: me.model.record = current
+        let rec = current
+        if rec.isNew or rec.id.len == 0:
+          raise newException(ValueError,
+            "the model can be deleted only if it is existing and has a non-empty primary key")
+        let mev2 = modelRecordEvent(a2, rec, requestInfo)
+        triggerModelHook(a2.onModelDeleteExecute, mev2, proc (me2: ModelEvent) =
+          if me2.model.kind == mkRecord and not me2.model.record.isNil:
+            current = me2.model.record
+          let a3 = if me2.app.isNil: a2 else: me2.app
+          if me2.model.kind == mkRecord: me2.model.record = current
+          let exEv = RecordEvent(app: a3, record: current, requestInfo: requestInfo)
+          fireHook(a3.onRecordDeleteExecute, exEv, proc (e2: RecordEvent) =
+            if not e2.record.isNil: current = e2.record
+            let a4 = if e2.app.isNil: a3 else: e2.app
+            if me2.model.kind == mkRecord: me2.model.record = current
+            let rec2 = current
+            let refs = findCachedCollectionRefs(a4, rec2.collection)
+            a4.db.transaction(proc () =
+              discard a4.db.exec(
+                "DELETE FROM " & quoteIdent(rec2.collection.name) &
+                " WHERE " & quoteIdent(FieldNameId) & " = ?",
+                dbValue(rec2.id))
+              cascadeDeleteRefs(a4, rec2, refs)
+            )
+          )
         )
       )
     )
@@ -1248,10 +1342,16 @@ proc deleteRecord*(app: App, r: Record, requestInfo: RequestInfo = nil) =
     delErr = e
 
   if not delErr.isNil:
-    let errEv = RecordErrorEvent(app: app, record: current,
-                                 requestInfo: requestInfo,
-                                 error: cast[ref Exception](delErr))
-    fireErrorHook(app.onRecordAfterDeleteError, errEv)
+    let errEv = modelRecordErrorEvent(app, current, requestInfo, delErr)
+    triggerModelErrorHook(app.onModelAfterDeleteError, errEv,
+                          proc (me: ModelErrorEvent) =
+      let rec = modelRecordOr(me, current)
+      let a = if me.app.isNil: app else: me.app
+      let err = if not me.error.isNil: me.error else: delErr
+      fireErrorHook(a.onRecordAfterDeleteError,
+        RecordErrorEvent(app: a, record: rec, requestInfo: requestInfo,
+                         error: cast[ref Exception](err)))
+    )
     raise delErr
 
   # The storage files removal and the after-success hook run only once the
@@ -1261,14 +1361,26 @@ proc deleteRecord*(app: App, r: Record, requestInfo: RequestInfo = nil) =
   app.db.onTxComplete(proc (committed: bool) =
     if committed:
       deleteRecordFiles(app, recFinal)
-      fireHook(app.onRecordAfterDeleteSuccess,
-               RecordEvent(app: app, record: recFinal, requestInfo: requestInfo))
+      let mev = modelRecordEvent(app, recFinal, requestInfo)
+      triggerModelHook(app.onModelAfterDeleteSuccess, mev,
+                       proc (me: ModelEvent) =
+        let rec = modelRecordOr(me, recFinal)
+        let a = if me.app.isNil: app else: me.app
+        fireHook(a.onRecordAfterDeleteSuccess,
+                 RecordEvent(app: a, record: rec, requestInfo: requestInfo))
+      )
     else:
-      let errEv = RecordErrorEvent(app: app, record: recFinal,
-                                   requestInfo: requestInfo,
-                                   error: cast[ref Exception](newException(
-                                     ValueError, "the transaction was rolled back")))
-      fireErrorHook(app.onRecordAfterDeleteError, errEv))
+      let rbErr = newException(ValueError, "the transaction was rolled back")
+      let errEv = modelRecordErrorEvent(app, recFinal, requestInfo, rbErr)
+      triggerModelErrorHook(app.onModelAfterDeleteError, errEv,
+                            proc (me: ModelErrorEvent) =
+        let rec = modelRecordOr(me, recFinal)
+        let a = if me.app.isNil: app else: me.app
+        let err = if not me.error.isNil: me.error else: rbErr
+        fireErrorHook(a.onRecordAfterDeleteError,
+          RecordErrorEvent(app: a, record: rec, requestInfo: requestInfo,
+                           error: cast[ref Exception](err)))
+      ))
 
 proc truncateCollection*(app: App, c: Collection) =
   ## Deletes all records of a collection through `deleteRecord` so cascades

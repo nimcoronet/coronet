@@ -188,6 +188,19 @@ type
     plainPassword*: string    ## last plain password set (for validation only; never persisted)
     passwordChanged*: bool
 
+  # ---------------------------------------------------------------- models
+  ModelKind* = enum
+    mkRecord, mkCollection
+  Model* = object
+    ## Generic model wrapper used by `ModelEvent` hooks. A plain value object
+    ## with `kind` plus the matching ref (`record` or `collection`); the refs
+    ## are shared with the operation, so mutating them (e.g.
+    ## `e.model.record.set(...)` or `e.model.collection.fields`) propagates.
+    ## Set only the field matching `kind`; the other is nil.
+    kind*: ModelKind
+    record*: Record
+    collection*: Collection
+
   # ---------------------------------------------------------------- http
   Request* = ref object
     httpMethod*: string       ## upper case "GET", ...
@@ -259,6 +272,27 @@ type
   SettingsReloadEvent* = ref object of HookEvent
     ## Fired every time `app.settings` is (re)loaded or saved.
     app*: App
+
+  BackupEvent* = ref object of HookEvent
+    ## OnBackupCreate / OnBackupRestore event. `name` is the backup filename
+    ## (empty on create means autogenerate); `exclude` lists top-level data-dir
+    ## entries skipped by create (backup/exclude defaults) or restore (move).
+    ## Handlers may modify both fields before `e.next()`.
+    app*: App
+    name*: string
+    exclude*: seq[string]
+
+  ModelEvent* = ref object of HookEvent
+    ## Generic model hook event (see `Model`). For records `model.kind ==
+    ## mkRecord` and `model.record` is the same Record ref as `RecordEvent`;
+    ## for collections `model.kind == mkCollection` and `model.collection` is
+    ## the same Collection ref as `CollectionEvent`. Tags are the record's
+    ## collection id/name or `"_collections"` for collections.
+    app*: App
+    model*: Model
+    requestInfo*: RequestInfo   ## record events only; nil outside a request / for collections
+  ModelErrorEvent* = ref object of ModelEvent
+    error*: ref CatchableError
 
   RecordEvent* = ref object of HookEvent
     app*: App
@@ -384,6 +418,24 @@ type
     onServe*: Hook[ServeEvent]
     onTerminate*: Hook[TerminateEvent]
     onSettingsReload*: Hook[SettingsReloadEvent]
+    onBackupCreate*: Hook[BackupEvent]
+    onBackupRestore*: Hook[BackupEvent]
+
+    # generic model hooks (record events tagged by collection id/name;
+    # collection events tagged "_collections")
+    onModelValidate*: Hook[ModelEvent]
+    onModelCreate*: Hook[ModelEvent]
+    onModelCreateExecute*: Hook[ModelEvent]
+    onModelAfterCreateSuccess*: Hook[ModelEvent]
+    onModelAfterCreateError*: Hook[ModelErrorEvent]
+    onModelUpdate*: Hook[ModelEvent]
+    onModelUpdateExecute*: Hook[ModelEvent]
+    onModelAfterUpdateSuccess*: Hook[ModelEvent]
+    onModelAfterUpdateError*: Hook[ModelErrorEvent]
+    onModelDelete*: Hook[ModelEvent]
+    onModelDeleteExecute*: Hook[ModelEvent]
+    onModelAfterDeleteSuccess*: Hook[ModelEvent]
+    onModelAfterDeleteError*: Hook[ModelErrorEvent]
 
     # record model hooks (tags: collection id and name)
     onRecordEnrich*: Hook[RecordEnrichEvent]
@@ -454,6 +506,12 @@ type
 
 # ---------------------------------------------------------------- tags (for TaggedHook)
 
+proc tags*(e: ModelEvent): seq[string] =
+  if e.model.kind == mkRecord:
+    if e.model.record != nil and e.model.record.collection != nil:
+      result = @[e.model.record.collection.id, e.model.record.collection.name]
+  else:
+    result = @["_collections"]
 proc tags*(e: RecordEvent): seq[string] =
   if e.record != nil and e.record.collection != nil:
     result = @[e.record.collection.id, e.record.collection.name]

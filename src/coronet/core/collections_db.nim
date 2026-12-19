@@ -86,6 +86,40 @@ proc triggerCollectionHook(h: Hook[CollectionEvent], ev: CollectionEvent,
   elif not final.isNil:
     final(ev)
 
+proc collectionModelEvent(app: App, c: Collection): ModelEvent =
+  ModelEvent(app: app, model: Model(kind: mkCollection, collection: c))
+
+proc collectionModelErrorEvent(app: App, c: Collection,
+                               error: ref CatchableError): ModelErrorEvent =
+  ModelErrorEvent(app: app, model: Model(kind: mkCollection, collection: c),
+                  error: error)
+
+proc collectionFromModel(e: ModelEvent, fallback: Collection): Collection =
+  if e.model.kind == mkCollection and not e.model.collection.isNil:
+    e.model.collection
+  else:
+    fallback
+
+proc triggerModelHook[T: HookEvent](h: Hook[T], ev: T,
+                                    final: proc (e: T) {.closure.}) =
+  if h.isNil or h.len == 0:
+    final(ev)
+  else:
+    h.trigger(ev, final)
+
+proc triggerModelErrorHook[T: HookEvent](h: Hook[T], ev: T,
+                                         final: proc (e: T) {.closure.}) =
+  if h.isNil or h.len == 0:
+    try:
+      final(ev)
+    except CatchableError:
+      discard
+  else:
+    try:
+      h.trigger(ev, final)
+    except CatchableError:
+      discard
+
 proc castRuleString(opt: Option[string]): string =
   if opt.isSome: opt.get else: ""
 
@@ -228,22 +262,6 @@ proc saveCollectionImpl(app: App, c: Collection, validate = true,
   if c.isAuth and (c.authOptions.isNil or c.authOptions.kind != JObject):
     c.authOptions = defaultAuthOptions()
 
-  if validate:
-    let ev = CollectionEvent(app: app, collection: c)
-    triggerCollectionHook(app.onCollectionValidate, ev, proc (e: CollectionEvent) =
-      validateCollection(e.app, e.collection, orig)
-    )
-
-  # auth token secret rotation on authRule change
-  if not wasNew and c.isAuth and not orig.isNil:
-    if castRuleString(orig.authRule) != castRuleString(c.authRule):
-      if c.authOptions.isNil or c.authOptions.kind != JObject:
-        c.authOptions = newJObject()
-      if not c.authOptions.hasKey("authToken") or
-         c.authOptions["authToken"].kind != JObject:
-        c.authOptions["authToken"] = newJObject()
-      c.authOptions["authToken"]["secret"] = newJString(randomString(50))
-
   var saved = false
   proc executeSave() =
     app.db.transaction(proc () =
@@ -265,15 +283,84 @@ proc saveCollectionImpl(app: App, c: Collection, validate = true,
     saved = true
 
   try:
+    if validate:
+      let modelHook: Hook[ModelEvent] =
+        if app.isNil: nil else: app.onModelValidate
+      let modelEv = collectionModelEvent(app, c)
+      triggerModelHook(modelHook, modelEv, proc (me: ModelEvent) =
+        let a = if me.app.isNil: app else: me.app
+        let col = collectionFromModel(me, c)
+        let ev = CollectionEvent(app: a, collection: col)
+        triggerCollectionHook(a.onCollectionValidate, ev, proc (e: CollectionEvent) =
+          let a2 = if e.app.isNil: a else: e.app
+          let col2 = if not e.collection.isNil: e.collection else: col
+          if me.model.kind == mkCollection: me.model.collection = col2
+          validateCollection(a2, col2, orig)
+        )
+      )
+
+    # auth token secret rotation on authRule change
+    if not wasNew and c.isAuth and not orig.isNil:
+      if castRuleString(orig.authRule) != castRuleString(c.authRule):
+        if c.authOptions.isNil or c.authOptions.kind != JObject:
+          c.authOptions = newJObject()
+        if not c.authOptions.hasKey("authToken") or
+           c.authOptions["authToken"].kind != JObject:
+          c.authOptions["authToken"] = newJObject()
+        c.authOptions["authToken"]["secret"] = newJString(randomString(50))
+
     if wasNew:
-      let ev = CollectionEvent(app: app, collection: c)
-      triggerCollectionHook(app.onCollectionCreate, ev,
-        proc (e: CollectionEvent) = executeSave())
+      let modelHook: Hook[ModelEvent] =
+        if app.isNil: nil else: app.onModelCreate
+      let modelEv = collectionModelEvent(app, c)
+      triggerModelHook(modelHook, modelEv, proc (me: ModelEvent) =
+        let col = collectionFromModel(me, c)
+        let a = if me.app.isNil: app else: me.app
+        let ev = CollectionEvent(app: a, collection: col)
+        triggerCollectionHook(a.onCollectionCreate, ev, proc (e: CollectionEvent) =
+          let a2 = if e.app.isNil: a else: e.app
+          let col2 = if not e.collection.isNil: e.collection else: col
+          if me.model.kind == mkCollection: me.model.collection = col2
+          let execHook: Hook[ModelEvent] =
+            if a2.isNil: nil else: a2.onModelCreateExecute
+          let mev2 = collectionModelEvent(a2, col2)
+          triggerModelHook(execHook, mev2, proc (me2: ModelEvent) =
+            let col3 = collectionFromModel(me2, col2)
+            if me.model.kind == mkCollection: me.model.collection = col3
+            executeSave()
+          )
+        )
+      )
     else:
-      let ev = CollectionEvent(app: app, collection: c)
-      triggerCollectionHook(app.onCollectionUpdate, ev,
-        proc (e: CollectionEvent) = executeSave())
-  except CatchableError:
+      let modelHook: Hook[ModelEvent] =
+        if app.isNil: nil else: app.onModelUpdate
+      let modelEv = collectionModelEvent(app, c)
+      triggerModelHook(modelHook, modelEv, proc (me: ModelEvent) =
+        let col = collectionFromModel(me, c)
+        let a = if me.app.isNil: app else: me.app
+        let ev = CollectionEvent(app: a, collection: col)
+        triggerCollectionHook(a.onCollectionUpdate, ev, proc (e: CollectionEvent) =
+          let a2 = if e.app.isNil: a else: e.app
+          let col2 = if not e.collection.isNil: e.collection else: col
+          if me.model.kind == mkCollection: me.model.collection = col2
+          let execHook: Hook[ModelEvent] =
+            if a2.isNil: nil else: a2.onModelUpdateExecute
+          let mev2 = collectionModelEvent(a2, col2)
+          triggerModelHook(execHook, mev2, proc (me2: ModelEvent) =
+            let col3 = collectionFromModel(me2, col2)
+            if me.model.kind == mkCollection: me.model.collection = col3
+            executeSave()
+          )
+        )
+      )
+  except CatchableError as ex:
+    let errEv = collectionModelErrorEvent(app, c, ex)
+    let errHook: Hook[ModelErrorEvent] =
+      if wasNew:
+        (if app.isNil: nil else: app.onModelAfterCreateError)
+      else:
+        (if app.isNil: nil else: app.onModelAfterUpdateError)
+    triggerModelErrorHook(errHook, errEv, proc (me: ModelErrorEvent) = discard)
     try: reloadCollections(app)
     except CatchableError: discard
     raise
@@ -282,11 +369,25 @@ proc saveCollectionImpl(app: App, c: Collection, validate = true,
     return
 
   if wasNew:
-    let ev = CollectionEvent(app: app, collection: c)
-    triggerCollectionHook(app.onCollectionAfterCreateSuccess, ev)
+    let okHook: Hook[ModelEvent] =
+      if app.isNil: nil else: app.onModelAfterCreateSuccess
+    let mev = collectionModelEvent(app, c)
+    triggerModelHook(okHook, mev, proc (me: ModelEvent) =
+      let col = collectionFromModel(me, c)
+      let a = if me.app.isNil: app else: me.app
+      triggerCollectionHook(a.onCollectionAfterCreateSuccess,
+                            CollectionEvent(app: a, collection: col))
+    )
   else:
-    let ev = CollectionEvent(app: app, collection: c)
-    triggerCollectionHook(app.onCollectionAfterUpdateSuccess, ev)
+    let okHook: Hook[ModelEvent] =
+      if app.isNil: nil else: app.onModelAfterUpdateSuccess
+    let mev = collectionModelEvent(app, c)
+    triggerModelHook(okHook, mev, proc (me: ModelEvent) =
+      let col = collectionFromModel(me, c)
+      let a = if me.app.isNil: app else: me.app
+      triggerCollectionHook(a.onCollectionAfterUpdateSuccess,
+                            CollectionEvent(app: a, collection: col))
+    )
 
   if resaveDependents:
     try:
@@ -341,25 +442,59 @@ proc deleteCollectionImpl(app: App, c: Collection, checkRefs: bool,
     reloadCollections(app)
     deleted = true
 
-  if useHooks:
-    try:
-      let ev = CollectionEvent(app: app, collection: c)
-      triggerCollectionHook(app.onCollectionDelete, ev,
-        proc (e: CollectionEvent) = doDelete())
-    except CatchableError:
-      try: reloadCollections(app)
-      except CatchableError: discard
-      raise
-    if deleted:
-      let ev2 = CollectionEvent(app: app, collection: c)
-      triggerCollectionHook(app.onCollectionAfterDeleteSuccess, ev2)
-  else:
-    try:
-      doDelete()
-    except CatchableError:
-      try: reloadCollections(app)
-      except CatchableError: discard
-      raise
+  try:
+    let modelHook: Hook[ModelEvent] =
+      if app.isNil: nil else: app.onModelDelete
+    let modelEv = collectionModelEvent(app, c)
+    triggerModelHook(modelHook, modelEv, proc (me: ModelEvent) =
+      let col = collectionFromModel(me, c)
+      let a = if me.app.isNil: app else: me.app
+      if useHooks:
+        let cev = CollectionEvent(app: a, collection: col)
+        triggerCollectionHook(a.onCollectionDelete, cev,
+          proc (e: CollectionEvent) =
+            let a2 = if e.app.isNil: a else: e.app
+            let col2 = if not e.collection.isNil: e.collection else: col
+            if me.model.kind == mkCollection: me.model.collection = col2
+            let execHook: Hook[ModelEvent] =
+              if a2.isNil: nil else: a2.onModelDeleteExecute
+            let mev2 = collectionModelEvent(a2, col2)
+            triggerModelHook(execHook, mev2, proc (me2: ModelEvent) =
+              let col3 = collectionFromModel(me2, col2)
+              if me.model.kind == mkCollection: me.model.collection = col3
+              doDelete()
+            )
+        )
+      else:
+        let execHook: Hook[ModelEvent] =
+          if a.isNil: nil else: a.onModelDeleteExecute
+        let mev2 = collectionModelEvent(a, col)
+        triggerModelHook(execHook, mev2, proc (me2: ModelEvent) =
+          let col3 = collectionFromModel(me2, col)
+          if me.model.kind == mkCollection: me.model.collection = col3
+          doDelete()
+        )
+    )
+  except CatchableError as ex:
+    let errEv = collectionModelErrorEvent(app, c, ex)
+    let errHook: Hook[ModelErrorEvent] =
+      if app.isNil: nil else: app.onModelAfterDeleteError
+    triggerModelErrorHook(errHook, errEv, proc (me: ModelErrorEvent) = discard)
+    try: reloadCollections(app)
+    except CatchableError: discard
+    raise
+
+  if deleted:
+    let okHook: Hook[ModelEvent] =
+      if app.isNil: nil else: app.onModelAfterDeleteSuccess
+    let mev = collectionModelEvent(app, c)
+    triggerModelHook(okHook, mev, proc (me: ModelEvent) =
+      let col = collectionFromModel(me, c)
+      let a = if me.app.isNil: app else: me.app
+      if useHooks:
+        triggerCollectionHook(a.onCollectionAfterDeleteSuccess,
+                              CollectionEvent(app: a, collection: col))
+    )
 
 proc deleteCollection*(app: App, c: Collection) =
   deleteCollectionImpl(app, c, checkRefs = true, useHooks = true)

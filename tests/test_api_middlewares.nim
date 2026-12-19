@@ -179,7 +179,7 @@ suite "api cors middleware":
     check r3.headers["Access-Control-Allow-Methods"] ==
       "GET,HEAD,PUT,PATCH,POST,DELETE"
     check r3.headers["Access-Control-Allow-Headers"] ==
-      "Authorization,Content-Type"
+      "Authorization, Content-Type"
     let vary3 = headerValues(r3, "Vary")
     check "Origin" in vary3
     check "Access-Control-Request-Method" in vary3

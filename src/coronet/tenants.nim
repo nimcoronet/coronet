@@ -15,7 +15,7 @@
 ## Single-tenant `serve()` is untouched; nothing in this module runs unless a
 ## library user or a future CLI asks for it.
 
-import std/[algorithm, asyncdispatch, json, os, strutils, tables, times]
+import std/[algorithm, asyncdispatch, httpcore, json, os, strutils, tables, times]
 import core/[types, app, settings, logs]
 import apis/[server, base]
 import apis/records_anonymous
@@ -651,7 +651,9 @@ proc testRequest*(host: TenantHost, httpMethod, url: string, body = "",
   ## In-process request through the tenant resolver (Host header and/or
   ## prefix), like `server.testRequest`. Stream responses are not run.
   var h = newHttpHeaders()
-  for (k, v) in headers: h[k] = v
+  for (k, v) in headers:
+    # split comma lists exactly like the socket server's header parser
+    for part in httpcore.parseHeader(k & ": " & v).value: h.add(k, part)
   if body.len > 0 and not h.hasKey("Content-Type"):
     h["Content-Type"] = "application/json"
   let req = newRequest(httpMethod, url, body, h)

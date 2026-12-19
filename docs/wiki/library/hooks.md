@@ -1,5 +1,5 @@
 # Hooks reference
-Source: `src/coronet/core/types.nim`, `src/coronet/core/app.nim`, `src/coronet/tools/hook.nim`, `src/coronet/core/records.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/mails.nim`, `src/coronet/core/settings.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/records_auth.nim`, `src/coronet/apis/realtime.nim`, `src/coronet/apis/collections.nim`, `src/coronet/apis/settings.nim`, `src/coronet/apis/files.nim`, `src/coronet/apis/batch.nim`, `src/coronet/dsl.nim`
+Source: `src/coronet/core/types.nim`, `src/coronet/core/app.nim`, `src/coronet/tools/hook.nim`, `src/coronet/core/records.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/mails.nim`, `src/coronet/core/settings.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/records_auth.nim`, `src/coronet/apis/realtime.nim`, `src/coronet/apis/collections.nim`, `src/coronet/apis/settings.nim`, `src/coronet/apis/files.nim`, `src/coronet/apis/backups.nim`, `src/coronet/apis/batch.nim`, `src/coronet/dsl.nim`
 
 Every extension point that runs user code in Coronet is a `Hook[T]` on `App` (plus
 the generic hook implementation in `coronet/tools/hook.nim`, used by the `Hook` API
@@ -57,7 +57,9 @@ Rules:
   `@[collection.id, collection.name]` (or `@[]` when the collection/record is missing).
   A tagged view with no tags matches every event. `bindFn`/`bind` on a tagged view adds
   the same wrapper to the underlying hook.
-- The event types with a `tags` overload are: `RecordEvent` (also covering
+- The event types with a `tags` overload are: `ModelEvent` (also covering
+  `ModelErrorEvent`; record models use the record collection id/name, collection
+  models use `@["_collections"]`), `RecordEvent` (also covering
   `RecordErrorEvent`), `RecordEnrichEvent`, `CollectionEvent` (and `CollectionErrorEvent`),
   `MailerRecordEvent`, `RecordRequestEvent`, `RecordsListRequestEvent`,
   `RecordAuthRequestEvent`, `RecordAuthFlowRequestEvent`, `FileTokenRequestEvent`,
@@ -73,6 +75,9 @@ All event objects inherit `HookEvent` (`nextFn`). Derived events add fields:
 | `ServeEvent` | `HookEvent` | `app: App`, `router: Router[RequestEvent]`, `address: string` |
 | `TerminateEvent` | `HookEvent` | `app: App`, `isRestart: bool` |
 | `SettingsReloadEvent` | `HookEvent` | `app: App` |
+| `BackupEvent` | `HookEvent` | `app: App`, `name: string`, `exclude: seq[string]` |
+| `ModelEvent` | `HookEvent` | `app: App`, `model: Model` (`kind: mkRecord`/`mkCollection`, `record: Record`, `collection: Collection`), `requestInfo: RequestInfo` (record models only; nil outside requests / for collections) |
+| `ModelErrorEvent` | `ModelEvent` | adds `error: ref CatchableError` |
 | `RecordEvent` | `HookEvent` | `app: App`, `record: Record`, `requestInfo: RequestInfo` (nil when not from a request) |
 | `RecordErrorEvent` | `RecordEvent` | adds `error: ref Exception` |
 | `RecordEnrichEvent` | `HookEvent` | `app: App`, `record: Record`, `requestInfo: RequestInfo` |
@@ -111,10 +116,120 @@ middlewares](routing.md). `Record`'s `requestInfo` is a `RequestInfo` with
 | `onTerminate` | `TerminateEvent` | no | In `terminate(app, isRestart)` (called by backup restore with `isRestart = true`; `serve` also bound a handler for restart) | `next()` runs the remaining handlers and finally `app.close()`. Without `next()` the app is not closed and `serve`'s restart handler is not reached |
 | `onSettingsReload` | `SettingsReloadEvent` | no | In `saveSettings` and `loadSettings`, before `app.settings` is replaced. `newApp` binds an internal handler (id `__coronetFilesystemRefresh__`, priority `1_000_000`) | `next()` assigns `app.settings` (saved copy or loaded merged object), then the internal handler rebuilds `app.filesystem` if `db` is non-nil. A handler that stops the chain prevents both the assignment and the filesystem refresh |
 
+### Generic model hooks
+
+PocketBase's `OnModel*` hooks fire for every persisted model: records (including auth
+and system records such as `_otps`/`_mfas`, cascade deletes and relation cleanup) and
+collections. Each `onModel*` hook wraps the matching record/collection hook: it is
+triggered with a `ModelEvent` whose final callback is the existing record/collection
+hook trigger. With no model handlers bound, behaviour and cost are unchanged.
+
+`ModelEvent.model` is a plain `Model` object: `kind` is `mkRecord` or `mkCollection`,
+and `record` / `collection` holds the shared ref for that kind (the other is nil).
+`e.model.record` / `e.model.collection` are the same refs used by the operation, so
+mutations (e.g. `e.model.record.set(...)`) propagate. Record model events also carry
+`requestInfo` (nil outside a request); collection model events have `requestInfo == nil`.
+Tags: record models use the record's collection id and name (like `RecordEvent`);
+collection models use `@["_collections"]`.
+
+```nim
+app.onModelCreate.tagged("posts").bindFn(proc (e: ModelEvent) =
+  if e.model.kind == mkRecord:
+    e.model.record.set("slug", %e.model.record.getString("title").toLowerAscii)
+  e.next())
+
+app.onModelAfterCreateError.tagged("_collections").bindFn(
+  proc (e: ModelErrorEvent) =
+    echo "collection create failed: ", e.error.msg
+    e.next())
+```
+
+Hook order when every handler calls `e.next()` (a handler that does not call `next()`
+stops the chain, skips the wrapped hook and its final action, and skips the operation):
+
+```text
+Create:
+  onModelCreate → onRecordCreate / onCollectionCreate
+    → onModelValidate → onRecordValidate / onCollectionValidate
+    → onModelCreateExecute → onRecordCreateExecute / (collection save write)
+    → onModelAfterCreateSuccess → onRecordAfterCreateSuccess / onCollectionAfterCreateSuccess
+  error before commit or outer-transaction rollback:
+    onModelAfterCreateError → onRecordAfterCreateError (no collection after-error hooks)
+
+Update:
+  onModelUpdate → onRecordUpdate / onCollectionUpdate
+    → onModelValidate → onRecordValidate / onCollectionValidate
+    → onModelUpdateExecute → onRecordUpdateExecute / (collection save write)
+    → onModelAfterUpdateSuccess → onRecordAfterUpdateSuccess / onCollectionAfterUpdateSuccess
+  error → onModelAfterUpdateError → onRecordAfterUpdateError
+
+Delete:
+  onModelDelete → onRecordDelete / onCollectionDelete
+    → onModelDeleteExecute → onRecordDeleteExecute / (collection delete)
+    → onModelAfterDeleteSuccess → onRecordAfterDeleteSuccess / onCollectionAfterDeleteSuccess
+  error → onModelAfterDeleteError → onRecordAfterDeleteError
+```
+
+Collection hooks keep their existing phase order: validation runs before the
+create/update hook (`onModelValidate`/`onCollectionValidate`, then
+`onModelCreate`/`onCollectionCreate`, then `onModelCreateExecute`/the save, then the
+after-success pair). Collection saves have no collection after-error hooks on `App`;
+the model after-error hook still fires on validation or delete failures.
+`saveRecord(..., validate = false)` and collection import saves skip validation (and
+`onModelValidate`) but fire the create/update/delete model hooks; record
+after-success/error model hooks follow the same outermost-transaction deferral as
+record hooks. **Known difference:** `saveSettings` persists `_params` directly and
+does not fire model hooks (only `onSettingsReload`).
+
+| Hook | Event | Fires |
+|---|---|---|
+| `onModelValidate` | `ModelEvent` | Before validation of a record/collection (when validation is enabled, and in `validateRecord`) |
+| `onModelCreate` | `ModelEvent` | Creating a record/collection, before `onRecordCreate`/`onCollectionCreate` |
+| `onModelCreateExecute` | `ModelEvent` | After validation, before `onRecordCreateExecute`/the collection write |
+| `onModelAfterCreateSuccess` | `ModelEvent` | After the create commits, before `onRecordAfterCreateSuccess`/`onCollectionAfterCreateSuccess` |
+| `onModelAfterCreateError` | `ModelErrorEvent` | On create failure or outer rollback, before `onRecordAfterCreateError` |
+| `onModelUpdate` | `ModelEvent` | Updating a record/collection, before `onRecordUpdate`/`onCollectionUpdate` |
+| `onModelUpdateExecute` | `ModelEvent` | After validation, before `onRecordUpdateExecute`/the collection write |
+| `onModelAfterUpdateSuccess` | `ModelEvent` | After the update commits, before `onRecordAfterUpdateSuccess`/`onCollectionAfterUpdateSuccess` |
+| `onModelAfterUpdateError` | `ModelErrorEvent` | On update failure or outer rollback, before `onRecordAfterUpdateError` |
+| `onModelDelete` | `ModelEvent` | Deleting a record/collection, before `onRecordDelete`/`onCollectionDelete` |
+| `onModelDeleteExecute` | `ModelEvent` | Before `onRecordDeleteExecute`/the collection delete |
+| `onModelAfterDeleteSuccess` | `ModelEvent` | After the delete commits, before `onRecordAfterDeleteSuccess`/`onCollectionAfterDeleteSuccess` |
+| `onModelAfterDeleteError` | `ModelErrorEvent` | On delete failure or outer rollback, before `onRecordAfterDeleteError` |
+
+### Backup hooks
+
+`BackupEvent` carries `app`, `name: string` and `exclude: seq[string]`. The busy
+guard (`@activeBackup`) runs before the hook, matching PocketBase. A handler may
+change `e.name` / `e.exclude` before calling `e.next()`; without `e.next()` the
+operation is skipped (returns normally). Handler exceptions propagate (`POST
+/api/backups` turns one into `400 "Failed to create backup."`; restore failures after
+its `204` are logged).
+
+| Hook | Event | Default `exclude` | `e.next()` / no `next()` |
+|---|---|---|---|
+| `onBackupCreate` | `BackupEvent` | `@["backups", ".pb_temp_to_delete", ".pb_notify", ".autocert_cache", "lost+found"]` | `next()` writes the zip using the current `e.name` (empty autogenerates `pb_backup_<app>_<UTC>.zip`) and skips `e.exclude` top-level entries. Also fired by the `__pbAutoBackup__` cron job via `createBackup`. Without `next()` no backup is written |
+| `onBackupRestore` | `BackupEvent` | `@["backups", ".pb_temp_to_delete", ".autocert_cache", "lost+found"]` | `next()` extracts and swaps `e.name` (must exist in the backups filesystem), moving data-dir entries except `e.exclude`, then terminates for restart. Without `next()` the restore is skipped |
+
+```nim
+app.onBackupCreate.bindFn(proc (e: BackupEvent) =
+  if e.name.len == 0:
+    e.name = "manual_upload.zip"
+  e.exclude.add "tmp_cache" # leave this data-dir entry out of the zip
+  e.next())
+
+app.onBackupRestore.bindFn(proc (e: BackupEvent) =
+  # keep the current storage dir across the restore
+  e.exclude.add "storage"
+  e.next())
+```
+
 ### Record model hooks
 
 All are tagged by `record.collection.id` and `record.collection.name` (`RecordEvent`,
-`RecordErrorEvent`, `RecordEnrichEvent`).
+`RecordErrorEvent`, `RecordEnrichEvent`). Each create/update/delete/validate phase is
+wrapped by its generic model hook (`onModelCreate` → `onRecordCreate`, etc.; see
+[Generic model hooks](#generic-model-hooks)).
 
 | Hook | Event | When it fires | `e.next()` / no `next()` |
 |---|---|---|---|
@@ -157,12 +272,14 @@ All tagged by `collection.id` and `collection.name`.
 | `onCollectionAfterDeleteSuccess` | `CollectionEvent` | After `deleteCollection` deleted the collection | `next()` runs later handlers (realtime client auth reset internally). No final action |
 
 There are no collection after-error hooks on `App`; `CollectionErrorEvent` exists in
-`types.nim` but no hook uses it. `deleteCollection` rejects system collections,
-collections referenced by relation fields, and deletions that would break view queries
-with a `ValueError` before the hooks; `importCollections` does not fire
-`onCollectionValidate` (it validates separately) and does not fire delete hooks for
-missing collections removed with `deleteMissing = true`, but does run create/update
-hooks while saving imported collections.
+`types.nim` but no hook uses it (the generic `onModelAfterCreateError` /
+`onModelAfterUpdateError` / `onModelAfterDeleteError` hooks still fire for collection
+failures). `deleteCollection` rejects system collections, collections referenced by
+relation fields, and deletions that would break view queries with a `ValueError`
+before the hooks; `importCollections` does not fire `onCollectionValidate` (it
+validates separately) and skips collection hooks for missing collections removed with
+`deleteMissing = true` (their model delete hooks still fire), but does run
+create/update hooks while saving imported collections.
 
 ### Mailer hooks
 
@@ -302,6 +419,43 @@ app.onTerminate.bindFn(proc (e: TerminateEvent) =
   e.next())
 
 app.runCli()
+```
+
+### Model hooks
+
+```nim
+import std/json
+import coronet
+
+let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-model"))
+
+# Generic model hook: runs for both records and collections; tag filters by
+# record collection id/name or "_collections" for collections.
+app.onModelCreate.tagged("posts").bindFn(proc (e: ModelEvent) =
+  if e.model.kind == mkRecord:
+    echo "creating ", e.model.record.id
+  e.next())
+
+app.onModelAfterCreateError.bindFn(proc (e: ModelErrorEvent) =
+  echo "create failed: ", e.error.msg
+  e.next())
+```
+
+### Backup hooks
+
+```nim
+import coronet
+
+let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-backup"))
+
+app.onBackupCreate.bindFn(proc (e: BackupEvent) =
+  if e.name.len == 0:
+    e.name = "manual.zip" # otherwise autogenerated after next()
+  e.next())
+
+app.onBackupRestore.bindFn(proc (e: BackupEvent) =
+  echo "restoring ", e.name, " (excluded: ", e.exclude, ")"
+  e.next())
 ```
 
 ### Record model

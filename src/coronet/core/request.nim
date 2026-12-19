@@ -1,6 +1,6 @@
 ## RequestEvent helpers: response writers, body parsing, request info.
 
-import std/[json, strutils, uri, httpcore]
+import std/[json, strutils, uri, httpcore, tables]
 {.push warning[Deprecated]: off.}
 import std/xmlparser
 import std/xmltree
@@ -97,8 +97,11 @@ proc hasQueryParam*(e: RequestEvent, name: string): bool =
     if k == name: return true
 
 proc header*(e: RequestEvent, name: string): string =
+  ## The request header value. The HTTP parser splits header lines on commas
+  ## (`Accept-Language: en, de` arrives as two values), so the values are
+  ## joined back with ", " to give the whole line, like Go's `Header.Get`.
   if e.request.headers.isNil: return ""
-  e.request.headers.getOrDefault(name).toString
+  seq[string](e.request.headers.getOrDefault(name)).join(", ")
 
 proc contentType*(e: RequestEvent): string =
   e.header("Content-Type").split(';')[0].strip.toLowerAscii
@@ -269,9 +272,10 @@ proc requestInfo*(e: RequestEvent): RequestInfo =
   for (k, v) in e.request.query:
     if not info.query.hasKey(k): info.query[k] = %v
   if not e.request.headers.isNil:
-    for k, v in e.request.headers:
+    for k, v in e.request.headers.table:
+      # comma-split values joined back into the whole header line
       let nk = normalizeHeaderKey(k)
-      if not info.headers.hasKey(nk): info.headers[nk] = %v
+      if not info.headers.hasKey(nk): info.headers[nk] = %v.join(", ")
   try:
     let b = e.body
     for k, v in b: info.body[k] = v

@@ -27,8 +27,10 @@ Global notes:
   stored. Loading fails with
   `invalid settings db data or missing encryption key "<env>"` if stored data
   cannot be parsed and no encryption key is available.
-- There are no `onModel*` hooks in Coronet; only the settings request hooks and
-  `onSettingsReload` described below.
+- Generic `onModel*` hooks exist and wrap record/collection hooks, but settings saves
+  do not fire them: `saveSettings` persists `_params` directly, firing only the
+  settings request hooks and `onSettingsReload` described below (known difference from
+  PocketBase, which saves settings through its model layer).
 - Responses include the Coronet-only top-level key `llms` (default
   `{"enabled": true}`, ignored by the e2e harness); see
   [`llms`](#llms-coronet-extension).
@@ -531,7 +533,8 @@ const emailOk = await pb.settings.testEmail('users', 'test@example.com', 'verifi
 ## Not implemented
 
 - No `onModelUpdate` / `onModelValidate` / `onModelAfterUpdateSuccess` hooks
-  are fired for settings saves (Coronet has no Model-level hooks).
+  are fired for settings saves (known difference: `saveSettings` persists `_params`
+  directly instead of through model hooks).
 
 ## See also
 

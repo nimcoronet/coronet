@@ -19,9 +19,7 @@ Additive features with no PocketBase counterpart:
 | Gap | Details |
 |---|---|
 | **JS hooks VM (`jsvm` / `pb_hooks`) not implemented** | No JavaScript runtime or `pb_hooks` loading; use Nim `App` hooks and `app.cron`. `docs/DECISIONS.md` leaves jsvm undecided. |
-| **No generic `OnModel*` hooks** | Only `onRecord*`, `onCollection*` and other typed hook events exist; Nim has no generic `Model`. See [Hook system](hook-system.md). |
 | **Partly verified against real external services** | S3 storage and S3 backups passed the opt-in `tests/test_real_s3.nim` against a real Cloudflare R2 bucket (not run in CI). OAuth2 has all 32 providers but tests mock `oauth2FetchToken`/`oauth2FetchUser` (no live provider was tried). SMTP mail flows run in the e2e harness against Mailpit, not a real relay. |
-| **No backup hooks** | No `onBackupCreate` / `onBackupRestore`; backup endpoints fire only request logging (and `onTerminate` on a restore restart). |
 
 ## Accepted and known divergences
 
@@ -35,6 +33,7 @@ Additive features with no PocketBase counterpart:
 | **Password fields are never filterable by non-superusers (deliberate divergence)** | PocketBase lets anyone the list rule allows filter or sort on a non-hidden custom `password` field (e.g. `pin~'$2a$10$a%'`), which leaks the bcrypt hash character by character. Coronet treats every password field as hidden for client `filter`/`sort`, including relation paths (`lock.pin`): non-superusers get `400`. API rules may still reference password fields, and superusers are unaffected. Realtime subscription filters follow the same rule (hidden and password fields only for superusers). (`core/resolver.nim` `isNonFilterable`, `apis/realtime.nim`) |
 | **Batch sub-requests/middleware and timeout** | Sub-requests are dispatched through the router with a fresh `RequestEvent` sharing parent auth (per-request `Authorization` ignored, like PocketBase), so unlike Go PocketBase they also re-run router middlewares. Because the server is single-threaded, `batch.timeout` is checked around each sub-request (before/after), rolling back on timeout. (`apis/batch.nim`) |
 | **Backup restore/auto-backup details** | Restore writes `204`, then runs `restoreBackup` synchronously inline (PocketBase delays a goroutine); the CLI waits 500 ms and `execv`s itself on restart. Zips are written with stored entries but stored and deflated entries are both readable (pure-Nim RFC 1951 inflate). Auto-backup failures only log `[Backup cron] ...` (no superuser alert email). (`apis/backups.nim`, `core/app.nim`, `tools/zip.nim`, `tools/inflate.nim`) |
+| **Settings saves fire no model hooks** | PocketBase saves settings through its model layer, firing `OnModelValidate`/`OnModelUpdate`/`OnModelUpdateExecute`/`OnModelAfterUpdateSuccess` for `_params`; Coronet's `saveSettings` writes `_params` directly and only fires `onSettingsReload` (plus settings request hooks). |
 
 ## Differential e2e harness notes
 
