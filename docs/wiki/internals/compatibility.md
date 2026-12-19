@@ -20,7 +20,7 @@ Additive features with no PocketBase counterpart:
 |---|---|
 | **JS hooks VM (`jsvm` / `pb_hooks`) not implemented** | No JavaScript runtime or `pb_hooks` loading; use Nim `App` hooks and `app.cron`. `docs/DECISIONS.md` leaves jsvm undecided. |
 | **No generic `OnModel*` hooks** | Only `onRecord*`, `onCollection*` and other typed hook events exist; Nim has no generic `Model`. See [Hook system](hook-system.md). |
-| **Not verified against real external services** | S3 is tested only against the in-process fake S3 (`tests/fakes3.nim`), not a real AWS/MinIO bucket; OAuth2 has all 32 providers but tests mock `oauth2FetchToken`/`oauth2FetchUser` (no live provider); SMTP is tested against an in-process fake SMTP server (`tests/test_mailer.nim`), not a real relay. |
+| **Partly verified against real external services** | S3 storage and S3 backups passed the opt-in `tests/test_real_s3.nim` against a real Cloudflare R2 bucket (not run in CI). OAuth2 has all 32 providers but tests mock `oauth2FetchToken`/`oauth2FetchUser` (no live provider was tried). SMTP mail flows run in the e2e harness against Mailpit, not a real relay. |
 | **No backup hooks** | No `onBackupCreate` / `onBackupRestore`; backup endpoints fire only request logging (and `onTerminate` on a restore restart). |
 
 ## Accepted and known divergences
@@ -40,7 +40,7 @@ Additive features with no PocketBase counterpart:
 
 - Runs each scenario against reference PocketBase and Coronet, normalizing tokens/dates/file names/ids/client ids/`execTime`; placeholders are described in [Testing](testing.md#normalization-diff-and-exit-codes). Settings comparisons strip the Coronet-only `llms` key.
 - Two accepted differential failures: `logs_list_filter` (on `data.details`) and `files_thumb_and_url` (on hashed thumbnail bytes). `--self` runs reference against a second reference and must report zero diffs/errors.
-- Normal differential mode exits **0** even with DIFF/ERROR; only fatal harness errors exit 1. Use `--self` for the strict exit-code check or inspect the report.
+- The harness exits non-zero on any DIFF/ERROR that is not listed in `tests/e2e/accepted-diffs.json`, so CI fails on new divergences. `--self` compares the reference against itself and must report zero diffs/errors.
 - The harness needs external `tmp/pocketbase-ref` (not committed) and defaults to `tmp/coronet-dev` (`E2E_NB_BIN` overrides).
 
 ## Admin UI differences and unimplemented UI pieces
@@ -49,15 +49,12 @@ The dashboard is a re-implementation of PocketBase's UI:
 
 | Difference | Details |
 |---|---|
-| **No API preview modal** | `docs/UI-SPEC.md` lists `apiPreview/` as nice-to-have; absent from `ui/src`. |
-| **No auth-providers tab/unlink UI** | Record editor has no tabs or `_externalAuths` management UI (`ui/src/pages/collections/RecordEditor.jsx`). |
-| **Impersonation SDK tabs** | Only a JS SDK snippet (`RecordImpersonateModal.jsx`), no Dart tab. |
 | **Dev proxy default** | `UI-SPEC.md` mentions port `8091`; `ui/vite.config.js` proxies `/api` to `http://127.0.0.1:8090`, and `pb.js` uses `VITE_BACKEND_URL || '../'`. |
 | **Storage keys** | UI uses `nbColorScheme`, `pbLastActiveCollection`, `pbPinnedCollections`, `pbColumns_<collectionId>`, `pbRecordsSearchHistory_<collectionId>`, `draft_<collectionId>_<recordId>`, `pbLogSuperuserRequests`, `pbLastTestEmail`, `pbSQLConsoleHistory` and SDK `pocketbase_auth`; not `pbSettings` or PocketBase's auth key. |
 
 ## Documentation inconsistencies found
 
-- `docs/UI-SPEC.md` describes components absent from `ui/src` (API preview, auth-provider tab, `VITE_BACKEND_URL` port example).
+- `docs/UI-SPEC.md` mentions a `VITE_BACKEND_URL` port example (`8091`) that differs from `ui/vite.config.js` (`8090`).
 
 ## See also
 
