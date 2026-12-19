@@ -14,7 +14,7 @@ import tools/typegen
 import tenants
 import tenants_control
 
-const CoronetVersion* = "0.1.1"
+const CoronetVersion* = "0.2.0"
 const NimbaseVersion* {.deprecated: "use CoronetVersion".} = CoronetVersion
 
 proc usage(): string = """Coronet v""" & CoronetVersion & """ - PocketBase compatible backend in a single binary

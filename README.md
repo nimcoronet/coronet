@@ -3,7 +3,11 @@
 [![CI](https://github.com/nimcoronet/coronet/actions/workflows/ci.yml/badge.svg)](https://github.com/nimcoronet/coronet/actions/workflows/ci.yml)
 
 A backend in a single file, written in Nim and compatible with [PocketBase](https://pocketbase.io)'s
-REST and realtime API: the official `pocketbase` JS SDK works with it unchanged.
+REST and realtime API: the official `pocketbase` JS and Dart SDKs work with it unchanged.
+
+- **Docs:** https://nimcoronet.github.io/coronet/
+- **Kotlin/Android SDK:** [nimcoronet/kotlin-sdk](https://github.com/nimcoronet/kotlin-sdk)
+  ([docs](https://nimcoronet.github.io/kotlin-sdk/)), works with both Coronet and PocketBase
 
 - **SQLite** built into the binary (amalgamation vendored, no system library needed)
 - **Collections** (base, auth, view) with 14 field types, API rules, indexes, and the PocketBase filter language
@@ -62,10 +66,10 @@ repository, choosing one of:
 - **Nimble from the git URL.** In your `.nimble` file:
 
   ```nim
-  requires "https://github.com/nimcoronet/coronet#v0.1.1"
+  requires "https://github.com/nimcoronet/coronet#v0.2.0"
   ```
 
-  or install it once with `nimble install "https://github.com/nimcoronet/coronet@#v0.1.1"`.
+  or install it once with `nimble install "https://github.com/nimcoronet/coronet@#v0.2.0"`.
 - **[Atlas](https://github.com/nim-lang/atlas)**: `atlas use https://github.com/nimcoronet/coronet`
   clones the repository into your workspace and puts its `src/` on the path.
 - **Git submodule**: `git submodule add https://github.com/nimcoronet/coronet deps/coronet`, then

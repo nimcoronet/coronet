@@ -1,10 +1,14 @@
 # Calling Coronet / PocketBase from Kotlin (no SDK)
 
+!!! tip "Prefer the Coronet Kotlin SDK"
+    For Kotlin/JVM and Android apps, use the **[Coronet Kotlin SDK](https://github.com/nimcoronet/kotlin-sdk)** (`com.github.nimcoronet:kotlin-sdk` on
+    JitPack; docs: [https://nimcoronet.github.io/kotlin-sdk/](https://nimcoronet.github.io/kotlin-sdk/)). It covers records, auth (including anonymous auth), realtime, files, batch and
+    the admin APIs, and is tested against both Coronet and PocketBase. This page describes calling the REST API
+    directly without any library.
+
 There is no official PocketBase Kotlin SDK, but the REST API is plain JSON over HTTP, so a Kotlin or Android app can call Coronet (or PocketBase) directly with the JDK's `java.net.http.HttpClient` and a small JSON parser (or any JSON library your app already uses). No special client library is required: the same requests work against both servers.
 
 A complete, dependency-free working reference is [`tests/kotlin/CoronetSmoke.kt`](https://github.com/nimcoronet/coronet/blob/main/tests/kotlin/CoronetSmoke.kt). It uses only `java.net.http.HttpClient` plus a tiny hand-written JSON parser/serializer, and exercises superuser auth, collection/user/record CRUD, filters and pagination, multipart file uploads, protected file tokens, realtime SSE, batch requests and (on Coronet) anonymous auth. Run it with `tests/kotlin/run.sh` (it builds Coronet and starts both servers on free ports); see [Testing](../internals/testing.md#kotlin-client-smoke-test).
-
-> Community Kotlin/Android PocketBase SDKs exist (for example KMP PocketBase clients), but they are not tested against Coronet here. The API is wire-compatible with PocketBase, so they may work, but the direct-HTTP approach below is the supported, verified path.
 
 ## Base URL and JSON
 

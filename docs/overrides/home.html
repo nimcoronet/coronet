@@ -84,7 +84,7 @@ Coronet server started at http://127.0.0.1:8090
           <a class="coronet-home__card" href="{{ 'wiki/internals/compatibility/' | url }}">
             <span class="coronet-home__card-kicker">SDKs</span>
             <h3>PocketBase SDK compatible</h3>
-            <p>The official JS SDK works unchanged; the same REST and realtime API is plain HTTP for Dart, Kotlin and any other client.</p>
+            <p>The official JS SDK works unchanged; the official Dart SDK and the <a href="https://nimcoronet.github.io/kotlin-sdk/">Coronet Kotlin SDK</a> are tested against it too.</p>
             <span class="coronet-home__card-link">Compatibility notes &rarr;</span>
           </a>
         </li>
@@ -198,11 +198,13 @@ app.runCli()</code></pre></div>
     <section class="coronet-home__compat" aria-label="PocketBase compatibility">
       <p>
         <strong>Tested against PocketBase v0.43.1.</strong>
-        115 differential scenarios with the official JS SDK, plus a dependency-free Kotlin HTTP client.
-        The PocketBase Dart SDK uses the same REST and realtime API.
+        115 differential scenarios with the official JS SDK, plus smoke tests with the official Dart SDK,
+        the Coronet Kotlin SDK and a dependency-free Kotlin HTTP client, against PocketBase and Coronet.
       </p>
       <p class="coronet-home__compat-links">
         <a href="{{ 'wiki/internals/testing/' | url }}">How it is tested</a>
+        <span aria-hidden="true">&middot;</span>
+        <a href="https://nimcoronet.github.io/kotlin-sdk/">Kotlin SDK</a>
         <span aria-hidden="true">&middot;</span>
         <a href="{{ 'wiki/getting-started/kotlin-client/' | url }}">Kotlin without an SDK</a>
         <span aria-hidden="true">&middot;</span>
