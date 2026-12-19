@@ -65,7 +65,11 @@ Location: `tests/e2e/`. It is a separate Node.js ES-module package (`tests/e2e/p
 node tests/e2e/run.mjs                # differential: reference PocketBase vs Coronet
 node tests/e2e/run.mjs --self         # self-check: reference vs second reference
 node tests/e2e/run.mjs --only=files   # only scenarios whose name or filename contains "files"
+E2E_TENANT_MODE=prefix node tests/e2e/run.mjs      # Coronet serves one tenant under /t/e2e
+E2E_TENANT_MODE=subdomain node tests/e2e/run.mjs   # Coronet serves one tenant at e2e.localhost
 ```
+
+See [Multi-tenant modes](#multi-tenant-modes-e2e_tenant_mode) for the last two.
 
 ### Prerequisites and environment variables
 
@@ -78,6 +82,9 @@ node tests/e2e/run.mjs --only=files   # only scenarios whose name or filename co
 | `--only=<substring>` | none | Runs only scenario modules where `mod.name.includes(substring)` or the scenario filename includes the substring. Only the first `--only=` argument is considered. If none match: `No scenarios found` (throws, exit 1). |
 | `E2E_SLOT` | empty | Suffix `_<slot>` appended to `tmp/e2e_ref`, `tmp/e2e_nb`, `tmp/e2e_ref2`, their migrations dirs, and `tmp/e2e_report<suffix>.txt`, for isolating concurrent runs. It does not change ports; combine with distinct `E2E_PORT_BASE`. Server log files (`tmp/e2e_ref.log`, `tmp/e2e_nb.log`, `tmp/e2e_ref2.log`) do not include the slot suffix. |
 | `E2E_PORT_BASE` | `8191` | Base port: reference = base, Coronet (or second reference) = base + 1, self second reference = base + 2. |
+| `E2E_TENANT_MODE` | empty | Empty = today's behaviour exactly (Coronet side is single-tenant `coronet serve`). `prefix` or `subdomain` runs the Coronet side as `coronet tenants serve` serving one tenant; see [Multi-tenant modes](#multi-tenant-modes-e2e_tenant_mode). Rejected (exit 1) with `--self` or any other value. |
+| `E2E_TENANT_SLUG` | `e2e` | Slug of the tenant under test (`coronet tenants create <slug>`, path prefix `/t/<slug>`, host `<slug>.<domain>`). |
+| `E2E_TENANT_DOMAIN` | `localhost` | Base domain for `subdomain` mode (`<slug>.<domain>` must resolve to loopback without touching system config). |
 | `E2E_MAILPIT_BIN` | `tmp/tools/mailpit` | Mailpit binary spawned by the harness (SMTP + HTTP API on free ports, fresh DB under `tmp/e2e_mailpit<suffix>.db`, log `tmp/e2e_mailpit<suffix>.log`). Download the linux amd64 release binary there (not committed). Missing binary and no external service → mail scenarios are skipped. |
 | `E2E_MAILPIT_SMTP` | — | Existing Mailpit SMTP address (`host:port`, e.g. `127.0.0.1:1025` or `mailpit:1025`); use together with `E2E_MAILPIT_API` instead of spawning the binary (CI service container). |
 | `E2E_MAILPIT_API` | — | Existing Mailpit HTTP API base URL (`http://host:port` or `host:port`); must be set with `E2E_MAILPIT_SMTP`. |
@@ -109,6 +116,44 @@ For each of the two servers (in differential mode: reference and Coronet; in sel
    - Reference: `serve --http 127.0.0.1:<port> --dir <dir> --migrationsDir <migrationsDir>`.
 4. Waits up to 30 seconds for `GET /api/health` to return HTTP ok with JSON `code === 200` (polls every 100 ms; checks whether the process exited early and includes the log tail on failure).
 5. On shutdown (normal end, SIGINT/SIGTERM, uncaught exception/rejection, or process exit) sends SIGTERM to all live children, waits up to 2.5 seconds, then SIGKILLs any survivors. The test superuser credentials are constants `admin@example.com` / `1234567890`.
+
+### Multi-tenant modes (E2E_TENANT_MODE)
+
+`E2E_TENANT_MODE` proves the [multi-tenancy](../concepts/multi-tenancy.md) promise that each tenant
+looks exactly like a standalone PocketBase to the SDK. The reference side stays a plain PocketBase;
+only the Coronet side changes:
+
+| Mode | Coronet side | SDK / raw URL base |
+|---|---|---|
+| unset | `serve --http=... --dir=tmp/e2e_nb` | `http://127.0.0.1:<port>` (unchanged behaviour) |
+| `prefix` | `tenants serve --mode=prefix --root=tmp/e2e_nb --domain=<E2E_TENANT_DOMAIN> --http=...` | `http://127.0.0.1:<port>/t/<slug>` |
+| `subdomain` | `tenants serve --mode=subdomain --root=tmp/e2e_nb --domain=<E2E_TENANT_DOMAIN> --http=...` | `http://<slug>.<E2E_TENANT_DOMAIN>:<port>` |
+
+The tenant is provisioned first with `tenants create <slug> --root=tmp/e2e_nb --superuser=admin@example.com
+--password=1234567890` (the multi-tenant equivalent of the single-tenant `superuser upsert --dir=...`;
+both create the same superuser before serving). `tmp/e2e_nb` is then the *tenants root* and the
+tenant's data dir is `tmp/e2e_nb/<slug>/`. Everything hand-built goes through the tenant base URL:
+`ctx.baseUrl` is the tenant URL, so file URLs, `fetchResult`, raw `fetch` calls and the realtime
+EventSource all hit `/t/<slug>/api/...` or the tenant host, and the health probe targets
+`<tenant base>/api/health`. Mail settings are PATCHed through the tenant's own `/api/settings`.
+
+Subdomain mode needs `<slug>.<domain>` to resolve to loopback *without touching system config*:
+`localhost` works (verified with `node -e "require('dns').lookup('e2e.localhost', console.log)"` and
+`getent ahosts e2e.localhost` — glibc/systemd honour RFC 6761 for `.localhost`, Node's fetch
+happy-eyeballs falls through to 127.0.0.1 where the server listens, and the `Host` header that
+selects the tenant comes from the URL). The harness checks the resolution at startup and fails with
+a clear error otherwise. A "custom fetch that rewrites the host to 127.0.0.1 and sets `Host`" is
+deliberately not used: Node's undici fetch treats `Host` as a forbidden header name and drops a
+caller-set value, so that fallback would need a node:http-based fetch.
+
+Expected result in all three modes is identical (`113 passed, 2 accepted, 0 diff, 0 error`); any
+scenario that differs in the tenant modes is a tenant-routing or URL-building bug. Makefile:
+
+```sh
+make e2e                    # single-tenant (builds tmp/coronet-dev or E2E_NB_BIN)
+make e2e-tenants-prefix     # same build step, tmp/coronet-mte, E2E_TENANT_MODE=prefix
+make e2e-tenants-subdomain  # same build step, tmp/coronet-mte, E2E_TENANT_MODE=subdomain
+```
 
 ### Mailpit capture and mail-driven scenarios
 

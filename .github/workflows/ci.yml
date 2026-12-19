@@ -100,6 +100,22 @@ jobs:
           E2E_MAILPIT_SMTP: localhost:1025
           E2E_MAILPIT_API: http://localhost:8025
         run: node run.mjs
+      - name: Run differential e2e, multi-tenant prefix mode (/t/e2e)
+        working-directory: tests/e2e
+        env:
+          E2E_TENANT_MODE: prefix
+          E2E_REF_BIN: ${{ github.workspace }}/tmp/pocketbase-ref
+          E2E_MAILPIT_SMTP: localhost:1025
+          E2E_MAILPIT_API: http://localhost:8025
+        run: node run.mjs
+      - name: Run differential e2e, multi-tenant subdomain mode (e2e.localhost)
+        working-directory: tests/e2e
+        env:
+          E2E_TENANT_MODE: subdomain
+          E2E_REF_BIN: ${{ github.workspace }}/tmp/pocketbase-ref
+          E2E_MAILPIT_SMTP: localhost:1025
+          E2E_MAILPIT_API: http://localhost:8025
+        run: node run.mjs
       - name: Upload e2e report on failure
         if: failure()
         uses: actions/upload-artifact@v4

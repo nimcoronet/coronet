@@ -98,6 +98,32 @@ e2e: ## Differential JS SDK harness vs reference PocketBase (builds tmp/coronet-
 	$(NIM) c -d:release --opt:speed $(NIMFLAGS) --hints:off --warnings:off --nimcache:tmp/nc/makefile/e2e -o:$(E2E_NB_BIN) src/coronet_main.nim
 	E2E_NB_BIN=$(E2E_NB_BIN) node tests/e2e/run.mjs
 
+# The two multi-tenant differential runs: identical to the e2e recipe (same
+# build line, same reference side) except that the Coronet side is built into
+# tmp/coronet-mte and run.mjs starts it as `coronet tenants serve` serving one
+# tenant (E2E_TENANT_MODE; see tests/e2e/run.mjs).
+e2e-tenants-prefix: ## Differential e2e with Coronet in multi-tenant prefix mode (/t/e2e)
+	@$(call need,$(NIM),install Nim 2.4+ then run 'nimble install -d')
+	@$(call need,node,install Node.js 18+)
+	@if [ ! -x tmp/pocketbase-ref ] && [ -z "$$E2E_REF_BIN" ]; then \
+		echo "make: tmp/pocketbase-ref is missing - building it with scripts/build-pocketbase-ref.sh (needs Go and network access)"; \
+		bash scripts/build-pocketbase-ref.sh || exit 1; \
+	fi
+	@test -d tests/e2e/node_modules/pocketbase || { echo "make: tests/e2e/node_modules is missing - run (cd tests/e2e && npm ci) first" >&2; exit 1; }
+	$(NIM) c -d:release --opt:speed $(NIMFLAGS) --hints:off --warnings:off --nimcache:tmp/nc/makefile/e2e-tenants-prefix -o:tmp/coronet-mte src/coronet_main.nim
+	E2E_NB_BIN=tmp/coronet-mte E2E_TENANT_MODE=prefix node tests/e2e/run.mjs
+
+e2e-tenants-subdomain: ## Differential e2e with Coronet in multi-tenant subdomain mode (e2e.localhost)
+	@$(call need,$(NIM),install Nim 2.4+ then run 'nimble install -d')
+	@$(call need,node,install Node.js 18+)
+	@if [ ! -x tmp/pocketbase-ref ] && [ -z "$$E2E_REF_BIN" ]; then \
+		echo "make: tmp/pocketbase-ref is missing - building it with scripts/build-pocketbase-ref.sh (needs Go and network access)"; \
+		bash scripts/build-pocketbase-ref.sh || exit 1; \
+	fi
+	@test -d tests/e2e/node_modules/pocketbase || { echo "make: tests/e2e/node_modules is missing - run (cd tests/e2e && npm ci) first" >&2; exit 1; }
+	$(NIM) c -d:release --opt:speed $(NIMFLAGS) --hints:off --warnings:off --nimcache:tmp/nc/makefile/e2e-tenants-subdomain -o:tmp/coronet-mte src/coronet_main.nim
+	E2E_NB_BIN=tmp/coronet-mte E2E_TENANT_MODE=subdomain node tests/e2e/run.mjs
+
 test-dart: ## Dart SDK smoke test (tests/dart/run.sh; needs dart + reference binary)
 	bash tests/dart/run.sh
 
@@ -124,4 +150,4 @@ check: ## nim check the library and the binary entry point
 clean: ## Remove ./coronet dist/ tmp/nc tmp/testbin tmp/run_all_bin site/
 	rm -rf coronet dist tmp/nc tmp/testbin tmp/run_all_bin site
 
-.PHONY: help build release dist dev dev-tenants ui ui-dev test test-one e2e test-dart test-kotlin test-all docs docs-serve check clean
+.PHONY: help build release dist dev dev-tenants ui ui-dev test test-one e2e e2e-tenants-prefix e2e-tenants-subdomain test-dart test-kotlin test-all docs docs-serve check clean

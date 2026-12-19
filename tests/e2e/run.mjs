@@ -5,12 +5,20 @@
  * Usage:
  *   node tests/e2e/run.mjs          # reference (8191) vs Coronet (8192)
  *   node tests/e2e/run.mjs --self   # reference (8191) vs reference (8193)
+ *   E2E_TENANT_MODE=prefix node tests/e2e/run.mjs        # Coronet serves one tenant under /t/e2e
+ *   E2E_TENANT_MODE=subdomain node tests/e2e/run.mjs     # Coronet serves one tenant at e2e.localhost
+ *
+ * With E2E_TENANT_MODE the Coronet side runs as a multi-tenant host
+ * (`coronet tenants serve`) serving the single tenant TENANT_SLUG, and the SDK
+ * base URL points at that tenant. The reference side stays a plain PocketBase:
+ * the point is that a tenant must look exactly like a standalone server.
  */
 
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import PocketBase, { BaseAuthStore, ClientResponseError } from 'pocketbase';
 import { createMailHelper } from './lib/mail.mjs';
@@ -38,6 +46,21 @@ const SLOT = process.env.E2E_SLOT || '';
 const SLOT_SUFFIX = SLOT ? '_' + SLOT : '';
 const PORT_BASE = Number(process.env.E2E_PORT_BASE || 8191);
 const NB_BIN = process.env.E2E_NB_BIN ? path.resolve(process.env.E2E_NB_BIN) : path.join(ROOT, 'tmp/coronet-dev');
+// E2E_TENANT_MODE runs the Coronet side as a multi-tenant host serving one
+// tenant (TENANT_SLUG) instead of `coronet serve`:
+//   ''           today's behaviour exactly (single-tenant `coronet serve`)
+//   'prefix'     `coronet tenants serve --mode=prefix`, SDK base URL
+//                http://127.0.0.1:<port>/t/<slug>
+//   'subdomain'  `coronet tenants serve --mode=subdomain --domain=<E2E_TENANT_DOMAIN>`,
+//                SDK base URL http://<slug>.<domain>:<port>
+// The reference side is always a plain PocketBase. The tenant is provisioned
+// with `coronet tenants create <slug> --root=<dir> --superuser=... --password=...`
+// before serving (the multi-tenant equivalent of `superuser upsert --dir=...`,
+// which the single-tenant path uses), and everything hand-built (file URLs,
+// realtime, raw fetches) goes through the tenant base URL below.
+const TENANT_MODE = (process.env.E2E_TENANT_MODE || '').trim();
+const TENANT_SLUG = process.env.E2E_TENANT_SLUG || 'e2e';
+const TENANT_DOMAIN = process.env.E2E_TENANT_DOMAIN || 'localhost';
 const REF_DIR = path.join(ROOT, 'tmp/e2e_ref' + SLOT_SUFFIX);
 const NB_DIR = path.join(ROOT, 'tmp/e2e_nb' + SLOT_SUFFIX);
 const REF2_DIR = path.join(ROOT, 'tmp/e2e_ref2' + SLOT_SUFFIX);
@@ -683,21 +706,108 @@ function runUpsert(bin, dir, isCoronet) {
   }
 }
 
-function startServer(label, bin, isCoronet, port, dir, migrationsDir) {
-  const logPath = path.join(ROOT, `tmp/e2e_${label}.log`);
+// Provisioning for the Coronet side: the tenant variant of runUpsert above
+// (`tenants create` bootstraps <root>/<slug>/ and creates the superuser in it,
+// exactly like `superuser upsert --dir=<dir>` does for the single-tenant path).
+function runTenantCreate(bin, root, slug) {
+  const args = [
+    'tenants',
+    'create',
+    slug,
+    `--root=${root}`,
+    `--superuser=${SUPERUSER_EMAIL}`,
+    `--password=${SUPERUSER_PASSWORD}`,
+  ];
+  const res = spawnSync(bin, args, { cwd: ROOT, encoding: 'utf8' });
+  if (res.status !== 0) {
+    throw new Error(
+      `tenants create failed for ${bin}: exit=${res.status}\nstdout: ${res.stdout}\nstderr: ${res.stderr}`,
+    );
+  }
+  if (!/superuser created/.test(res.stdout)) {
+    throw new Error(
+      `tenants create did not report "superuser created" for ${bin}:\n${res.stdout}\n${res.stderr}`,
+    );
+  }
+}
+
+// Subdomain mode needs <slug>.<domain> to resolve to loopback without touching
+// system config. `*.localhost` does on this box (verified:
+// `node -e "require('dns').lookup('e2e.localhost', console.log)"` and
+// `getent ahosts e2e.localhost` both answer with loopback addresses - glibc /
+// systemd nss honour RFC 6761 for .localhost). Node's fetch then happy-eyeballs
+// to 127.0.0.1, where the servers listen, and sends the Host header
+// (`e2e.localhost:<port>`) that the tenant resolver matches on, all derived
+// from the URL - no rewriting needed.
+// NOTE: the "custom fetch that rewrites the host to 127.0.0.1 and sets Host"
+// fallback is deliberately NOT implemented: Node's undici fetch treats `Host`
+// as a forbidden header name and silently drops a caller-set value, so that
+// fallback would need a node:http-based fetch implementation. If a system ever
+// fails this check, pick such a domain / hosts entry instead.
+async function assertTenantHostResolves() {
+  const host = `${TENANT_SLUG}.${TENANT_DOMAIN}`;
+  let addrs;
+  try {
+    addrs = await dnsLookup(host, { all: true });
+  } catch (err) {
+    throw new Error(
+      `E2E_TENANT_MODE=subdomain: "${host}" does not resolve (${err.code || err.message}). ` +
+        `Use an E2E_TENANT_DOMAIN whose <slug>.<domain> resolves to loopback (e.g. "localhost").`,
+    );
+  }
+  const loopback = addrs.filter((a) => a.address === '127.0.0.1' || a.address === '::1');
+  if (!loopback.length) {
+    throw new Error(
+      `E2E_TENANT_MODE=subdomain: "${host}" resolves to ` +
+        `${addrs.map((a) => a.address).join(', ')} but not to loopback. ` +
+        `Use an E2E_TENANT_DOMAIN whose <slug>.<domain> resolves to loopback (e.g. "localhost").`,
+    );
+  }
+}
+
+function serverArgs(spec) {
+  if (!spec.isCoronet) {
+    return [
+      'serve',
+      '--http',
+      `127.0.0.1:${spec.port}`,
+      '--dir',
+      spec.dir,
+      '--migrationsDir',
+      spec.migrationsDir,
+    ];
+  }
+  if (TENANT_MODE) {
+    return [
+      'tenants',
+      'serve',
+      `--mode=${TENANT_MODE}`,
+      `--root=${spec.dir}`,
+      `--domain=${TENANT_DOMAIN}`,
+      `--http=127.0.0.1:${spec.port}`,
+    ];
+  }
+  return ['serve', `--http=127.0.0.1:${spec.port}`, `--dir=${spec.dir}`];
+}
+
+// The public base URL for a server: for the tenant side this is the *tenant*
+// URL, so every hand-built URL (file URLs, realtime, raw fetches, health) and
+// every SDK client derived from it goes through the tenant.
+function serverBaseUrl(spec) {
+  if (spec.isCoronet && TENANT_MODE === 'prefix') {
+    return `http://127.0.0.1:${spec.port}/t/${TENANT_SLUG}`;
+  }
+  if (spec.isCoronet && TENANT_MODE === 'subdomain') {
+    return `http://${TENANT_SLUG}.${TENANT_DOMAIN}:${spec.port}`;
+  }
+  return `http://127.0.0.1:${spec.port}`;
+}
+
+function startServer(spec) {
+  const logPath = path.join(ROOT, `tmp/e2e_${spec.label}.log`);
   const logFd = fs.openSync(logPath, 'w');
-  const args = isCoronet
-    ? ['serve', `--http=127.0.0.1:${port}`, `--dir=${dir}`]
-    : [
-        'serve',
-        '--http',
-        `127.0.0.1:${port}`,
-        '--dir',
-        dir,
-        '--migrationsDir',
-        migrationsDir,
-      ];
-  const child = spawn(bin, args, {
+  const args = serverArgs(spec);
+  const child = spawn(spec.bin, args, {
     cwd: ROOT,
     stdio: ['ignore', logFd, logFd],
     env: { ...process.env },
@@ -711,11 +821,11 @@ function startServer(label, bin, isCoronet, port, dir, migrationsDir) {
     }
   });
   return {
-    label,
-    binary: bin,
-    port,
-    dir,
-    url: `http://127.0.0.1:${port}`,
+    label: spec.label,
+    binary: spec.bin,
+    port: spec.port,
+    dir: spec.dir,
+    url: serverBaseUrl(spec),
     logPath,
     child,
   };
@@ -876,6 +986,17 @@ async function runOneSide(scenario, server, mail) {
 
 async function main() {
   const startedAt = Date.now();
+  if (TENANT_MODE && !['prefix', 'subdomain'].includes(TENANT_MODE)) {
+    throw new Error(
+      `E2E_TENANT_MODE must be empty, "prefix" or "subdomain" (got "${TENANT_MODE}")`,
+    );
+  }
+  if (TENANT_MODE && SELF) {
+    throw new Error('E2E_TENANT_MODE has no meaning with --self (no Coronet side); unset one of them');
+  }
+  if (TENANT_MODE === 'subdomain') {
+    await assertTenantHostResolves();
+  }
   const acceptedDiffs = loadAcceptedDiffs();
   const refServerSpec = {
     label: 'ref',
@@ -913,26 +1034,13 @@ async function main() {
   if (!SELF && !fs.existsSync(NB_BIN)) throw new Error(`Missing Coronet binary: ${NB_BIN}`);
 
   runUpsert(refServerSpec.bin, refServerSpec.dir, refServerSpec.isCoronet);
-  runUpsert(secondSpec.bin, secondSpec.dir, secondSpec.isCoronet);
+  if (TENANT_MODE) {
+    runTenantCreate(secondSpec.bin, secondSpec.dir, TENANT_SLUG);
+  } else {
+    runUpsert(secondSpec.bin, secondSpec.dir, secondSpec.isCoronet);
+  }
 
-  const servers = [
-    startServer(
-      refServerSpec.label,
-      refServerSpec.bin,
-      refServerSpec.isCoronet,
-      refServerSpec.port,
-      refServerSpec.dir,
-      refServerSpec.migrationsDir,
-    ),
-    startServer(
-      secondSpec.label,
-      secondSpec.bin,
-      secondSpec.isCoronet,
-      secondSpec.port,
-      secondSpec.dir,
-      secondSpec.migrationsDir,
-    ),
-  ];
+  const servers = [startServer(refServerSpec), startServer(secondSpec)];
   await Promise.all(servers.map((s) => waitForHealth(s)));
 
   // Mailpit is optional: when available, reconfigure both targets' SMTP
@@ -977,6 +1085,13 @@ async function main() {
   const serverNames = [servers[0].label, servers[1].label];
   reportLines.push(`Coronet differential e2e report`);
   reportLines.push(`mode: ${SELF ? 'self (ref vs ref)' : 'differential (ref vs coronet)'}`);
+  reportLines.push(
+    `tenant mode: ${
+      TENANT_MODE
+        ? `${TENANT_MODE} (slug ${TENANT_SLUG}, coronet side is \`coronet tenants serve\`, base URL ${servers[1].url})`
+        : "none (coronet side is single-tenant `coronet serve`)"
+    }`,
+  );
   reportLines.push(
     `servers: ${servers[0].label}=${servers[0].url} (${REF_BIN}), ${servers[1].label}=${servers[1].url} (${secondSpec.bin})`,
   );

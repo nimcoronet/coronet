@@ -18,6 +18,11 @@ change library APIs (the PocketBase-compatible HTTP API stays compatible).
   by not calling `e.next()`; busy guards still run before the hook, exceptions propagate, and the auto-backup
   cron path fires `onBackupCreate`. See `docs/wiki/library/hooks.md` and `docs/wiki/api/backups.md`.
 
+### Testing
+- The differential e2e harness also runs Coronet in **multi-tenant prefix (`/t/e2e`) and subdomain
+  (`e2e.localhost`) modes** (`E2E_TENANT_MODE`, `make e2e-tenants-prefix|subdomain`, both in CI): every tenant answers
+  exactly like a standalone PocketBase (113 passed, 2 accepted, 0 diff in all three modes).
+
 ### Fixed
 - **Comma-separated request headers were truncated.** Nim's HTTP parser splits every header line on commas and
   Coronet read only the first piece. Effects: CORS preflights echoed only the first of
