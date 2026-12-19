@@ -7,7 +7,7 @@ REST and realtime API: the official `pocketbase` JS and Dart SDKs work with it u
 
 - **Docs:** https://nimcoronet.github.io/coronet/
 - **JS/TS SDK:** [nimcoronet/js-sdk](https://github.com/nimcoronet/js-sdk)
-  ([docs](https://nimcoronet.github.io/js-sdk/)), `npm install coronet`: the official PocketBase JS SDK plus
+  ([docs](https://nimcoronet.github.io/js-sdk/)), `npm install @nimcoronet/sdk`: the official PocketBase JS SDK plus
   anonymous auth, live queries, multi-tenancy helpers and retries
 - **Kotlin/Android SDK:** [nimcoronet/kotlin-sdk](https://github.com/nimcoronet/kotlin-sdk)
   ([docs](https://nimcoronet.github.io/kotlin-sdk/)), works with both Coronet and PocketBase
