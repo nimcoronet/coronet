@@ -743,8 +743,11 @@ proc checkHardRateLimit(e: RequestEvent, rtId: string, maxReq, duration: int64) 
   if not consumeRateLimit(e.app, rtId, maxReq, duration, realIp(e)):
     raise tooManyRequestsError("Too Many Requests.", newJObject())
 
-proc collectionRateLimitMw(baseTags: seq[string],
-                           routePattern: string): Middleware[RequestEvent] =
+proc collectionRateLimitMw*(baseTags: seq[string],
+                            routePattern: string): Middleware[RequestEvent] =
+  ## PocketBase `collectionPathRateLimit`: checks the `<collection>:<tag>` and
+  ## `*:<tag>` rate-limit labels (then the route labels) for the `{collection}`
+  ## path param. Also used by the files API (`file` tag).
   result = Middleware[RequestEvent](
     id: "pbRateLimit",
     priority: -1000,

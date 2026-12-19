@@ -9,7 +9,7 @@ bin           = @["coronet_main"]
 namedBin      = {"coronet_main": "coronet"}.toTable
 
 # Dependencies
-requires "nim >= 2.2.0"
+requires "nim >= 2.4.0"
 requires "nimcrypto >= 0.7.0"
 requires "regex >= 0.26.0"
 

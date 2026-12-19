@@ -207,6 +207,25 @@ suite "files API":
     check res.headers["Content-Disposition"] ==
       "attachment; filename=\"renamed.txt\""
 
+  test "download rate limit applies the <collection>:file and *:file labels":
+    let c = makeFileCollection(app, "ratedocs")
+    let (rec, stored) = uploadRecord(app, c, "doc", "a.txt", "aaa")
+    let url = "/api/files/ratedocs/" & rec.id & "/" & stored
+    let o = makeFileCollection(app, "otherdocs")
+    let (orec, ostored) = uploadRecord(app, o, "doc", "b.txt", "bbb")
+    let ourl = "/api/files/otherdocs/" & orec.id & "/" & ostored
+    app.settings["rateLimits"]["enabled"] = %true
+    app.settings["rateLimits"]["rules"] = %*[
+      {"label": "*:file", "maxRequests": 2, "duration": 60, "audience": ""},
+      {"label": "ratedocs:file", "maxRequests": 100, "duration": 60, "audience": ""}]
+    # otherdocs has no specific rule: the *:file wildcard applies
+    check request(app, "GET", ourl).status == 200
+    check request(app, "GET", ourl).status == 200
+    check request(app, "GET", ourl).status == 429
+    # ratedocs:file wins over the wildcard
+    for i in 0 ..< 4:
+      check request(app, "GET", url).status == 200
+
   test "Content-Type sniffing/overrides and inline/attachment disposition":
     let c = makeFileCollection(app, "mimes")
 

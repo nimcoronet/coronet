@@ -16,6 +16,7 @@ import ../db/sqlite
 import ../tools/[mime, thumbs, inflector]
 import ./helpers
 import ./middlewares
+from ./records_auth import collectionRateLimitMw
 
 export types
 
@@ -621,7 +622,10 @@ proc bindFilesApi*(app: App, api: RouterGroup[RequestEvent]) =
   let sub = api.group("/files")
   let tokenRoute = sub.post("/token", fileToken)
   tokenRoute.bindMw(requireAuth())
-  sub.get("/{collection}/{recordId}/{filename}", downloadFile)
+  # PocketBase binds collectionPathRateLimit("", "file") here, so the
+  # `<collection>:file` and `*:file` rate-limit labels apply to downloads.
+  discard sub.get("/{collection}/{recordId}/{filename}", downloadFile).bindMw(
+    collectionRateLimitMw(@["file"], "/files/{collection}/{recordId}/{filename}"))
 
 proc bindFileApi*(app: App, api: RouterGroup[RequestEvent]) =
   ## Alias matching PocketBase's `bindFileApi` name.

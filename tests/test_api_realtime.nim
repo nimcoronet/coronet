@@ -696,3 +696,30 @@ suite "realtime API":
       check app.realtimeClients.len == 0
 
     waitFor runSocketTest()
+
+  test "POST without Content-Length is handled (empty body), not 411":
+    # stdlib asynchttpserver answers 411 before the handler runs; Coronet
+    # vendors it with that check removed (PocketBase/Go accept such requests).
+    let port = block:
+      let tmpSock = newSocket()
+      tmpSock.bindAddr(Port(0), "127.0.0.1")
+      let (_, p) = tmpSock.getLocalAddr()
+      tmpSock.close()
+      int(p)
+
+    proc runNoLengthTest(): Future[void] {.async.} =
+      asyncCheck listenAndServe(app, "127.0.0.1:" & $port)
+      await sleepAsync(120)
+      var sock = newAsyncSocket(buffered = false)
+      await sock.connect("127.0.0.1", Port(port))
+      let state = ReadState(pending: sock.recv(4096))
+      await sock.send("POST /api/realtime HTTP/1.1\r\n" &
+                      "Host: 127.0.0.1\r\n" &
+                      "Connection: close\r\n\r\n")
+      let buf = await readUntil(sock, "}", state)
+      check "HTTP/1.1 411" notin buf
+      check "HTTP/1.1 400" in buf
+      check "clientId" in buf
+      sock.close()
+
+    waitFor runNoLengthTest()

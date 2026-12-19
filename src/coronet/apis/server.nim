@@ -4,7 +4,7 @@
 
 import std/[asyncdispatch, asyncnet, json, strutils, uri, httpcore,
             algorithm, nativesockets]
-import std/asynchttpserver except Request
+import ../vendor/asynchttpserver except Request
 import ../core/[types, request]
 import ../tools/inflector
 
