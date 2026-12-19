@@ -8,3 +8,4 @@ ui/dist/
 /nimbase
 *.exe
 /site/
+/tenants/

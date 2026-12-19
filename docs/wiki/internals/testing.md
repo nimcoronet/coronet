@@ -1,6 +1,6 @@
 # Testing
 
-Source: `tests/run_all.sh`, `tests/config.nims`, `tests/test_*.nim`, `tests/fakes3.nim`, `tests/e2e/run.mjs`, `tests/e2e/lib/helpers.mjs`, `tests/e2e/lib/mail.mjs`, `tests/e2e/scenarios/`, `tests/e2e/accepted-diffs.json`, `tests/e2e/package.json`, `scripts/install-check.sh`, `.github/workflows/ci.yml`, `.forgejo/workflows/ci.yml`, `coronet.nimble`
+Source: `Makefile`, `tests/run_all.sh`, `tests/config.nims`, `tests/test_*.nim`, `tests/fakes3.nim`, `tests/e2e/run.mjs`, `tests/e2e/lib/helpers.mjs`, `tests/e2e/lib/mail.mjs`, `tests/e2e/scenarios/`, `tests/e2e/accepted-diffs.json`, `tests/e2e/package.json`, `scripts/install-check.sh`, `.github/workflows/ci.yml`, `.forgejo/workflows/ci.yml`, `coronet.nimble`
 
 Coronet has two test layers: Nim `std/unittest` suites under `tests/` (`tests/test_*.nim`) and a differential Node.js end-to-end harness under `tests/e2e/` (115 scenario files) that runs the official PocketBase JS SDK against a reference PocketBase server and Coronet (or two reference servers) and diffs normalized results. CI (GitHub Actions, with a Forgejo mirror) runs unit tests, the differential e2e harness, the UI build check and a library-install check; see [CI jobs and running them locally](#ci-jobs-and-running-them-locally).
 
@@ -23,6 +23,10 @@ bash tests/run_all.sh
 # or
 nimble test        # runs: exec "bash tests/run_all.sh"
 ```
+
+`make test` wraps the same script (passing `JOBS` through for the parallel suite compiles), and
+`make test-one T=test_<name>` compiles and runs a single suite; see
+[Installation and building](../getting-started/installation.md#make-targets).
 
 Direct execution of one suite from the repository root:
 

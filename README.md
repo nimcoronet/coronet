@@ -183,12 +183,20 @@ Build with `-d:coronetNoDocs` to leave the docs out of the binary entirely.
 
 ## Development
 
+`make` wraps the common workflows (`make help` lists every target; the nimble tasks keep
+working unchanged):
+
 ```sh
-nimble test                         # all unit test suites (tests/test_*.nim)
-cd ui && npm run dev                # dashboard on :5173 (set VITE_BACKEND_URL to the server)
-node tests/e2e/run.mjs              # JS SDK comparison against a reference PocketBase binary
-nimble ui                           # rebuild the dashboard into src/coronet/ui_dist (commit it)
-nimble dist                         # release binary dist/coronet-v<ver>-<os>-<cpu>
+make dev                             # debug build + serve --dev on 127.0.0.1:8090 (DATA_DIR/HTTP/ARGS)
+make test                            # all unit test suites (tests/test_*.nim; JOBS=N)
+make test-one T=test_records         # one suite
+make e2e                             # JS SDK comparison against a reference PocketBase binary
+make test-all                        # unit + e2e + Dart + Kotlin smokes
+make ui-dev                          # dashboard on :5173 (proxies /api to the `make dev` server)
+make ui                              # rebuild the dashboard into src/coronet/ui_dist (commit it)
+make release                         # optimized ./coronet
+make dist                            # release binary dist/coronet-v<ver>-<os>-<cpu>
+make docs                            # mkdocs build --strict
 ```
 
 Docs:

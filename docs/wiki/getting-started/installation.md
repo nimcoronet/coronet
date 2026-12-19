@@ -1,6 +1,6 @@
 # Installation and building
 
-Source: `coronet.nimble`, `config.nims`, `src/coronet_main.nim`, `src/coronet/apis/admin_ui.nim`, `src/coronet/apis/llms.nim`, `src/coronet/dsl.nim`, `ui/package.json`, `ui/vite.config.js`, `tests/run_all.sh`, `tests/config.nims`
+Source: `Makefile`, `coronet.nimble`, `config.nims`, `src/coronet_main.nim`, `src/coronet/apis/admin_ui.nim`, `src/coronet/apis/llms.nim`, `src/coronet/dsl.nim`, `ui/package.json`, `ui/vite.config.js`, `tests/run_all.sh`, `tests/config.nims`
 
 Coronet is a single Nim executable, `coronet`. It embeds SQLite (the amalgamation in
 `src/coronet/vendor/sqlite/` is compiled into the binary) and, unless disabled, the built admin dashboard
@@ -34,6 +34,34 @@ test binaries to `tmp/testbin/`.
 
 `ui/package.json` scripts are `dev` (Vite dev server), `build` (Vite build to `src/coronet/ui_dist/`), `lint`
 (`oxlint`) and `preview`.
+
+## Make targets
+
+A GNU `Makefile` at the repository root wraps the same workflows; `make help` (the default goal)
+lists every target with a one-line description. It complements the nimble tasks above —
+`nimble test`, `ui`, `release` and `dist` keep working unchanged. Targets that need an external
+tool fail with a hint on how to get it.
+
+| Target | What it does |
+|---|---|
+| `make build` | Debug binary `./coronet` (fast compile, no `-d:release`). |
+| `make release` | Optimized `./coronet` (`-d:release --opt:speed`) with the dashboard embedded from the committed `src/coronet/ui_dist/`; the UI is **not** rebuilt implicitly — run `make ui` first when you changed it. |
+| `make dist` | Same as `nimble dist`. |
+| `make dev` | Builds the debug binary, then runs `./coronet serve --dev --dir=$(DATA_DIR) --http=$(HTTP) $(ARGS)`; `DATA_DIR ?= data` (the CLI default), `HTTP ?= 127.0.0.1:8090`, extra serve flags via `ARGS` (e.g. `make dev ARGS=--anonymousAuth=users`). |
+| `make dev-tenants` | `./coronet tenants serve --mode=both --root=$(TENANTS_ROOT) --domain=$(DOMAIN) --dev --http=$(HTTP)` (defaults `tenants`, `localhost`); extra flags also go into `ARGS`. |
+| `make ui` | Same as `nimble ui`. |
+| `make ui-dev` | `cd ui && npm install && npm run dev` — the Vite dev server on port `5173` proxies `/api` to `http://127.0.0.1:8090`, so start the backend with `make dev` (default `HTTP`) next to it. |
+| `make test` | All unit suites via `tests/run_all.sh`, with `JOBS` passed through (default: one compile per CPU). |
+| `make test-one T=test_records` | Compiles and runs a single unit suite. |
+| `make e2e` | Builds the release binary to `tmp/coronet-dev` (override with `E2E_NB_BIN=...`), builds `tmp/pocketbase-ref` with `scripts/build-pocketbase-ref.sh` when it is missing, then runs `node tests/e2e/run.mjs`. |
+| `make test-dart`, `make test-kotlin` | The Dart and Kotlin SDK smoke tests (`tests/dart/run.sh`, `tests/kotlin/run.sh`). |
+| `make test-all` | `test` + `e2e` + `test-dart` + `test-kotlin` in one run. |
+| `make docs` | `mkdocs build --strict` into `site/`; override the binary with `MKDOCS=...` (e.g. `make docs MKDOCS=tmp/venv-docs/bin/mkdocs`). |
+| `make docs-serve` | `mkdocs serve` live preview on <http://127.0.0.1:8000/>. |
+| `make check` | `nim check` on `src/coronet.nim` and `src/coronet_main.nim` (two invocations — `nim check` takes one project file). |
+| `make clean` | Removes `./coronet`, `dist/`, `tmp/nc`, `tmp/testbin`, `tmp/run_all_bin` and `site/` — never data directories (`data/`, `pb_data/`, `tenants/`) or `tmp/pocketbase-ref`. |
+
+Tool overrides: `NIM`, `NIMFLAGS`, `NIMBLE`, `NPM`, `MKDOCS`.
 
 ## Building
 
