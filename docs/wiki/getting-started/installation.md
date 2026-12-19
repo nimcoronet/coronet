@@ -11,7 +11,7 @@ how the dashboard is embedded.
 
 | Requirement | Version / note |
 |---|---|
-| Nim compiler | **Nim 2.4** is the target (README and architecture docs say Nim 2.4+). `coronet.nimble` declares `requires "nim >= 2.2.0"`. |
+| Nim compiler | **Nim 2.4** or newer (`coronet.nimble` declares `requires "nim >= 2.4.0"`; the vendored HTTP server is taken from the 2.4.2 stdlib). |
 | Nim dependencies | `nimcrypto >= 0.7.0` and `regex >= 0.26.0` (declared in `coronet.nimble`). Install with `nimble install -d`. |
 | SQLite | Not required on the system: the 3.55 amalgamation is vendored in `src/coronet/vendor/sqlite/` and compiled in. |
 | Node.js / npm | Required only to build or develop the admin dashboard (`README.md` recommends Node 20+). Without Node you can build a binary without an embedded UI or embed a prebuilt directory. |

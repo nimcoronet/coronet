@@ -868,15 +868,21 @@ proc loadHead*(resp: S3Response): HeadObjectResponse =
 # object operations
 # ---------------------------------------------------------------------------
 
-proc getObject*(c: S3Client, key: string): tuple[head: HeadObjectResponse,
+proc getObject*(c: S3Client, key: string,
+                rangeHeader = ""): tuple[head: HeadObjectResponse,
     body: string] =
   ## Retrieves a single object by its key.
+  ##
+  ## When `rangeHeader` is non-empty (e.g. `"bytes=0-99"`), it is sent as the
+  ## HTTP `Range` header so compatible servers answer `206 Partial Content`.
   ##
   ## Raises `S3NotFound` (a subclass of `S3Error`) when the key doesn't exist.
   var req = S3Request(
     httpMethod: "GET",
     url: c.url(key),
   )
+  if rangeHeader.len > 0:
+    setHeader(req.headers, "range", rangeHeader)
   let resp = c.signAndSend(req)
   (loadHead(resp), resp.body)
 

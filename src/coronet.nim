@@ -18,10 +18,10 @@
 
 import coronet/core/[types, app, fields, collections, collections_db, records, resolver,
                      tokens, settings, logs, migrations, request, mails, filesystem]
-import coronet/apis/[base, server, middlewares, helpers]
+import coronet/apis/[base, server, middlewares, helpers, records_anonymous]
 import coronet/cli
 import coronet/tools/[security, datetime, cron, hook, router, mailer]
 
 export types, app, fields, collections, collections_db, records, resolver, tokens,
        settings, logs, migrations, request, mails, filesystem
-export base, server, middlewares, helpers, cli, security, datetime, cron, hook, router, mailer
+export base, server, middlewares, helpers, records_anonymous, cli, security, datetime, cron, hook, router, mailer

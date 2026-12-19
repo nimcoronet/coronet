@@ -37,7 +37,7 @@ Other notes:
 - `HEAD` requests are routed to `GET` handlers by the router, and the server sends headers with `Content-Length` but omits the body.
 - Every unwritten response defaults to status `204` with an empty body.
 - Coronet has no JavaScript hooks VM (`DECISIONS.md`): all hooks are Nim callbacks registered on the `App` object (see [Hooks reference](../library/hooks.md)). The hook names and order fired by each endpoint are documented on the endpoint pages.
-- Known server-level edge: `std/asynchttpserver` answers `411 Content-Length required.` to a POST with neither `Content-Length` nor chunked encoding before any handler runs. Browsers, Node `fetch` and the PocketBase JS SDK send `Content-Length: 0`, so only tools like bare `curl -X POST` without a body are affected; add `-d ''` or `-H 'Content-Length: 0'` in curl.
+- A request with neither `Content-Length` nor chunked encoding has an empty body (RFC 9112), as in PocketBase. Coronet uses a vendored copy of `std/asynchttpserver` (`src/coronet/vendor/asynchttpserver.nim`) whose only change is that the stdlib's `411 Content-Length required.` answer is removed.
 
 ## Error format
 
@@ -418,6 +418,7 @@ const posts = await pb.collection('posts').getList(1, 20, {
 - [Realtime API](realtime.md)
 - [Settings API](settings.md)
 - [Logs API](logs.md)
+- [SQL console API](sql.md)
 - [Filter syntax](../concepts/filter-syntax.md)
 - [API rules](../concepts/api-rules.md)
 - [Request pipeline](../internals/request-pipeline.md)

@@ -18,8 +18,8 @@ Global middleware notes:
 - Global `superuserIPsWhitelist` (403
   `You are not allowed to perform this request.`), global body limit
   (32 MiB on POST), rate limiter and security headers apply.
-- A bare `POST` without `Content-Length`/body gets the server-level `411
-  Length Required` response before routing; send `-d ''` or a JSON body.
+- A bare `POST` without `Content-Length` is treated as an empty body (400
+  validation error for the missing `clientId`), as in PocketBase.
 
 ## GET /api/realtime
 

@@ -13,7 +13,7 @@ import regex
 import ../core/[types, request, collections_db, collections, fields, records,
                 resolver, tokens, filesystem, logs]
 import ../db/sqlite
-import ../tools/[mime, thumbs, inflector]
+import ../tools/[mime, thumbs, inflector, servecontent]
 import ./helpers
 import ./middlewares
 from ./records_auth import collectionRateLimitMw
@@ -384,6 +384,17 @@ proc parseGoBool(raw: string): bool =
   of "1", "t", "T", "TRUE", "true", "True": true
   else: false
 
+proc joinedHeader(e: RequestEvent, name: string): string =
+  ## Returns all values of a request header joined with ", ".
+  ##
+  ## `vendor/asynchttpserver` splits header lines on commas (date and list
+  ## headers like If-Modified-Since, Range or If-None-Match therefore arrive
+  ## as several values); joining them restores the header line for HTTP
+  ## precondition/range parsing.
+  if e.request.isNil or e.request.headers.isNil:
+    return ""
+  seq[string](e.request.headers.getOrDefault(name)).join(", ")
+
 proc goQuoted(s: string): string =
   ## Approximates Go `strconv.Quote` for Content-Disposition filenames.
   result = "\""
@@ -453,6 +464,47 @@ proc sendFileChunks(sock: AsyncSocket, content: string): Future[void] {.async.} 
     let stop = min(offset + StreamChunkSize, content.len)
     await sock.send(content[offset ..< stop])
     offset = stop
+
+proc noopStream(sock: AsyncSocket): Future[void] {.async.} =
+  discard
+
+proc sendFileChunks(sock: AsyncSocket, file: File, offset,
+                    length: int64): Future[void] {.async.} =
+  ## Sends `length` bytes of an already opened `file` starting at `offset`,
+  ## reading at most `StreamChunkSize` bytes into memory at a time.
+  if length <= 0:
+    return
+  setFilePos(file, offset)
+  var remaining = length
+  var chunk = newString(StreamChunkSize)
+  while remaining > 0:
+    let toRead = int(min(int64(StreamChunkSize), remaining))
+    let n = readBuffer(file, addr chunk[0], toRead)
+    if n <= 0:
+      break
+    await sock.send(chunk[0 ..< n])
+    remaining -= int64(n)
+
+type
+  StreamPart = object
+    header: string
+    range: ByteRange
+
+proc sendLocalParts(sock: AsyncSocket, path: string,
+                    parts: seq[StreamPart], footer: string): Future[void]
+                    {.async.} =
+  var file: File
+  if not open(file, path, fmRead):
+    raise newException(IOError, "file not found: " & path)
+  defer:
+    close(file)
+  for part in parts:
+    if part.header.len > 0:
+      await sock.send(part.header)
+    if part.range.length > 0:
+      await sendFileChunks(sock, file, part.range.start, part.range.length)
+  if footer.len > 0:
+    await sock.send(footer)
 
 # ---------------------------------------------------------------------------
 # Handlers
@@ -574,44 +626,253 @@ proc downloadFile(e: RequestEvent) =
 
       let servedPath = if ev.servedPath.len > 0: ev.servedPath else: originalPath
       let servedName = if ev.servedName.len > 0: ev.servedName else: filename
+      let fs = ev.app.filesystem
+      if fs.isNil:
+        raise notFoundError()
 
-      var content: string
+      # Metadata + content sniffing: only the first 512 bytes are read here.
+      var attrs: FileAttributes
+      var sniff = ""
       try:
-        if ev.app.filesystem.isNil:
-          raise notFoundError()
-        content = ev.app.filesystem.read(servedPath)
+        attrs = fs.attributes(servedPath)
+        sniff = fs.readRange(servedPath, 0, min[int64](attrs.size, 512))
       except ApiError:
         raise
       except CatchableError:
         raise notFoundError()
 
-      let contentType = contentTypeFor(servedName, content)
+      let fileSize = attrs.size
+      let modTime = attrs.modTime
+      let contentType = contentTypeFor(servedName, sniff)
       let disposition =
         if parseGoBool(ev.queryParam("download")): "attachment"
         else: "inline"
 
       var realDisposition = disposition
-      if realDisposition == "inline" and contentType notin InlineServeContentTypes:
+      if realDisposition == "inline" and
+         contentType notin InlineServeContentTypes:
         realDisposition = "attachment"
 
       let headers = ev.response.headers
-      setHeaderIfMissing(headers, "Content-Disposition",
-        realDisposition & "; filename=" & goQuoted(servedName))
-      setHeaderIfMissing(headers, "Content-Type", contentType)
-      setHeaderIfMissing(headers, "Content-Security-Policy",
-        FileContentSecurityPolicy)
-      setHeaderIfMissing(headers, "Cache-Control", FileCacheControl)
+      let reqMethod = ev.request.httpMethod
 
-      if content.len > StreamThreshold:
-        headers["Content-Length"] = $content.len
-        let payload = content
-        ev.stream(200, contentType, proc (sock: AsyncSocket): Future[void]
-                                        {.closure, gcsafe.} =
-          result = sendFileChunks(sock, payload))
-      else:
-        ev.response.status = 200
-        ev.response.body = content
+      proc applyBaseHeaders(withContentType: bool) =
+        setHeaderIfMissing(headers, "Content-Disposition",
+          realDisposition & "; filename=" & goQuoted(servedName))
+        if withContentType:
+          setHeaderIfMissing(headers, "Content-Type", contentType)
+        setHeaderIfMissing(headers, "Content-Security-Policy",
+          FileContentSecurityPolicy)
+        setHeaderIfMissing(headers, "Cache-Control", FileCacheControl)
+        if not isZeroTime(modTime):
+          headers["Last-Modified"] = formatHttpTime(modTime)
+
+      let decision = checkPreconditions(
+        httpMethod = reqMethod,
+        ifMatch = joinedHeader(ev, "If-Match"),
+        ifUnmodifiedSince = joinedHeader(ev, "If-Unmodified-Since"),
+        ifNoneMatch = joinedHeader(ev, "If-None-Match"),
+        ifModifiedSince = joinedHeader(ev, "If-Modified-Since"),
+        rangeHeader = joinedHeader(ev, "Range"),
+        ifRange = joinedHeader(ev, "If-Range"),
+        modTime = modTime)
+
+      case decision.result
+      of prNotModified:
+        applyBaseHeaders(withContentType = true)
+        # Go writeNotModified: drop representation headers, keep the rest
+        # (Last-Modified stays because no ETag is emitted).
+        removeHeader(headers, "Content-Type")
+        removeHeader(headers, "Content-Length")
+        removeHeader(headers, "Content-Encoding")
+        if headers.getOrDefault("ETag").toString.len > 0:
+          removeHeader(headers, "Last-Modified")
+        ev.response.body = ""
+        # A streamed empty response keeps the server from auto-adding
+        # Content-Length: 0 to the 304.
+        ev.stream(304, "", noopStream)
+      of prPreconditionFailed:
+        applyBaseHeaders(withContentType = true)
+        headers["Content-Length"] = "0"
+        ev.response.status = 412
+        ev.response.body = ""
         ev.response.written = true
+      of prProceed:
+        let hookContentType = headers.getOrDefault("Content-Type").toString
+        let partContentType =
+          if hookContentType.len > 0: hookContentType else: contentType
+
+        var ranges: seq[ByteRange] = @[]
+        var rangeError = ""
+        var noOverlap = false
+        if decision.rangeHeader.len > 0:
+          let parsed = parseRange(decision.rangeHeader, fileSize)
+          case parsed.status
+          of rpsOk:
+            ranges = parsed.ranges
+          of rpsNoOverlap:
+            if fileSize == 0:
+              # Go ignores Range for empty files and serves 200.
+              ranges = @[]
+            else:
+              noOverlap = true
+              rangeError = "invalid range: failed to overlap"
+          of rpsInvalid:
+            rangeError = "invalid range"
+
+        if rangeError.len > 0:
+          applyBaseHeaders(withContentType = true)
+          if noOverlap:
+            headers["Content-Range"] = "bytes */" & $fileSize
+          # Go serveError deletes these headers before http.Error.
+          removeHeader(headers, "Cache-Control")
+          removeHeader(headers, "Content-Encoding")
+          removeHeader(headers, "ETag")
+          removeHeader(headers, "Last-Modified")
+          headers["Content-Type"] = "text/plain; charset=utf-8"
+          headers["X-Content-Type-Options"] = "nosniff"
+          let errBody = rangeError & "\n"
+          headers["Content-Length"] = $errBody.len
+          if reqMethod == "HEAD":
+            ev.response.body = ""
+            ev.stream(416, "", noopStream)
+          else:
+            ev.response.status = 416
+            ev.response.body = errBody
+            ev.response.written = true
+        else:
+          if sumRangesSize(ranges) > fileSize:
+            # Go ignores multi-range requests whose total length exceeds the
+            # file size and serves the whole file.
+            ranges = @[]
+
+          var status = 200
+          var sendSize = fileSize
+          var finalContentType = contentType
+          var boundary = ""
+          var multipart = false
+          var singleRange = ByteRange()
+          if ranges.len == 1:
+            singleRange = ranges[0]
+            status = 206
+            sendSize = singleRange.length
+          elif ranges.len > 1:
+            multipart = true
+            boundary = newMultipartBoundary()
+            status = 206
+            finalContentType = "multipart/byteranges; boundary=" & boundary
+            sendSize = multipartBodyLength(ranges, fileSize, partContentType,
+                                           boundary)
+
+          let needsStream = sendSize > int64(StreamThreshold)
+          var localPath = ""
+          if reqMethod != "HEAD":
+            try:
+              localPath = fs.localPath(servedPath)
+            except CatchableError:
+              raise notFoundError()
+          var bodyPayload = ""
+          var memoryPayload = ""
+          var streamFromFile = false
+          var useMemoryStream = false
+          var localParts: seq[StreamPart] = @[]
+          var footer = ""
+
+          proc buildLocalBody(): string =
+            result = newStringOfCap(int(sendSize))
+            for i, r in ranges:
+              result.add multipartPartHeader(boundary, partContentType, r,
+                                             fileSize, i == 0)
+              if r.length > 0:
+                result.add fs.readRange(servedPath, r.start, r.length)
+            result.add multipartClose(boundary)
+
+          proc readRangeData(start, length: int64): string =
+            if length <= 0: "" else: fs.readRange(servedPath, start, length)
+
+          if reqMethod != "HEAD":
+            try:
+              if multipart:
+                if needsStream and localPath.len > 0:
+                  for i, r in ranges:
+                    localParts.add StreamPart(
+                      header: multipartPartHeader(boundary, partContentType,
+                                                  r, fileSize, i == 0),
+                      range: r)
+                  footer = multipartClose(boundary)
+                  streamFromFile = true
+                elif localPath.len > 0:
+                  bodyPayload = buildLocalBody()
+                else:
+                  var built = newStringOfCap(int(sendSize))
+                  for i, r in ranges:
+                    built.add multipartPartHeader(boundary, partContentType,
+                                                  r, fileSize, i == 0)
+                    if r.length > 0:
+                      built.add readRangeData(r.start, r.length)
+                  built.add multipartClose(boundary)
+                  if needsStream:
+                    memoryPayload = built
+                    useMemoryStream = true
+                  else:
+                    bodyPayload = built
+              elif status == 206:
+                if needsStream and localPath.len > 0:
+                  localParts.add StreamPart(header: "", range: singleRange)
+                  streamFromFile = true
+                else:
+                  let data = readRangeData(singleRange.start,
+                                           singleRange.length)
+                  if needsStream:
+                    memoryPayload = data
+                    useMemoryStream = true
+                  else:
+                    bodyPayload = data
+              else:
+                if needsStream and localPath.len > 0:
+                  localParts.add StreamPart(
+                    header: "",
+                    range: ByteRange(start: 0'i64, length: fileSize))
+                  streamFromFile = true
+                else:
+                  let data = fs.read(servedPath)
+                  if needsStream:
+                    memoryPayload = data
+                    useMemoryStream = true
+                  else:
+                    bodyPayload = data
+            except ApiError:
+              raise
+            except CatchableError:
+              raise notFoundError()
+
+          applyBaseHeaders(withContentType = not multipart)
+          if multipart:
+            headers["Content-Type"] = finalContentType
+          headers["Accept-Ranges"] = "bytes"
+          headers["Content-Length"] = $sendSize
+          if status == 206 and not multipart:
+            headers["Content-Range"] = contentRange(singleRange, fileSize)
+
+          ev.response.status = status
+          if reqMethod == "HEAD":
+            ev.response.body = ""
+            ev.stream(status, "", noopStream)
+          elif streamFromFile:
+            let path = localPath
+            let parts = localParts
+            let foot = footer
+            ev.stream(status, "", proc (sock: AsyncSocket): Future[void]
+                                            {.closure, gcsafe.} =
+              result = sendLocalParts(sock, path, parts, foot))
+          elif useMemoryStream:
+            let payload = memoryPayload
+            ev.stream(status, "", proc (sock: AsyncSocket): Future[void]
+                                            {.closure, gcsafe.} =
+              result = sendFileChunks(sock, payload))
+          else:
+            ev.response.body = bodyPayload
+            ev.response.written = true
   )
 
 # ---------------------------------------------------------------------------

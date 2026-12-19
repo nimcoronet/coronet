@@ -1,8 +1,8 @@
 # Record auth API
 
-Source: `src/coronet/apis/records_auth.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/core/tokens.nim`, `src/coronet/core/mails.nim`, `src/coronet/core/records.nim`, `src/coronet/core/collections.nim`
+Source: `src/coronet/apis/records_auth.nim`, `src/coronet/apis/records_anonymous.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/core/tokens.nim`, `src/coronet/core/mails.nim`, `src/coronet/core/records.nim`, `src/coronet/core/collections.nim`
 
-Coronet implements PocketBase's record authentication endpoints for `auth`-type collections: password, OTP, OAuth2, MFA, refresh, impersonation, verification, password reset and email change. Shared error handling, request parsing, field picker, expand and rate-limit mechanics are described in [HTTP API overview](overview.md). Collection auth options are edited through the [Collections API](collections.md).
+Coronet implements PocketBase's record authentication endpoints for `auth`-type collections: password, OTP, OAuth2, MFA, refresh, impersonation, verification, password reset and email change. Shared error handling, request parsing, field picker, expand and rate-limit mechanics are described in [HTTP API overview](overview.md). Collection auth options are edited through the [Collections API](collections.md). Coronet additionally implements the anonymous sign-in/upgrade extension (last two rows of the route table), documented in [Anonymous auth](../concepts/anonymous-auth.md).
 
 ## Route table
 
@@ -26,6 +26,8 @@ All routes are under `/api`. `{collection}` is an auth collection name or id.
 | `GET` | `/api/oauth2-redirect` | none | none | none (realtime `@oauth2` client message) |
 | `POST` | `/api/oauth2-redirect` | none | none | none (realtime `@oauth2` client message) |
 | `POST` | `/api/oauth2-redirect/confirm` | none | none | none (realtime `@oauth2` client message) |
+| `POST` | `/api/collections/{collection}/auth-anonymous` | none | `authAnonymous`, `auth` | `onRecordAuthRequest` (Coronet extension; [Anonymous auth](../concepts/anonymous-auth.md)) |
+| `POST` | `/api/collections/{collection}/upgrade-anonymous` | valid auth token from the same collection (`requireSameCollectionContextAuth`) | `upgradeAnonymous` | `onRecordAuthRequest` (Coronet extension) |
 
 `onRecordAuthRequest` and `onRecordEnrich` are triggered by the shared auth response pipeline used by auth-with-password, auth-with-oauth2, auth-with-otp, auth-refresh and impersonate. Auth endpoints also fire the record/mailer/model side-effect hooks described under [Auth response pipeline](#auth-response-pipeline).
 
@@ -808,6 +810,7 @@ await pb.collection('users').requestEmailChange('new@example.com');
 - [Records API](records.md)
 - [Collections API](collections.md)
 - [Authentication concept](../concepts/authentication.md)
+- [Anonymous auth (Coronet extension)](../concepts/anonymous-auth.md)
 - [API rules](../concepts/api-rules.md)
 - [Email](../concepts/email.md)
 - [Realtime API](realtime.md)

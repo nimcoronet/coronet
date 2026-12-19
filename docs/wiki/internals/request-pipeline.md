@@ -6,7 +6,7 @@ An HTTP request enters through `apis/server.nim`, is wrapped in a `RequestEvent`
 
 ## From socket to RequestEvent
 
-`listenAndServe` uses `std/asynchttpserver.newAsyncHttpServer(reuseAddr = true, maxBody = 256 * 1024 * 1024)` (`DefaultMaxBody`). For each accepted request, `handleHttp` builds:
+`listenAndServe` uses `newAsyncHttpServer` from the vendored `src/coronet/vendor/asynchttpserver.nim` (the stdlib module with the `411` for bodiless POSTs removed) with `(reuseAddr = true, maxBody = 256 * 1024 * 1024)` (`DefaultMaxBody`). For each accepted request, `handleHttp` builds:
 
 - `RequestEvent(app, request, response)` with a fresh `Response(status: 0, headers: newHttpHeaders())`.
 - `Request` fields: uppercase `httpMethod`, `path` (from parsed URL path), `rawQuery`, decoded `query` pairs from `parseQueryString`, `headers`, `body`, `remoteIp` (socket peer hostname passed by asynchttpserver), `realIp` initialized from the same value, `pathParams` later filled by the router, `host`, `scheme: "http"`.

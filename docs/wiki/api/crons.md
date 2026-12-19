@@ -15,8 +15,8 @@ Global notes:
 - Global `superuserIPsWhitelist` can return `403 You are not allowed to perform this request.`;
   global rate limiter can return `429 Too Many Requests.`; global security
   headers apply.
-- A `POST` with neither `Content-Length` nor a body gets the server-level `411
-  Length Required` response before routing; send `-d ''`.
+- A `POST` with neither `Content-Length` nor a body is treated as an empty body,
+  as in PocketBase.
 
 ## Cron engine
 

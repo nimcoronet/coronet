@@ -18,6 +18,7 @@ documents all of it. Every page states the source files it describes.
 - [API rules](concepts/api-rules.md)
 - [Filter syntax](concepts/filter-syntax.md)
 - [Authentication](concepts/authentication.md)
+- [Anonymous auth (Coronet extension)](concepts/anonymous-auth.md)
 - [Files and thumbnails](concepts/files-and-thumbnails.md)
 - [Realtime](concepts/realtime.md)
 - [Settings](concepts/settings.md)
@@ -31,6 +32,7 @@ documents all of it. Every page states the source files it describes.
 - [Overview: errors, pagination, fields, expand, rate limits](api/overview.md)
 - [Records](api/records.md)
 - [Record auth](api/auth.md)
+- [Anonymous auth (Coronet extension)](concepts/anonymous-auth.md)
 - [Collections](api/collections.md)
 - [Files](api/files.md)
 - [Realtime](api/realtime.md)
@@ -40,6 +42,7 @@ documents all of it. Every page states the source files it describes.
 - [Backups](api/backups.md)
 - [Crons](api/crons.md)
 - [Health](api/health.md)
+- [SQL console](api/sql.md)
 
 ## 4. Admin dashboard
 - [Overview](admin-ui/overview.md)

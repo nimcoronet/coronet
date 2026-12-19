@@ -3,11 +3,13 @@
 ## All routes require a superuser auth record. Responses always use the
 ## redacted settings shape (secrets omitted).
 
-import std/[json, strutils]
+import std/[json, strutils, times]
+import regex
 import ../core/[types, request, filesystem]
 from ../core/settings import saveSettings, redactedSettings
 from ../core/collections_db import findCollection
 from ../tools/security import pseudorandomString
+from ../tools/ecdsa import EcPrivateKey, parseEcPrivateKeyPem, signJwtES256
 
 export request
 
@@ -283,6 +285,122 @@ proc settingsTestEmail(e: RequestEvent) =
   e.noContent(204)
 
 # ---------------------------------------------------------------------------
+# Apple client secret (port of forms/apple_client_secret_create.go)
+# ---------------------------------------------------------------------------
+
+const ApplePrivateKeyRegex = re2"(?m)-----BEGIN PRIVATE KEY----[\s\S]+-----END PRIVATE KEY-----"
+
+proc appleSecretBindError(): ref ApiError =
+  badRequestError("An error occurred while loading the submitted data.")
+
+proc settingsAppleSecret(e: RequestEvent) =
+  var body: JsonNode
+  try:
+    body = e.body
+  except ApiError:
+    raise appleSecretBindError()
+
+  # Go's BindBody: wrong JSON types fail the whole bind; form bodies carry
+  # everything as strings, and Go's form decoder converts them leniently.
+  let ct = e.contentType()
+  let isFormBody = ct == "multipart/form-data" or
+                   ct == "application/x-www-form-urlencoded"
+
+  proc strField(key: string): string =
+    if not body.hasKey(key) or body[key].kind == JNull:
+      return ""
+    if body[key].kind == JString:
+      return body[key].str
+    raise appleSecretBindError()
+
+  proc intField(key: string): int64 =
+    if not body.hasKey(key) or body[key].kind == JNull:
+      return 0
+    let n = body[key]
+    if n.kind == JInt:
+      return n.getInt
+    if isFormBody and n.kind == JString:
+      try:
+        return parseInt(n.str).int64
+      except ValueError:
+        raise appleSecretBindError()
+    raise appleSecretBindError()
+
+  let clientId = strField("clientId")
+  let teamId = strField("teamId")
+  let keyId = strField("keyId")
+  let privateKey = strField("privateKey")
+  let duration = intField("duration")
+
+  # ozzo-validation: first failing rule per field wins; the errors map is
+  # marshalled with sorted keys, so assemble `data` alphabetically.
+  var eClientId, eTeamId, eKeyId, ePrivateKey, eDuration: JsonNode = nil
+
+  if clientId.len == 0:
+    eClientId = fieldError("validation_required", "Cannot be blank.")
+
+  if teamId.len == 0:
+    eTeamId = fieldError("validation_required", "Cannot be blank.")
+  elif teamId.len != 10:
+    eTeamId = fieldError("validation_length_invalid",
+      "The length must be exactly 10.", %*{"max": 10, "min": 10})
+
+  if keyId.len == 0:
+    eKeyId = fieldError("validation_required", "Cannot be blank.")
+  elif keyId.len != 10:
+    eKeyId = fieldError("validation_length_invalid",
+      "The length must be exactly 10.", %*{"max": 10, "min": 10})
+
+  if privateKey.len == 0:
+    ePrivateKey = fieldError("validation_required", "Cannot be blank.")
+  elif not contains(privateKey, ApplePrivateKeyRegex):
+    ePrivateKey = fieldError("validation_match_invalid", "Must be in a valid format.")
+
+  if duration == 0:
+    eDuration = fieldError("validation_required", "Cannot be blank.")
+  elif duration < 1:
+    eDuration = fieldError("validation_min_greater_equal_than_required",
+      "Must be no less than 1.", %*{"threshold": 1})
+  elif duration > 15777000:
+    eDuration = fieldError("validation_max_less_equal_than_required",
+      "Must be no greater than 15777000.", %*{"threshold": 15777000})
+
+  # (kept alphabetical below: the errors map is assembled in sorted order)
+  var errs = newJObject()
+  if not eClientId.isNil: errs["clientId"] = eClientId
+  if not eDuration.isNil: errs["duration"] = eDuration
+  if not eKeyId.isNil: errs["keyId"] = eKeyId
+  if not ePrivateKey.isNil: errs["privateKey"] = ePrivateKey
+  if not eTeamId.isNil: errs["teamId"] = eTeamId
+  if errs.len > 0:
+    raise badRequestError("Invalid client secret data.", errs)
+
+  # The regex passed but the key must still parse as a P-256 private key.
+  var key: EcPrivateKey
+  try:
+    key = parseEcPrivateKeyPem(privateKey.strip())
+  except ValueError as err:
+    raise badRequestError("Failed to generate client secret. Raw error: \n" & err.msg)
+  except CatchableError as err:
+    raise badRequestError("Failed to generate client secret. Raw error: \n" & err.msg)
+
+  # golang-jwt v5 marshals RegisteredClaims in struct order (iss, sub, aud,
+  # exp, iat) and the map header sorted (alg, kid, typ); the reference server
+  # produces exactly this key order.
+  let now = getTime().toUnix()
+  let header = %*{"alg": "ES256", "kid": keyId, "typ": "JWT"}
+  var claims = newJObject()
+  claims["iss"] = %teamId
+  claims["sub"] = %clientId
+  var aud = newJArray()
+  aud.add %"https://appleid.apple.com"
+  claims["aud"] = aud
+  claims["exp"] = %(now + duration)
+  claims["iat"] = %now
+
+  e.json(200, %*{"secret": signJwtES256(header, claims, key)})
+
+# ---------------------------------------------------------------------------
 # Registration
 # ---------------------------------------------------------------------------
 
@@ -297,3 +415,4 @@ proc bindSettingsApi*(app: App, api: RouterGroup[RequestEvent]) =
   group.patch("", settingsSet)
   group.post("/test/s3", settingsTestS3)
   group.post("/test/email", settingsTestEmail)
+  group.post("/apple/generate-client-secret", settingsAppleSecret)

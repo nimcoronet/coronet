@@ -1,6 +1,6 @@
 # Contributing
 
-Source: `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/CORE-SPEC.md`, `docs/API-SPEC.md`, `docs/UI-SPEC.md`, `docs/S3-SPEC.md`, `docs/DSL-SPEC.md`, `coronet.nimble`, `config.nims`, `tests/run_all.sh`, `tests/config.nims`, `tests/e2e/run.mjs`, `ui/package.json`, `ui/vite.config.js`
+Source: `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/CORE-SPEC.md`, `docs/API-SPEC.md`, `docs/UI-SPEC.md`, `docs/S3-SPEC.md`, `docs/DSL-SPEC.md`, `coronet.nimble`, `config.nims`, `tests/run_all.sh`, `tests/config.nims`, `tests/e2e/run.mjs`, `tests/e2e/accepted-diffs.json`, `scripts/install-check.sh`, `.github/workflows/ci.yml`, `.forgejo/workflows/ci.yml`, `ui/package.json`, `ui/vite.config.js`
 
 This page describes the repository layout, how specifications and decisions are maintained, how
 unit and end-to-end tests work, and the coding conventions used across Nim, the admin UI and tests.
@@ -24,6 +24,9 @@ unit and end-to-end tests work, and the coding conventions used across Nim, the 
 | `examples/custom/` | Complete library example: typed-collection DSL declaration, custom route, record hook, cron job. Build with `nim c -r examples/custom/main.nim serve`. |
 | `config.nims` | Project compiler config: `--mm:orc`, `-d:ssl`, `--path:"$projectDir/src"`, unused-symbol hint off. |
 | `coronet.nimble` | Package metadata, dependencies (`nimcrypto`, `regex`) and tasks `test`, `ui`, `release`. |
+| `.github/workflows/ci.yml` | GitHub Actions CI on push/PR to `main`: jobs `unit`, `e2e`, `ui` and `install` (see [CI must be green](#ci-must-be-green)). |
+| `.forgejo/workflows/ci.yml` | Identical CI workflow for Forgejo Actions with an `ubuntu-latest` runner label, apart from a header comment. |
+| `scripts/install-check.sh` | Simulates a library install by copying only `installExt` files from `src/` and compiling/running a tiny `import coronet` app; used by the `install` CI job. |
 
 Generated/untracked artifacts: the root `.gitignore` covers `tmp/`, `data/`, `/coronet` and
 `*.exe`; `ui/.gitignore` covers `ui/node_modules/` (plus logs and editor files). The built UI in `src/coronet/ui_dist/` is tracked on purpose.
@@ -102,8 +105,8 @@ Practical workflow:
   shared option names across types; `Record.data` is a `JObject` of canonical JSON values; auth
   options live in `Collection.authOptions`. Defaults and validation error codes/messages match
   PocketBase (`docs/pocketbase-ref/03-collections-fields.md`).
-- **Formatting/verification:** `nimble release` must build; `nimble test` must pass. Keep changes
-  consistent with surrounding code and avoid unrelated rewrites.
+- **Formatting/verification:** `nimble release` must build; `nimble test` must pass; CI must be
+  green. Keep changes consistent with surrounding code and avoid unrelated rewrites.
 
 ### Admin UI (`docs/UI-SPEC.md`)
 
@@ -136,9 +139,12 @@ Practical workflow:
   nim c -r --hints:off tests/test_records.nim
   ```
 
-  `tests/run_all.sh` iterates over every `tests/test_*.nim`, compiles and runs it with
-  `nim c -r --hints:off --warnings:off`, prints `ok <file> (<n> tests)` on success, collects
-  failures (`FAIL <file>`, then fails with a non-zero exit code and a summary list).
+  `tests/run_all.sh` iterates over every top-level `tests/test_*.nim` suite (non-test helpers such
+  as `tests/fakes3.nim` and `tests/dsl_migration_probe.nim` are not matched), compiles and runs it
+  with `nim c -r --hints:off --warnings:off --nimcache:"tmp/nc/run_all/<suite>"` (each suite has its
+  own nimcache directory), prints `ok <file> (<n> tests)` on success, collects failures
+  (`FAIL <file>`), prints `Summary: <total> suites, <passed> passed, <failed> failed`, and exits 1
+  with a `FAILED:` list if any suite failed.
 
 - `tests/config.nims` applies `--mm:orc`, `-d:ssl`, `--path:"$projectDir/../src"` and outdir
   `tmp/testbin`. Tests write temporary data under `tmp/` (typically `tmp/test_<name>...`) and remove
@@ -167,7 +173,8 @@ Prerequisites:
 - Node.js and `pocketbase` installed in `tests/e2e` (`cd tests/e2e && npm install`; declared as
   `pocketbase ^0.26.0` in `tests/e2e/package.json`).
 - Reference PocketBase binary at `tmp/pocketbase-ref` (built from PocketBase v0.43.1 source,
-  uncommitted; `run.mjs` fails with `Missing reference binary` if absent).
+  uncommitted; CI downloads the v0.43.1 release there; `run.mjs` fails with `Missing reference
+  binary` if absent) or set `E2E_REF_BIN=/path/to/pocketbase-ref`.
 - Coronet binary at `tmp/coronet-dev` by default, or set `E2E_NB_BIN=/path/to/binary`.
 - The harness creates fresh data directories and runs `superuser upsert admin@example.com
   1234567890` for both servers before starting them.
@@ -201,12 +208,24 @@ How it works:
   `tmp/e2e_ref2`); setting `E2E_SLOT=<name>` appends `_<name>` to the data directories,
   migrations directories and report path (it does not change ports or log file names; use
   `E2E_PORT_BASE` to avoid port conflicts when running concurrently).
-- The summary line reports `PASS`/`DIFF`/`ERROR` counts, and the full report (including diffs)
-  is written to `tmp/e2e_report.txt` (or `tmp/e2e_report_<slot>.txt`).
-- Exit behavior: `--self` exits with code 1 if any scenario is `DIFF` or `ERROR`; differential mode
-  (`run.mjs` without `--self`) leaves the exit code at 0 for `DIFF`/`ERROR` results (it exits
-  non-zero only for harness exceptions/interruption), so inspect the summary/report in CI. The
-  harness stops its child servers on exit and on SIGINT/SIGTERM.
+- Normalized JSON is compared per scenario: equal is `PASS`; different is `DIFF`, or `ACCEPTED`
+  if the scenario name is in the allowlist `tests/e2e/accepted-diffs.json` (with its reason printed
+  and the full diff kept in the report); a side failure is `ERROR`. Dates are numbered per
+  occurrence in traversal order rather than deduplicated by value, so millisecond collisions
+  between servers do not change placeholder numbering.
+- The summary line reports `passed`/`accepted`/`diff`/`error` counts, and the full report
+  (including diffs) is written to `tmp/e2e_report.txt` (or `tmp/e2e_report_<slot>.txt`).
+- Exit code is 1 if any scenario `ERROR`s or produces an unaccepted `DIFF`, or on harness failure
+  (missing binaries, malformed allowlist, startup failure, interruption); otherwise 0. Accepted
+  diffs do not fail. In differential mode, allowlist entries whose scenario now passes are printed
+  as `STALE` (and in the report) without failing, so the list can shrink; `--self` exits 1 on any
+  `DIFF`/`ERROR` and does not report stale entries. The harness stops its child servers on exit
+  and on SIGINT/SIGTERM.
+- Updating the accepted diffs: `tests/e2e/accepted-diffs.json` is a JSON object mapping scenario
+  name to a short non-empty reason. Only add an entry for a deliberate, documented divergence (see
+  `docs/DECISIONS.md` and `docs/wiki/internals/compatibility.md`); when a scenario starts passing,
+  remove its entry (the harness prints `STALE <name>` until you do). See
+  [Testing](internals/testing.md#accepted-diffs) for the current entries and CI commands.
 
 A scenario module has this shape (create its own collection with unique names; avoid depending on
 state from other scenarios — both sides start from fresh data directories):
@@ -232,6 +251,34 @@ export async function run(pb, ctx) {
 When changing API behavior, run the relevant e2e scenarios against the reference binary to verify
 parity, and run `nimble test` for the unit suites.
 
+## CI must be green
+
+CI runs on every push and pull request to `main` via `.github/workflows/ci.yml`, with an identical
+Forgejo mirror at `.forgejo/workflows/ci.yml` (it needs Forgejo Actions with a runner labelled
+`ubuntu-latest`). All four jobs must pass before a change is considered done:
+
+| Job | What it checks | How to run locally (from the repository root) |
+|---|---|---|
+| `unit` | Nim 2.4.2, `nimble install -y --depsOnly`, `nimble test` (all `tests/test_*.nim` suites with per-suite nimcache; non-zero on any failure) | `nimble install -y --depsOnly && nimble test` |
+| `e2e` | Builds `tmp/coronet-dev`, downloads reference PocketBase v0.43.1 to `tmp/pocketbase-ref`, runs `npm ci` and `node run.mjs` in `tests/e2e`; unaccepted `DIFF`/`ERROR` exits 1; uploads the report as an artifact on failure | Build `tmp/coronet-dev` (`nim c -d:release -o:tmp/coronet-dev src/coronet_main.nim`), place PocketBase v0.43.1 at `tmp/pocketbase-ref` (or set `E2E_REF_BIN`), then `cd tests/e2e && npm ci && node run.mjs` |
+| `ui` | Node 22: `cd ui && npm ci && npm run lint && npm run build`, then fails if `git status --porcelain src/coronet/ui_dist` is non-empty (the committed dashboard build must match the sources; the Vite build is deterministic) | `cd ui && npm ci && npm run lint && npm run build && git status --porcelain src/coronet/ui_dist` |
+| `install` | Simulates a nimble library install: copies only `src/` files whose extension is in `installExt` from `coronet.nimble` to a temp layout, compiles and runs a tiny program that `import coronet` and bootstraps a throwaway `App` | `bash scripts/install-check.sh` |
+
+The unit, e2e and install jobs install Nim 2.4.2 from the official prebuilt
+`nim-2.4.2-linux_x64.tar.xz` tarball (cached under `~/.cache/nim-2.4.2`) and cache `~/.nimble`;
+the e2e and ui jobs also use Node 22. The e2e job writes `tmp/e2e_report*.txt` (plus server logs)
+and uploads them as the `e2e-report` artifact on failure; see
+[Testing](internals/testing.md#ci-jobs-and-running-them-locally) for details.
+
+### Rebuilding `src/coronet/ui_dist`
+
+`src/coronet/ui_dist/` is committed (like PocketBase's `ui/dist`) and embedded into the binary at
+compile time. After changing anything under `ui/src` (or UI dependencies), run `cd ui && npm run
+build` (or `nimble ui` from the root) and commit the rebuilt `src/coronet/ui_dist/` together with
+the source change. The `ui` CI job fails if `git status --porcelain src/coronet/ui_dist` shows
+changes after building, i.e. if the committed dashboard build is stale or non-deterministic.
+`npm run build` was verified deterministic by building twice into temporary outDirs and diffing.
+
 ## Suggested contribution checklist
 
 1. Read `docs/DECISIONS.md` and the relevant spec (`CORE-SPEC`, `API-SPEC`, `UI-SPEC`, `S3-SPEC` or
@@ -246,6 +293,10 @@ parity, and run `nimble test` for the unit suites.
 6. Update `docs/DECISIONS.md` for new decisions/gaps or resolved items, and update the relevant docs
    or wiki page with verified behavior.
 7. Verify `nimble release` succeeds and review the final diff for unrelated changes.
+8. Make sure CI passes locally where possible (`nimble test`, the e2e harness with `E2E_NB_BIN`,
+   `ui` lint/build + clean `src/coronet/ui_dist` status, and `scripts/install-check.sh`); CI must be
+   green before merge. If the UI changed, commit the rebuilt `src/coronet/ui_dist`; if an e2e
+   scenario starts passing, remove its entry from `tests/e2e/accepted-diffs.json`.
 
 ## See also
 

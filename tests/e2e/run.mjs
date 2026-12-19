@@ -26,7 +26,10 @@ const ONLY = (() => {
 const SUPERUSER_EMAIL = 'admin@example.com';
 const SUPERUSER_PASSWORD = '1234567890';
 
-const REF_BIN = path.join(ROOT, 'tmp/pocketbase-ref');
+const REF_BIN = process.env.E2E_REF_BIN
+  ? path.resolve(process.env.E2E_REF_BIN)
+  : path.join(ROOT, 'tmp/pocketbase-ref');
+const ACCEPTED_DIFFS_PATH = path.join(__dirname, 'accepted-diffs.json');
 // E2E_SLOT=<name> isolates concurrent runs (own ports, data dirs, report);
 // E2E_NB_BIN overrides the Coronet binary under test.
 const SLOT = process.env.E2E_SLOT || '';
@@ -195,10 +198,27 @@ function deepSortAndSanitize(value) {
   return value;
 }
 
+function loadAcceptedDiffs() {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(ACCEPTED_DIFFS_PATH, 'utf8'));
+  } catch (err) {
+    throw new Error(`Cannot read accepted-diffs allowlist ${ACCEPTED_DIFFS_PATH}: ${err.message}`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${ACCEPTED_DIFFS_PATH} must be a JSON object mapping scenario name -> reason`);
+  }
+  for (const [name, reason] of Object.entries(parsed)) {
+    if (typeof reason !== 'string' || !reason.trim()) {
+      throw new Error(`${ACCEPTED_DIFFS_PATH}: reason for "${name}" must be a non-empty string`);
+    }
+  }
+  return parsed;
+}
+
 function makeNormalizer() {
   const maps = {
     token: new Map(),
-    date: new Map(),
     file: new Map(),
     client: new Map(),
     id: new Map(),
@@ -212,6 +232,21 @@ function makeNormalizer() {
     const tag = `__${kind.toUpperCase()}_${counters[kind]}__`;
     map.set(raw, tag);
     return tag;
+  };
+
+  // Dates are numbered per *occurrence* in first-seen order (after key sorting
+  // and recursive traversal) instead of being deduplicated by raw value.
+  // Wall-clock timestamps are not reproducible between two servers: two writes
+  // in one request can fall in the same millisecond on one server and in
+  // adjacent milliseconds on the other. Deduplicating equal raw strings then
+  // collapses two placeholders into one on one side only and shifts every
+  // later __DATE_n__ number (the collections_import flake). Numbering each
+  // occurrence compares the date fields' presence/position/shape without
+  // depending on millisecond collisions; exact or near-equal timestamp values
+  // are inherently timing-dependent and are not compared.
+  const datePlaceholder = () => {
+    counters.date += 1;
+    return `__DATE_${counters.date}__`;
   };
 
   const patterns = [
@@ -231,7 +266,9 @@ function makeNormalizer() {
   const normalizeString = (input) => {
     let s = input;
     for (const [kind, re] of patterns) {
-      s = s.replace(re, (match) => placeholder(kind, match));
+      s = s.replace(re, (match) =>
+        kind === 'date' ? datePlaceholder() : placeholder(kind, match),
+      );
     }
     // Scaffold auth index random suffix (scaffold collection id is empty)
     s = s.replace(/\b(idx_(?:tokenKey|email)_)([a-z0-9]{10})\b/g, (_m, prefix, suffix) => {
@@ -689,6 +726,7 @@ async function runOneSide(scenario, server) {
 
 async function main() {
   const startedAt = Date.now();
+  const acceptedDiffs = loadAcceptedDiffs();
   const refServerSpec = {
     label: 'ref',
     bin: REF_BIN,
@@ -778,8 +816,10 @@ async function main() {
     `servers: ${servers[0].label}=${servers[0].url} (${REF_BIN}), ${servers[1].label}=${servers[1].url} (${secondSpec.bin})`,
   );
   reportLines.push(`scenarios: ${scenarios.length}`);
+  reportLines.push(`accepted-diffs allowlist: ${path.relative(ROOT, ACCEPTED_DIFFS_PATH)}`);
   reportLines.push('');
 
+  const staleAccepted = [];
   for (let i = 0; i < scenarios.length; i++) {
     const scenario = scenarios[i];
     const idx = String(i + 1).padStart(2, '0');
@@ -789,6 +829,7 @@ async function main() {
     let status;
     let diff = '';
     let errorText = '';
+    let acceptedReason = null;
 
     if (!left.ok || !right.ok) {
       status = 'ERROR';
@@ -797,16 +838,34 @@ async function main() {
     } else if (left.text === right.text) {
       status = 'PASS';
     } else {
-      status = 'DIFF';
       diff = diffLines(left.text, right.text);
+      if (Object.hasOwn(acceptedDiffs, scenario.name)) {
+        status = 'ACCEPTED';
+        acceptedReason = acceptedDiffs[scenario.name];
+      } else {
+        status = 'DIFF';
+      }
     }
 
-    results.push({ scenario, status, diff, errorText, left, right });
+    if (
+      !SELF &&
+      status === 'PASS' &&
+      Object.hasOwn(acceptedDiffs, scenario.name)
+    ) {
+      staleAccepted.push(
+        `${scenario.name}: scenario passed (no longer diffs); remove it from tests/e2e/accepted-diffs.json`,
+      );
+    }
+    results.push({ scenario, status, diff, errorText, acceptedReason, left, right });
 
-    const line = `${status.padEnd(5)} ${idx} ${scenario.name}`;
+    const line = `${status.padEnd(8)} ${idx} ${scenario.name}`;
     compactLines.push(line);
     reportLines.push(line);
-    if (status === 'DIFF') {
+    if (status === 'ACCEPTED') {
+      compactLines.push(`      accepted: ${acceptedReason}`);
+      reportLines.push(`accepted: ${acceptedReason}`);
+      reportLines.push(diff);
+    } else if (status === 'DIFF') {
       const diffArr = diff.split('\n');
       const shown = diffArr.slice(0, 40);
       compactLines.push(...shown.map((l) => `      ${l}`));
@@ -822,10 +881,32 @@ async function main() {
     reportLines.push('');
   }
 
-  const counts = { pass: 0, diff: 0, error: 0 };
+  // In a full run, flag allowlist entries that don't correspond to any loaded
+  // scenario either (a removed/renamed scenario). With --only a subset ran, so
+  // absence just means "not executed", not stale.
+  if (!SELF && !ONLY) {
+    const loadedNames = new Set(scenarios.map((s) => s.name));
+    for (const name of Object.keys(acceptedDiffs)) {
+      if (!loadedNames.has(name)) {
+        staleAccepted.push(
+          `${name}: no scenario with that name exists; remove it from tests/e2e/accepted-diffs.json`,
+        );
+      }
+    }
+  }
+
+  const counts = { pass: 0, accepted: 0, diff: 0, error: 0 };
   for (const r of results) counts[r.status.toLowerCase()]++;
 
-  const summary = `${counts.pass} passed, ${counts.diff} diff, ${counts.error} error (${results.length} scenarios)`;
+  if (staleAccepted.length) {
+    compactLines.push('');
+    for (const entry of staleAccepted) compactLines.push(`STALE    ${entry}`);
+    reportLines.push('STALE ACCEPTED ENTRIES');
+    for (const entry of staleAccepted) reportLines.push(`- ${entry}`);
+    reportLines.push('');
+  }
+
+  const summary = `${counts.pass} passed, ${counts.accepted} accepted, ${counts.diff} diff, ${counts.error} error (${results.length} scenarios)`;
   const summaryLine = `${SELF ? 'SELF-CHECK' : 'DIFFERENTIAL'} SUMMARY: ${summary}`;
   compactLines.push('');
   compactLines.push(summaryLine);
@@ -870,7 +951,9 @@ try {
   const counts = await main();
   shuttingDown = true;
   await stopChildren();
-  if (SELF && (counts.diff > 0 || counts.error > 0)) exitCode = 1;
+  // Both modes fail CI on unaccepted DIFFs or harness/scenario ERRORs; accepted
+  // allowlisted diffs do not affect the exit code.
+  if (counts.diff > 0 || counts.error > 0) exitCode = 1;
 } catch (err) {
   console.error(err?.stack || String(err));
   shuttingDown = true;

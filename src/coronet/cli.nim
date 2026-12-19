@@ -9,6 +9,7 @@
 import std/[parseopt, strutils, os, json, tables]
 import core/[app, records, collections_db, migrations, types]
 import apis/base
+import apis/records_anonymous
 
 const CoronetVersion* = "0.1.1"
 const NimbaseVersion* {.deprecated: "use CoronetVersion".} = CoronetVersion
@@ -32,6 +33,9 @@ Flags:
   --indexFallback    serve publicDir/index.html for unknown paths (default true)
   --dev              verbose logging (prints logs and SQL errors)
   --encryptionEnv=N  env var holding a 32 chars key used to encrypt the settings
+  --anonymousAuth=LIST
+                     comma separated auth collections with anonymous auth
+                     enabled (optional :days retention per entry, e.g. users:7,guests:0)
 """
 
 proc fail(msg: string) =
@@ -104,6 +108,12 @@ proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
       of "indexFallback": cfg.indexFallback = val.len == 0 or val == "true"
       of "dev": app.config.isDev = true
       of "encryptionEnv": app.config.encryptionEnv = val
+      of "anonymousAuth":
+        try:
+          for entry in parseAnonymousAuthSpec(val):
+            app.enableAnonymousAuth(entry.collection, entry.retentionDays)
+        except ValueError as ve:
+          fail("--anonymousAuth: " & ve.msg)
       of "h", "help":
         echo usage()
         quit(0)

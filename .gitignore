@@ -7,3 +7,4 @@ ui/dist/
 /dist/
 /nimbase
 *.exe
+/site/

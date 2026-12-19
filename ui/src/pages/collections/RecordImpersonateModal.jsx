@@ -3,19 +3,36 @@ import Modal from '../../components/Modal.jsx'
 import Field from '../../components/Field.jsx'
 import CopyButton from '../../components/CopyButton.jsx'
 import CodeBlock from '../../components/CodeBlock.jsx'
+import Tabs from '../../components/Tabs.jsx'
 import { useToast } from '../../components/Toasts.jsx'
 import { handleApiError, pb } from '../../pb.js'
+
+function getApiExampleURL() {
+  let url = pb.baseURL || ''
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    url = window.location.href
+    const start = url.indexOf('/_/')
+    if (start >= 0) {
+      url = url.substring(0, start)
+    } else {
+      url = window.location.origin
+    }
+  }
+  return url.replace('//localhost', '//127.0.0.1')
+}
 
 export default function RecordImpersonateModal({ show, onHide, collection, record }) {
   const toast = useToast()
   const [duration, setDuration] = useState('')
   const [loading, setLoading] = useState(false)
   const [token, setToken] = useState('')
+  const [codeTab, setCodeTab] = useState('js')
 
   useEffect(() => {
     if (show) {
       setToken('')
       setDuration('')
+      setCodeTab('js')
     }
   }, [show, record?.id])
 
@@ -46,9 +63,26 @@ export default function RecordImpersonateModal({ show, onHide, collection, recor
     }
   }
 
-  const code = token
-    ? `import PocketBase from 'pocketbase';\n\nconst pb = new PocketBase('${window.location.origin}');\npb.authStore.save('${token}', null);`
-    : ''
+  const baseURL = getApiExampleURL()
+  const jsCode = `import PocketBase from 'pocketbase';
+
+const pb = new PocketBase('${baseURL}');
+
+// load the token into the store
+const token = '...';
+pb.authStore.save(token, null);`
+  const dartCode = `import 'package:pocketbase/pocketbase.dart';
+
+final pb = PocketBase('${baseURL}');
+
+// load the token into the store
+final token = '...';
+pb.authStore.save(token, null);`
+
+  const resetToken = () => {
+    setToken('')
+    setCodeTab('js')
+  }
 
   return (
     <Modal
@@ -62,7 +96,12 @@ export default function RecordImpersonateModal({ show, onHide, collection, recor
             Close
           </button>
           {token ? (
-            <button type="button" className="btn btn-outline-primary" onClick={() => setToken('')} disabled={loading}>
+            <button
+              type="button"
+              className="btn btn-outline-primary"
+              onClick={resetToken}
+              disabled={loading}
+            >
               Generate new one
             </button>
           ) : (
@@ -80,7 +119,21 @@ export default function RecordImpersonateModal({ show, onHide, collection, recor
             <code className="text-break small">{token}</code>
             <CopyButton text={token} title="Copy token" className="btn btn-sm btn-outline-success" />
           </div>
-          <CodeBlock code={code} language="js" title="Use the token" />
+          <div className="mb-2">
+            <Tabs
+              tabs={[
+                { key: 'js', label: 'JS SDK' },
+                { key: 'dart', label: 'Dart SDK' },
+              ]}
+              active={codeTab}
+              onChange={setCodeTab}
+              className="mb-2"
+            />
+            <CodeBlock
+              code={codeTab === 'dart' ? dartCode : jsCode}
+              language={codeTab === 'dart' ? 'dart' : 'js'}
+            />
+          </div>
         </>
       ) : (
         <>

@@ -1,0 +1,147 @@
+site_name: Coronet
+site_url: https://nimcoronet.github.io/coronet/
+repo_url: https://github.com/nimcoronet/coronet
+repo_name: nimcoronet/coronet
+edit_uri: edit/main/docs/
+docs_dir: docs
+
+exclude_docs: |
+  requirements.txt
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+nav:
+  - Home: index.md
+  - User guide: wiki/Home.md
+  - Getting started:
+      - Quickstart: wiki/getting-started/quickstart.md
+      - Installation and building: wiki/getting-started/installation.md
+      - Command line: wiki/getting-started/cli.md
+      - Configuration and the data directory: wiki/getting-started/configuration.md
+      - Deployment: wiki/getting-started/deployment.md
+  - Concepts:
+      - Collections: wiki/concepts/collections.md
+      - Fields (all 14 types): wiki/concepts/fields.md
+      - Records: wiki/concepts/records.md
+      - API rules: wiki/concepts/api-rules.md
+      - Filter syntax: wiki/concepts/filter-syntax.md
+      - Authentication: wiki/concepts/authentication.md
+      - Anonymous auth: wiki/concepts/anonymous-auth.md
+      - Files and thumbnails: wiki/concepts/files-and-thumbnails.md
+      - Realtime: wiki/concepts/realtime.md
+      - Settings: wiki/concepts/settings.md
+      - Email: wiki/concepts/email.md
+      - S3 storage: wiki/concepts/s3-storage.md
+      - Backups: wiki/concepts/backups.md
+      - Logs: wiki/concepts/logs.md
+      - Cron jobs: wiki/concepts/crons.md
+  - Web API:
+      - Overview: wiki/api/overview.md
+      - Records: wiki/api/records.md
+      - Record auth: wiki/api/auth.md
+      - Collections: wiki/api/collections.md
+      - Files: wiki/api/files.md
+      - Realtime: wiki/api/realtime.md
+      - Batch: wiki/api/batch.md
+      - Settings: wiki/api/settings.md
+      - Logs: wiki/api/logs.md
+      - Backups: wiki/api/backups.md
+      - Crons: wiki/api/crons.md
+      - Health: wiki/api/health.md
+      - SQL console: wiki/api/sql.md
+  - Admin dashboard:
+      - Overview: wiki/admin-ui/overview.md
+      - Collections and the collection editor: wiki/admin-ui/collections.md
+      - Records: wiki/admin-ui/records.md
+      - Settings: wiki/admin-ui/settings.md
+      - Logs: wiki/admin-ui/logs.md
+      - Developing the dashboard: wiki/admin-ui/development.md
+  - Nim library:
+      - Embedding Coronet: wiki/library/embedding.md
+      - App lifecycle: wiki/library/app-lifecycle.md
+      - Hooks reference: wiki/library/hooks.md
+      - Routing and middlewares: wiki/library/routing.md
+      - Working with records: wiki/library/records.md
+      - Working with collections: wiki/library/collections.md
+      - Migrations: wiki/library/migrations.md
+      - Typed collections (DSL): wiki/library/dsl.md
+      - Mailer: wiki/library/mailer.md
+      - Filesystem: wiki/library/filesystem.md
+      - Tools (security, cron, datetime, ...): wiki/library/tools.md
+  - Internals:
+      - Architecture: wiki/internals/architecture.md
+      - Database layer: wiki/internals/database.md
+      - Request pipeline: wiki/internals/request-pipeline.md
+      - Hook system: wiki/internals/hook-system.md
+      - Testing (unit + JS SDK comparison): wiki/internals/testing.md
+      - Compatibility with PocketBase: wiki/internals/compatibility.md
+      - Documentation site: wiki/internals/docs-site.md
+      - Contributing: wiki/contributing.md
+  - Design & specs:
+      - Architecture: ARCHITECTURE.md
+      - API layer spec: API-SPEC.md
+      - Core spec: CORE-SPEC.md
+      - Typed collections DSL spec: DSL-SPEC.md
+      - S3 storage spec: S3-SPEC.md
+      - Admin UI spec: UI-SPEC.md
+      - Decisions & known gaps: DECISIONS.md
+      - Feasibility audit: feasibility-audit.md
+  - PocketBase reference:
+      - Records API: pocketbase-ref/01-records-api.md
+      - Authentication: pocketbase-ref/02-auth.md
+      - Collections & fields: pocketbase-ref/03-collections-fields.md
+      - Filter & search: pocketbase-ref/04-filter-search.md
+      - Other APIs: pocketbase-ref/05-other-apis.md
+      - Core app, hooks, CLI: pocketbase-ref/06-core-app-hooks-cli.md
+      - Admin UI: pocketbase-ref/07-admin-ui.md
+  - Proposals & queued requests:
+      - Typed hooks proposal: proposals/TYPED-HOOKS.md
+      - Typed collections DSL request: queued/DSL-REQUEST.md
+      - Wiki request: queued/WIKI-REQUEST.md
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+validation:
+  nav:
+    omitted_files: info
+    not_found: warn
+    absolute_links: info
+  links:
+    not_found: warn
+    absolute_links: info
+    unrecognized_links: info
+    anchors: info

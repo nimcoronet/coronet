@@ -9,6 +9,7 @@ import RecordsList from './RecordsList.jsx'
 import RecordEditor from './RecordEditor.jsx'
 import RecordPreviewModal from './RecordPreviewModal.jsx'
 import CollectionEditor from './editor/CollectionEditor.jsx'
+import ApiPreviewModal from './apiPreview/ApiPreviewModal.jsx'
 import './collections.css'
 
 function collectionTypeIcon(collection) {
@@ -30,6 +31,7 @@ export default function CollectionsPage() {
   const [collectionEditor, setCollectionEditor] = useState({ show: false, collection: null })
   const [editor, setEditor] = useState({ show: false, record: null })
   const [preview, setPreview] = useState({ show: false, record: null })
+  const [apiPreview, setApiPreview] = useState({ show: false, session: 0 })
   const [refreshKey, setRefreshKey] = useState(0)
   const prevCollectionIdRef = useRef(null)
   const openedRecordRef = useRef('')
@@ -106,6 +108,7 @@ export default function CollectionsPage() {
     if (prevCollectionIdRef.current && id && prevCollectionIdRef.current !== id) {
       setEditor({ show: false, record: null })
       setPreview({ show: false, record: null })
+      setApiPreview((prev) => (prev.show ? { ...prev, show: false } : prev))
       setSidebarOpen(false)
     }
     prevCollectionIdRef.current = id
@@ -227,6 +230,14 @@ export default function CollectionsPage() {
     [resolved?.id, recordParam, updateQuery],
   )
 
+  const openApiPreview = useCallback(() => {
+    setApiPreview((prev) => ({ show: true, session: prev.session + 1 }))
+  }, [])
+
+  const closeApiPreview = useCallback(() => {
+    setApiPreview((prev) => ({ ...prev, show: false }))
+  }, [])
+
   const openCollectionEditor = useCallback((collectionModel) => {
     setCollectionEditor({ show: true, collection: collectionModel })
   }, [])
@@ -338,6 +349,17 @@ export default function CollectionsPage() {
                 <i className="bi bi-arrow-clockwise" aria-hidden="true" />
               </button>
             )}
+            {resolved && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary nb-api-preview-btn"
+                onClick={openApiPreview}
+                title="API preview"
+              >
+                <i className="bi bi-code-slash me-1" aria-hidden="true" />
+                API preview
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-sm btn-outline-secondary btn-collection-settings"
@@ -423,6 +445,13 @@ export default function CollectionsPage() {
         collection={resolved}
         record={preview.record}
         onHide={handlePreviewHide}
+      />
+
+      <ApiPreviewModal
+        key={`${resolved?.id || 'none'}:${apiPreview.session}`}
+        show={apiPreview.show}
+        collection={resolved}
+        onHide={closeApiPreview}
       />
     </div>
   )

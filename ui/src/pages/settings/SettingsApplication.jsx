@@ -14,6 +14,7 @@ import ApplicationSection from './ApplicationSection.jsx'
 import RateLimitsSection from './RateLimitsSection.jsx'
 import TrustedProxySection from './TrustedProxySection.jsx'
 import SuperuserIPsSection from './SuperuserIPsSection.jsx'
+import { applyAccentTheme } from '../../store/AppContext.jsx'
 import {
   SettingsPage,
   SettingsLoader,
@@ -236,9 +237,11 @@ export default function SettingsApplication() {
 
   const accentColor = form?.meta?.accentColor || ''
   useEffect(() => {
-    if (!accentColor || !isValidHexColor(accentColor)) return undefined
+    if (!accentColor || !isValidHexColor(accentColor) || !isDarkEnoughForWhiteText(accentColor)) {
+      return undefined
+    }
     const timer = setTimeout(() => {
-      document.documentElement.style.setProperty('--accentColor', expandHex(accentColor))
+      applyAccentTheme(expandHex(accentColor), { updateMeta: false })
     }, 100)
     return () => clearTimeout(timer)
   }, [accentColor])
@@ -247,9 +250,9 @@ export default function SettingsApplication() {
     return () => {
       const saved = savedAccentRef.current
       if (saved && isValidHexColor(saved)) {
-        document.documentElement.style.setProperty('--accentColor', expandHex(saved))
+        applyAccentTheme(expandHex(saved))
       } else {
-        document.documentElement.style.removeProperty('--accentColor')
+        applyAccentTheme('')
       }
     }
   }, [])
@@ -286,6 +289,12 @@ export default function SettingsApplication() {
 
     const saved = await save({ successMessage: 'Successfully saved application settings.' })
     if (!saved) return
+
+    const savedAccent = saved?.meta?.accentColor
+    if (savedAccent && isValidHexColor(savedAccent)) {
+      savedAccentRef.current = expandHex(savedAccent)
+      applyAccentTheme(savedAccentRef.current)
+    }
 
     if (superuserIPsChanged) {
       try {

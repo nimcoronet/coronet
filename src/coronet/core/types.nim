@@ -371,6 +371,11 @@ type
     bootstrapped*: bool
     pendingLogs*: seq[LogEntry]
     mailQueue*: seq[MailMessage]
+    anonymousAuth*: Table[string, int]
+      ## Coronet extension (not in PocketBase): anonymous auth config,
+      ## keyed by auth collection name or id -> retention days
+      ## (0 = no cleanup). Set through `enableAnonymousAuth`
+      ## (apis/records_anonymous.nim) or the `--anonymousAuth` CLI flag.
 
     # lifecycle hooks
     onBootstrap*: Hook[BootstrapEvent]

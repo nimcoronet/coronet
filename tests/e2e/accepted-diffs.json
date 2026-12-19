@@ -1,0 +1,4 @@
+{
+  "files_thumb_and_url": "Thumbnail bytes differ: Coronet encodes with vendored stb (PNG/JPEG) while PocketBase uses Go's image encoders; dimensions and headers match.",
+  "logs_list_filter": "Request log data.details for errors stores Coronet's ApiError data/null instead of PocketBase's wrapped Go error text."
+}

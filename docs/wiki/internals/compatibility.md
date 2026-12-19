@@ -20,19 +20,16 @@ Additive features with no PocketBase counterpart:
 |---|---|
 | **JS hooks VM (`jsvm` / `pb_hooks`) not implemented** | No JavaScript runtime or `pb_hooks` loading; use Nim `App` hooks and `app.cron`. `docs/DECISIONS.md` leaves jsvm undecided. |
 | **No generic `OnModel*` hooks** | Only `onRecord*`, `onCollection*` and other typed hook events exist; Nim has no generic `Model`. See [Hook system](hook-system.md). |
-| **No `POST /api/sql` endpoint** | The admin UI SQL console (`ui/src/pages/settings/SettingsSql.jsx`) calls `POST /api/sql`, but `src/coronet/apis/base.nim` registers no SQL route and no `apis/sql.nim` exists; a stock server answers `404` and the page shows "The SQL console endpoint is not available on this server (404)." |
-| **No `POST /api/settings/apple/generate-client-secret` route** | `src/coronet/apis/settings.nim` registers only `GET/PATCH /api/settings`, `POST /api/settings/test/s3` and `POST /api/settings/test/email`; the Apple provider modal (`ui/src/pages/collections/editor/ProviderSettingsModal.jsx`) tells users to paste a generated secret. Users must generate it elsewhere (`docs/DECISIONS.md`). |
 | **Not verified against real external services** | S3 is tested only against the in-process fake S3 (`tests/fakes3.nim`), not a real AWS/MinIO bucket; OAuth2 has all 32 providers but tests mock `oauth2FetchToken`/`oauth2FetchUser` (no live provider); SMTP is tested against an in-process fake SMTP server (`tests/test_mailer.nim`), not a real relay. |
 | **No backup hooks** | No `onBackupCreate` / `onBackupRestore`; backup endpoints fire only request logging (and `onTerminate` on a restore restart). |
-| **Collection-aware file rate limiting** | Files API does not evaluate PocketBase's `<collection>:file` / `*:file` rate-limit tags; only global rate-limit rules apply (the admin UI rate-limit help lists `*:file`, but the files routes do not bind a collection rate limiter). |
 
 ## Accepted and known divergences
 
 | Area | Coronet vs PocketBase |
 |---|---|
-| **POST with no `Content-Length`/chunked body** | `std/asynchttpserver` answers `411 Content-Length required.` before the handler; PocketBase accepts it. Browsers, Node `fetch` and the SDK send `Content-Length: 0`; only bare requests such as `curl -X POST` are affected. (`src/coronet/apis/server.nim`) |
 | **Request log `data.details` for errors** | Coronet stores the `ApiError.data` copy when non-empty, otherwise `null`; PocketBase stores the wrapped Go error text (e.g. `sql: no rows in result set`). Accepted; `logs_list_filter` exercises it. (`src/coronet/apis/middlewares.nim`) |
-| **Thumbnails and download responses** | Vendored stb decodes png/jpeg/gif/bmp and encodes png/jpeg: GIF/BMP thumbs become PNG; WebP sources cannot be decoded and fall back to the original; sources over 64,000,000 pixels are refused (PocketBase has no limit); output bytes differ from Go's encoders. No `ThumbError` download-event field. Downloads do not implement `Range`, `If-Modified-Since`, `Last-Modified` or ETag; the whole file is read into memory and streamed in 64 KiB chunks above 1 MiB. (`tools/thumbs.nim`, `apis/files.nim`) |
+| **Thumbnails** | Vendored stb decodes png/jpeg/gif/bmp and encodes png/jpeg: GIF/BMP thumbs become PNG; WebP sources cannot be decoded and fall back to the original; sources over 64,000,000 pixels are refused (PocketBase has no limit); output bytes differ from Go's encoders. No `ThumbError` download-event field. (`tools/thumbs.nim`, `apis/files.nim`) |
+| **S3 full file downloads** | S3 `206` responses use ranged GETs, but full `200` responses load the whole object into memory before streaming it in 64 KiB chunks (local files stream directly from disk). Range, `If-Range`, `Last-Modified` and conditional requests match Go's `http.ServeContent`; no ETag is emitted. (`core/filesystem.nim`, `apis/files.nim`, `tools/servecontent.nim`) |
 | **Regex options in fields** | Text/password `pattern`, `autogeneratePattern` and `id` pattern use the Nim `regex` package, not Go's RE2. Common invalid patterns return Go's exact error text, but some Go-accepted patterns are rejected (e.g. `(?<name>...)`, `a{,}`, `a{0,1000}`), answering `validation_invalid_regex` `"Invalid regular expression."`. (`core/fields.nim`) |
 | **`?fields=` on paginated results** | Picker applies only to `items` inside the envelope; pagination is detected by JSON shape (exact keys `page`, `perPage`, `totalItems`, `totalPages`, `items`) rather than Go type. (`core/request.nim`) |
 | **Password fields are never filterable by non-superusers (deliberate divergence)** | PocketBase lets anyone the list rule allows filter or sort on a non-hidden custom `password` field (e.g. `pin~'$2a$10$a%'`), which leaks the bcrypt hash character by character. Coronet treats every password field as hidden for client `filter`/`sort`, including relation paths (`lock.pin`): non-superusers get `400`. API rules may still reference password fields, and superusers are unaffected. Realtime subscription filters follow the same rule (hidden and password fields only for superusers). (`core/resolver.nim` `isNonFilterable`, `apis/realtime.nim`) |
@@ -52,7 +49,6 @@ The dashboard is a re-implementation of PocketBase's UI:
 
 | Difference | Details |
 |---|---|
-| **No SQL backend route** | See gaps table; the SQL console page receives 404 on a stock server. |
 | **No API preview modal** | `docs/UI-SPEC.md` lists `apiPreview/` as nice-to-have; absent from `ui/src`. |
 | **No auth-providers tab/unlink UI** | Record editor has no tabs or `_externalAuths` management UI (`ui/src/pages/collections/RecordEditor.jsx`). |
 | **Impersonation SDK tabs** | Only a JS SDK snippet (`RecordImpersonateModal.jsx`), no Dart tab. |
@@ -61,7 +57,6 @@ The dashboard is a re-implementation of PocketBase's UI:
 
 ## Documentation inconsistencies found
 
-- `docs/API-SPEC.md` lists `POST /api/settings/apple/generate-client-secret`, not registered in `src/coronet/apis/settings.nim`.
 - `docs/UI-SPEC.md` describes components absent from `ui/src` (API preview, auth-provider tab, `VITE_BACKEND_URL` port example).
 
 ## See also

@@ -46,9 +46,8 @@ Global notes:
   token and returns `403 Insufficient permissions to access the resource.`.
 - Global 32 MiB body limit applies except `POST /api/backups/upload`, which
   unbinds it (the server-level 256 MiB socket cap still applies). Global rate
-  limiter, CORS and security headers apply. Bare `POST` requests with no
-  `Content-Length`/body get the server-level `411 Length Required` response;
-  send `-d ''`.
+  limiter, CORS and security headers apply. A bare `POST` with no
+  `Content-Length` is treated as an empty body, as in PocketBase.
 - Active backup marker: app store key `"@activeBackup"` (`ActiveBackupStoreKey`).
   It is set while `createBackup`/`restoreBackup` run; `canBackup` in health and
   the delete/create/restore guards consult it.

@@ -111,15 +111,17 @@ The handler creates a `FileDownloadRequestEvent` with `collection`, `record`, `f
 
 #### Response headers and body
 
-- The stored blob's content type is derived from the served name and content (`contentTypeFor`):
+- The stored blob's metadata (size, modification time) is loaded via `FileSystem.attributes`; only the first 512 bytes are read for content sniffing. The content type is derived from the served name and those bytes (`contentTypeFor`):
   - Extension overrides are applied first: `.svg` -> `image/svg+xml`, `.css` -> `text/css`, `.js`/`.mjs` -> `text/javascript`, `.xlsx`/`.docx`/`.pptx` -> the Office Open XML types.
   - Otherwise MIME detection uses magic bytes, then extension lookup, then text/plain/octet-stream. If the detected type is `text/plain`, `text/html`, or `text/xml` and the bytes are valid UTF-8, `; charset=utf-8` is appended.
   - Fallback is `application/octet-stream`.
 - `Content-Disposition`: `attachment` when `?download` is one of Go's `strconv.ParseBool` true values (`"1"`, `"t"`, `"T"`, `"TRUE"`, `"true"`, `"True"`); otherwise `inline` initially. If inline and the content type is not in the inline allow-list below, it becomes `attachment`. The filename is quoted with Go-style escaping.
 - Inline-servable content types: `image/png`, `image/jpg`, `image/jpeg`, `image/jxl`, `image/gif`, `image/webp`, `image/x-icon`, `image/bmp`, `video/webm`, `video/mp4`, `video/3gpp`, `video/quicktime`, `video/x-ms-wmv`, `audio/basic`, `audio/aiff`, `audio/mpeg`, `audio/midi`, `audio/mp3`, `audio/wave`, `audio/wav`, `audio/x-wav`, `audio/x-mpeg`, `audio/x-m4a`, `audio/aac`, `application/pdf`, `application/x-pdf`. Everything else is served as attachment unless the hook overrides headers.
-- Headers set if missing: `Content-Type`, `Content-Security-Policy: default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; sandbox`, `Cache-Control: max-age=2592000, stale-while-revalidate=86400`, `Content-Disposition`. The handler removes the global `X-Frame-Options: SAMEORIGIN` header on the response so uploaded files can be embedded.
-- Files of 1 MiB or less (`StreamThreshold = 1024 * 1024`) are written into the response body. Files larger than 1 MiB are streamed in 64 KiB chunks after setting `Content-Length` to the full size (status 200).
-- Missing stored objects or read failures answer `404` (or the hook's response if it wrote one). The S3/local differences are handled by `FileSystem.read`.
+- Headers set if missing: `Content-Type`, `Content-Security-Policy: default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; sandbox`, `Cache-Control: max-age=2592000, stale-while-revalidate=86400`, `Content-Disposition`. `Last-Modified` is set from the file modification time (HTTP GMT date, omitted when zero). The handler removes the global `X-Frame-Options: SAMEORIGIN` header on the response so uploaded files can be embedded.
+- Every 200/206 response adds `Accept-Ranges: bytes` and the correct `Content-Length`. Conditional requests follow Go's `http.ServeContent` (no ETag is emitted): `If-Match` (only `*` passes) / `If-Unmodified-Since` -> `412`; `If-None-Match` (`*` matches) / `If-Modified-Since` (second precision) -> `304` with `Content-Type` and `Content-Length` removed; `If-Range` keeps the range only for a date equal to the modification time.
+- `Range` (`bytes=` only) serves `206` with `Content-Range` for a single range, `206 multipart/byteranges` (each part with `Content-Range` and `Content-Type`) for multiple ranges, and `416` for unsatisfiable/malformed ranges (`Content-Range: bytes */size` only for out-of-bounds; plain-text `invalid range` / `invalid range: failed to overlap`). Range totals larger than the file size (or more than 200 ranges) are ignored and the full `200` file is sent.
+- Responses of 1 MiB or less (`StreamThreshold = 1024 * 1024`) are written into the response body. Larger responses are streamed in 64 KiB chunks: local storage streams the requested file offset/length directly from disk, S3 `206` responses use a ranged GET per range, and full `200` S3 responses load the object then stream it from memory. Thumbnails use the same download path and support Range/conditional requests too.
+- Missing stored objects or read failures answer `404` (or the hook's response if it wrote one). The S3/local differences are handled by the filesystem methods.
 
 Examples:
 

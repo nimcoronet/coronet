@@ -3,6 +3,7 @@ import Field from '../../../components/Field.jsx'
 import Modal from '../../../components/Modal.jsx'
 import Toggle from '../../../components/Toggle.jsx'
 import ProviderLogo from './ProviderLogo.jsx'
+import AppleSecretModal from './AppleSecretModal.jsx'
 import {
   LARK_SITES,
   applyLarkSite,
@@ -34,15 +35,20 @@ export default function ProviderSettingsModal({
   const [oidcMode, setOidcMode] = useState('idtoken')
   const [larkSite, setLarkSite] = useState('lark')
   const [localError, setLocalError] = useState('')
+  const [appleSecretOpen, setAppleSecretOpen] = useState(false)
 
   useEffect(() => {
-    if (!show) return
+    if (!show) {
+      setAppleSecretOpen(false)
+      return
+    }
     const initial = deepClone(config || {})
     setForm(initial)
     setHadInitialSecret(Object.prototype.hasOwnProperty.call(initial, 'clientSecret'))
     setOidcMode(initial.userInfoURL ? 'userinfo' : 'idtoken')
     setLarkSite(larkSiteFromConfig(initial))
     setLocalError('')
+    setAppleSecretOpen(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [show, providerInfo?.name, isNew])
 
@@ -231,9 +237,10 @@ export default function ProviderSettingsModal({
   )
 
   return (
-    <Modal
-      show={!!show && !!providerInfo}
-      onHide={onHide}
+    <>
+      <Modal
+        show={!!show && !!providerInfo}
+        onHide={onHide}
       title={`${activeInfo.displayName || activeInfo.name}${
         activeInfo.displayName && activeInfo.displayName !== activeInfo.name
           ? ` (${activeInfo.name})`
@@ -310,6 +317,19 @@ export default function ProviderSettingsModal({
             autoComplete="new-password"
           />
         </Field>
+
+        {providerName === 'apple' && (
+          <div className="mb-3">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              onClick={() => setAppleSecretOpen(true)}
+            >
+              <i className="bi bi-key me-1" aria-hidden="true" />
+              Generate secret
+            </button>
+          </div>
+        )}
 
         {(selfHosted || mailcow) && (
           <>
@@ -509,13 +529,22 @@ export default function ProviderSettingsModal({
           </>
         )}
 
-        {providerName === 'apple' && (
-          <div className="form-text">
-            Paste the generated Apple client secret in the Client secret field above.
-          </div>
-        )}
       </form>
       )}
-    </Modal>
+      </Modal>
+
+      {providerName === 'apple' && (
+        <AppleSecretModal
+          show={appleSecretOpen}
+          onHide={() => setAppleSecretOpen(false)}
+          onGenerate={(secret) =>
+            setForm((prev) => ({
+              ...prev,
+              clientSecret: secret,
+            }))
+          }
+        />
+      )}
+    </>
   )
 }

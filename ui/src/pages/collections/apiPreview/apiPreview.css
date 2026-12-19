@@ -1,0 +1,124 @@
+.nb-api-preview-dialog {
+  --bs-modal-width: 900px;
+  max-width: min(900px, 95vw);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.nb-api-preview-dialog .modal-content {
+  overflow: hidden;
+  border-radius: 0.75rem;
+}
+
+.nb-api-preview {
+  height: min(78vh, 720px);
+  min-height: 420px;
+}
+
+.nb-api-sidebar {
+  width: 195px;
+  flex: 0 0 195px;
+  overflow: auto;
+}
+
+.nb-api-sidebar .nb-api-tab {
+  border: 0;
+  background: transparent;
+  color: var(--bs-secondary-color);
+  text-align: left;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.nb-api-sidebar .nb-api-tab:hover:not(:disabled),
+.nb-api-sidebar .nb-api-tab.active {
+  background: var(--bs-secondary-bg);
+  color: var(--bs-body-color);
+}
+
+.nb-api-sidebar .nb-api-tab.active {
+  font-weight: 500;
+}
+
+.nb-api-sidebar .nb-api-tab:disabled {
+  color: var(--bs-tertiary-color);
+  opacity: 0.65;
+}
+
+.nb-api-content-body {
+  overflow: auto;
+  min-height: 0;
+}
+
+.nb-api-alert {
+  margin: 0.75rem 0;
+}
+
+.nb-api-method {
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}
+
+.nb-api-path {
+  font-family: var(--bs-font-monospace);
+  overflow-wrap: anywhere;
+}
+
+.nb-api-extra {
+  max-width: 200px;
+  font-size: 0.8rem;
+}
+
+.nb-api-table {
+  margin: 0.6rem 0 1rem;
+  font-size: 0.9rem;
+}
+
+.nb-api-table th {
+  font-size: 0.8rem;
+  color: var(--bs-secondary-color);
+}
+
+.nb-api-first-col {
+  white-space: nowrap;
+}
+
+.nb-api-section-row {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+}
+
+.nb-api-subtabs .nav-link {
+  padding: 0.25rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+.nb-api-preview p {
+  font-size: 0.925rem;
+}
+
+.nb-api-preview code {
+  color: var(--bs-code-color);
+}
+
+.nb-filter-op {
+  min-width: 30px;
+  display: inline-block;
+  text-align: center;
+}
+
+@media (max-width: 600px) {
+  .nb-api-preview {
+    flex-direction: column;
+    height: auto;
+    max-height: 78vh;
+  }
+
+  .nb-api-sidebar {
+    width: 100%;
+    flex: 0 0 auto;
+    max-height: 140px;
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--bs-border-color);
+  }
+}

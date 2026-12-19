@@ -1,5 +1,7 @@
 # Coronet
 
+[![CI](https://github.com/nimcoronet/coronet/actions/workflows/ci.yml/badge.svg)](https://github.com/nimcoronet/coronet/actions/workflows/ci.yml)
+
 A backend in a single file, written in Nim and compatible with [PocketBase](https://pocketbase.io)'s
 REST and realtime API: the official `pocketbase` JS SDK works with it unchanged.
 

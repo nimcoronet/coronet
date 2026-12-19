@@ -30,6 +30,9 @@ Flags:
   --indexFallback    serve publicDir/index.html for unknown paths (default true)
   --dev              verbose logging (prints logs and SQL errors)
   --encryptionEnv=N  env var holding a 32 chars key used to encrypt the settings
+  --anonymousAuth=LIST
+                     comma separated auth collections with anonymous auth
+                     enabled (optional :days retention per entry, e.g. users:7,guests:0)
 ```
 
 The comment at the top of `src/coronet/cli.nim` also lists `coronet superuser otp EMAIL`, but there
@@ -64,6 +67,7 @@ is no `otp` action in the implementation: it answers `Error: unknown superuser a
 | `--indexFallback[=BOOL]` | bool | `true` | With `publicDir` active, serves `<publicDir>/index.html` for unknown paths that have no file extension when `<publicDir>/index.html` exists (SPA fallback). The flag is true when it has no value or the value is exactly `true`; any other non-empty value (for example `--indexFallback=false`) disables it. |
 | `--dev` | bool | `false` | Sets `AppConfig.isDev = true`. Accepted log entries are also printed to stderr as `[DEBUG|INFO|WARN|ERROR] message data`, unhandled request-handler exceptions print a stack trace to stderr, and OTP requests create a new OTP instead of reusing a recent one. Settings `logs.minLevel`/`logs.maxDays` still filter what is logged. HTTP 500 responses always hide internal error messages. |
 | `--encryptionEnv=VAR` | string | `""` | Sets `AppConfig.encryptionEnv` to the **name** of the environment variable holding the 32-byte settings encryption key. See [Configuration](configuration.md#settings-encryption). |
+| `--anonymousAuth=LIST` | comma-separated entries | disabled | Enables the [anonymous auth](../concepts/anonymous-auth.md) extension for the listed auth collections. Each entry is `<collection>` or `<collection>:<days>` (retention days for the hourly cleanup; default 30; `0` disables cleanup for that collection), e.g. `users` or `users:7,guests:0`. Whitespace around entries is stripped. Invalid input (bad/non-integer/negative days, more than one `:`, empty name) fails with `Error: --anonymousAuth: ...` and exit 1. The collections are validated during bootstrap: each must exist, be an auth collection and not use MFA, otherwise startup fails with a clear `anonymous auth: ...` error (the `anonymous` bool field is added and a required `email` field is made optional automatically). |
 | `--h`, `--help`, `-h` | flag | — | Print usage and exit 0. |
 | `--v`, `--version`, `-v` | flag | — | Print `Coronet v0.1.0` and exit 0. |
 
@@ -184,6 +188,7 @@ still registered is re-applied by the next bootstrap/serve.
 - [Installation and building](installation.md)
 - [Configuration and the data directory](configuration.md)
 - [Deployment](deployment.md)
+- [Anonymous auth](../concepts/anonymous-auth.md)
 - [Migrations](../library/migrations.md)
 - [App lifecycle](../library/app-lifecycle.md)
 - [Backups](../concepts/backups.md)

@@ -272,6 +272,87 @@ No mailer or settings hooks are fired by this endpoint; the pluggable
 | 400 | `Failed to send the test email. Raw error: \n<msg>` | Implementation failure (default: `SMTP is not configured.`), `data: {}`. |
 | 401/403/429 | See common auth errors | — |
 
+## POST /api/settings/apple/generate-client-secret
+
+Generates a Sign in with Apple **client secret**: a short-lived ES256 JWT
+signed with the account's Apple .p8 private key, ready to be pasted into the
+`clientSecret` field of the Apple auth provider. The private key itself is
+never stored; only the resulting token is kept by the caller.
+
+The signature is produced by Coronet's pure-Nim ES256 implementation
+(`coronet/tools/ecdsa`: RFC 6979 deterministic nonces), so no OpenSSL or other
+crypto backend is involved.
+
+### Authentication
+
+Superuser auth required.
+
+### Body
+
+| Field | Type | Required | Validation |
+|---|---|---|---|
+| `clientId` | string | yes | Non-empty (else `validation_required` `Cannot be blank.`). The app's identifier (aka Service ID). |
+| `teamId` | string | yes | Non-empty; exactly 10 characters (else `validation_length_invalid` `The length must be exactly 10.` with params `{"max":10,"min":10}`). |
+| `keyId` | string | yes | Non-empty; exactly 10 characters (same error as `teamId`). |
+| `privateKey` | string | yes | Non-empty and must match `(?m)-----BEGIN PRIVATE KEY----[\s\S]+-----END PRIVATE KEY-----` (else `validation_match_invalid` `Must be in a valid format.`). Apple .p8 content (PKCS#8); leading/trailing whitespace is tolerated. |
+| `duration` | int | yes | Seconds the secret stays valid; not 0/blank, min 1 (else `validation_min_greater_equal_than_required` `Must be no less than 1.` with params `{"threshold":1}`), max 15777000 (~6 months; else `validation_max_less_equal_than_required` `Must be no greater than 15777000.` with params `{"threshold":15777000}`). |
+
+All field errors are reported together under `data` (keys sorted
+alphabetically, like the Go reference). A `duration` of `0`, `null` or missing
+counts as blank (`validation_required`), as in the reference.
+
+### Behaviour
+
+- Validation failure → `400 Invalid client secret data.` with the per-field
+  `data` errors.
+- A key that passes the regex but does not parse as an EC P-256 key →
+  `400 Failed to generate client secret. Raw error: \n<msg>` (`data: {}`).
+  Known messages match the Go reference exactly:
+  - invalid base64/PEM structure:
+    `invalid key: Key must be a PEM encoded PKCS1 or PKCS8 key.`
+  - RSA or other non-EC keys: `key is not a valid ECDSA private key.`
+  - EC keys on other curves (e.g. P-384): `key is invalid.`
+- Otherwise the endpoint returns the signed secret.
+
+### Response
+
+`200` with the token:
+
+```json
+{"secret": "<jwt>"}
+```
+
+The JWT header is `{"alg":"ES256","kid":"<keyId>","typ":"JWT"}` and the
+claims follow golang-jwt v5's `RegisteredClaims` order:
+`iss` = teamId, `sub` = clientId, `aud` =
+`["https://appleid.apple.com"]` (single-element array), `iat` = now (unix
+seconds), `exp` = now + duration. The signature is the raw 64-byte `r || s`
+ECDSA signature, base64url-encoded without padding.
+
+Example:
+
+```bash
+curl -X POST http://127.0.0.1:8090/api/settings/apple/generate-client-secret \
+  -H "Authorization: <superuser token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "clientId": "com.example.app",
+    "teamId": "TEAMID1234",
+    "keyId": "KEYID12345",
+    "privateKey": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----",
+    "duration": 15777000
+  }'
+```
+
+### Errors
+
+| Status | Message | When |
+|---|---|---|
+| 400 | `An error occurred while loading the submitted data.` | Invalid JSON/body or wrong field types (`data: {}`). |
+| 400 | `Invalid client secret data.` | Field validation errors (`data` validation map). |
+| 400 | `Failed to generate client secret. Raw error: \n<msg>` | Key parse/curve failure (messages above), `data: {}`. |
+| 401/403/429 | See common auth errors | — |
+
 ## Settings shape, defaults and validation
 
 `validateSettings` merges `defaultSettings()` under the submitted object and
@@ -449,9 +530,6 @@ const emailOk = await pb.settings.testEmail('users', 'test@example.com', 'verifi
 
 ## Not implemented
 
-- `POST /api/settings/apple/generate-client-secret` (present in PocketBase and
-  listed in `docs/API-SPEC.md`) has no handler in Coronet; the route does not
-  exist.
 - No `onModelUpdate` / `onModelValidate` / `onModelAfterUpdateSuccess` hooks
   are fired for settings saves (Coronet has no Model-level hooks).
 

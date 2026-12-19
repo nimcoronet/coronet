@@ -1,6 +1,6 @@
 # Records
 
-Source: `ui/src/pages/collections/CollectionsPage.jsx`, `ui/src/pages/collections/RecordsList.jsx`, `ui/src/pages/collections/RecordsSearchbar.jsx`, `ui/src/pages/collections/recordsUtils.js`, `ui/src/pages/collections/RecordEditor.jsx`, `ui/src/pages/collections/RecordFormFields.jsx`, `ui/src/pages/collections/RecordEditorAuthFields.jsx`, `ui/src/pages/collections/recordHelpers.js`, `ui/src/pages/collections/RecordImpersonateModal.jsx`, `ui/src/pages/collections/RecordPreviewModal.jsx`, `ui/src/pages/collections/RelationPickerModal.jsx`, `ui/src/fields/`, `ui/src/fields/options/`
+Source: `ui/src/pages/collections/CollectionsPage.jsx`, `ui/src/pages/collections/RecordsList.jsx`, `ui/src/pages/collections/RecordsSearchbar.jsx`, `ui/src/pages/collections/recordsUtils.js`, `ui/src/pages/collections/RecordEditor.jsx`, `ui/src/pages/collections/RecordFormFields.jsx`, `ui/src/pages/collections/RecordEditorAuthFields.jsx`, `ui/src/pages/collections/RecordExternalAuths.jsx`, `ui/src/pages/collections/recordHelpers.js`, `ui/src/pages/collections/RecordImpersonateModal.jsx`, `ui/src/pages/collections/RecordPreviewModal.jsx`, `ui/src/pages/collections/RelationPickerModal.jsx`, `ui/src/fields/`, `ui/src/fields/options/`
 
 Records are viewed and edited on the Collections screen (`#/collections`). Base and auth collections use the record editor offcanvas; view collections use a read-only preview modal. This page covers the records table, search/sort/expand behavior, bulk actions, the record editor and its field widgets, drafts, impersonation and preview.
 
@@ -68,7 +68,7 @@ The locked state reacts when the setting changes (`settings.meta.hideControls`) 
 
 ### Header and More options
 
-The top row shows "New record" or `ID: <id>` plus a collection type badge, and a **More options** dropdown. Items are assembled as:
+The top row shows "New record" or "ID: <id>" plus a collection type badge, and a **More options** dropdown. For existing records in auth collections other than `_superusers`, tabs appear below the header: **Account** (the main form) and **Auth providers**. Switching tabs is disabled while loading or saving; opening another record or duplicating resets to Account. Items are assembled as:
 
 - Existing auth record in a non-`_superusers` collection:
   - **Send verification email** when `!form.verified && form.email`: confirm `Do you really want to send verification email to <email>?` (Yes "Send"); calls `requestVerification(form.email)`, toast `Verification email sent.`
@@ -79,6 +79,12 @@ The top row shows "New record" or `ID: <id>` plus a collection type badge, and a
 - **Copy JSON**: copies `redactRecordForJson(form, collection)` as pretty JSON (removes `collectionId`, `collectionName`, `expand`, `password`, `passwordConfirm`, `tokenKey`); success toast `Record copied to clipboard!`, failure toast `Failed to copy record JSON.`
 - Non-view collections: **Duplicate**. Clears the current draft, clones the form via `duplicateFormValues` (removes id, autodate/password fields, primary-key fields, `tokenKey`, `passwordConfirm`), resets original to `{}` and switches to a new-record state. There is no confirmation prompt when duplicating from the editor.
 - Existing records: a divider, then **Delete** (red, disabled while saving): confirm `Do you really want to delete the selected record?` (title "Delete record", Yes "Delete record", danger). Calls `delete(id)`, removes both saved and new-record draft keys, toasts `Successfully deleted <collection> "<id>".`, and calls the parent's delete handler (closes editor, clears `record` param, refreshes list).
+
+**Auth providers tab** (`RecordExternalAuths`, existing auth records only, not `_superusers`):
+
+- On mount (and after an unlink) it lists linked OAuth2 identities with `pb.collection('_externalAuths').getFullList({ filter: 'collectionRef="<collectionId>" && recordRef="<recordId>"' })`, showing a loading indicator while fetching.
+- Each item shows the provider logo (`ProviderLogo`, using the `oauth2Providers` metadata loaded by `AppContext`; generic icon when no logo), the provider display name (falling back to its name), and `ID: <providerId>`. Empty list shows "No external auth providers found."
+- Each item has an unlink button (disabled while its delete is in flight). It confirms `Do you really want to unlink the <name> provider?` (title "Unlink provider", Yes "Unlink", danger), then calls `DELETE /api/collections/_externalAuths/records/{id}` (`pb.collection('_externalAuths').delete(id)`), toasts `Successfully unlinked <name>.`, and reloads the list; errors use `handleApiError` with fallback `Failed to unlink provider.`
 
 ### Form fields
 
@@ -160,8 +166,28 @@ The **Save** button shows `Create` or `Save changes` with a spinner while saving
 `RecordImpersonateModal` (`Generate nonrenewable auth token for <email or id>`, size lg) contains:
 
 - Token duration (in seconds) number input (`min=0`, `step=1`), optional; help/placeholder show the collection's `authToken.duration` when present (`Leave empty to use the collection default (<N>s).`). Negative or non-numeric input shows toast `Token duration must be a non-negative number.`
-- **Generate token** button calls the SDK `collection.impersonate(record.id, seconds, { requestKey: null })` (POST `/api/collections/<name>/impersonate/<id>` with `{duration}`). On success stores the new client's auth token, shows "Auth token generated." toast, displays the token in a green alert with a copy button, and a JS `CodeBlock` "Use the token": `import PocketBase from 'pocketbase'; const pb = new PocketBase('<origin>'); pb.authStore.save('<token>', null);`
-- Footer: Close (disabled while loading) and **Generate new one** after a token exists (clears the token) or **Generate token** before. Errors use `handleApiError` with fallback `Failed to generate auth token.`
+- **Generate token** button calls the SDK `collection.impersonate(record.id, seconds, { requestKey: null })` (POST `/api/collections/<name>/impersonate/<id>` with `{duration}`). On success stores the new client's auth token, shows "Auth token generated." toast, displays the token in a green alert with a copy button, and SDK code tabs (**JS SDK** / **Dart SDK**, Bootstrap tabs, default JS) with literal templates using the API example URL (`getApiExampleURL`: `pb.baseURL`, or the page URL stripped at `/_/`, or the origin; `//localhost` replaced by `//127.0.0.1`):
+  - JS SDK:
+    ```js
+    import PocketBase from 'pocketbase';
+
+    const pb = new PocketBase('<baseURL>');
+
+    // load the token into the store
+    const token = '...';
+    pb.authStore.save(token, null);
+    ```
+  - Dart SDK:
+    ```dart
+    import 'package:pocketbase/pocketbase.dart';
+
+    final pb = PocketBase('<baseURL>');
+
+    // load the token into the store
+    final token = '...';
+    pb.authStore.save(token, null);
+    ```
+- Footer: Close (disabled while loading) and **Generate new one** after a token exists (clears the token and resets to the JS SDK tab) or **Generate token** before. Errors use `handleApiError` with fallback `Failed to generate auth token.`
 
 ## Record preview modal (view collections)
 

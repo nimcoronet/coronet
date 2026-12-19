@@ -787,3 +787,106 @@ proc backupTo*(db: DbConn, destPath: string) =
 # Small helpers mostly useful for diagnostics and tests.
 proc stmtCacheSize*(db: DbConn): int =
   if db.isNil: 0 else: db.stmts.len
+
+# ---------------------------------------------------------------------------
+# SQL console helpers (POST /api/sql)
+# ---------------------------------------------------------------------------
+
+type
+  SqlColumnDef* = object
+    name*: string
+    typeName*: string
+
+proc sqlConsoleError(db: DbConn, rc: cint, fallbackMsg = ""): ref DbError =
+  ## Formats errors like modernc.org/sqlite (`<errstr>: <errmsg> (<code>)`).
+  var code = 0
+  var msg = fallbackMsg
+  if not db.isNil and not db.db.isNil:
+    code = int(sqlite3_extended_errcode(db.db))
+    if msg.len == 0:
+      let m = sqlite3_errmsg(db.db)
+      if m != nil: msg = $m
+  if code == 0: code = int(rc)
+  if code == 0: code = 1
+  if msg.len == 0: msg = "unknown error"
+  var errstr = ""
+  let es = sqlite3_errstr(cint(code))
+  if es != nil: errstr = $es
+  if errstr.len == 0: errstr = "SQL logic error"
+  result = newException(DbError, errstr & ": " & msg & " (" & $code & ")")
+  result.code = code
+
+proc execAllStatements*(db: DbConn, sql: string): int64 =
+  ## Runs every statement in `sql` (sqlite3_exec) and returns the last DML
+  ## change count (`sqlite3_changes64`). Raises DbError with modernc-style msg.
+  checkOpen(db)
+  beginQuery(db)
+  var errmsg: cstring = nil
+  let rc = sqlite3_exec(db.db, cstring(sql), nil, nil, addr errmsg)
+  if rc != SQLITE_OK:
+    var emsg = ""
+    if errmsg != nil:
+      emsg = $errmsg
+      sqlite3_free(cast[pointer](errmsg))
+    raise sqlConsoleError(db, rc, emsg)
+  sqlite3_changes64(db.db)
+
+proc queryAllStatements*(db: DbConn, sql: string, maxRows: int,
+                         columns: var seq[SqlColumnDef],
+                         rows: var seq[seq[DbValue]]) =
+  ## Executes every statement in `sql` sequentially and returns the columns
+  ## and (capped) rows of the LAST statement that produced a result.
+  checkOpen(db)
+  beginQuery(db)
+  columns = @[]
+  rows = @[]
+  var pos = 0
+  while pos < sql.len:
+    let chunk = sql[pos .. ^1]
+    let chunkC = cstring(chunk)
+    var stmt: PStmt = nil
+    var tail: cstring = nil
+    let chunkPtr = cast[int](chunkC)
+    let rc = sqlite3_prepare_v2(db.db, chunkC, -1, stmt, addr tail)
+    if rc != SQLITE_OK:
+      if not stmt.isNil:
+        discard sqlite3_finalize(stmt)
+      raise sqlConsoleError(db, rc)
+    var consumed = 0
+    if tail != nil:
+      consumed = cast[int](tail) - chunkPtr
+    if consumed <= 0:
+      if stmt.isNil:
+        discard sqlite3_finalize(stmt)
+        break
+      consumed = chunk.len
+    if not stmt.isNil:
+      try:
+        let colCount = int(sqlite3_column_count(stmt))
+        var curCols = newSeq[SqlColumnDef](colCount)
+        for i in 0 ..< colCount:
+          let nm = sqlite3_column_name(stmt, cint(i))
+          let dt = sqlite3_column_decltype(stmt, cint(i))
+          curCols[i] = SqlColumnDef(
+            name: if nm == nil: "" else: $nm,
+            typeName: if dt == nil: "" else: ($dt).strip().toUpperAscii)
+        var curRows: seq[seq[DbValue]] = @[]
+        while true:
+          let src = sqlite3_step(stmt)
+          if src == SQLITE_ROW:
+            if colCount > 0 and curRows.len >= maxRows:
+              break
+            if colCount > 0:
+              var row = newSeq[DbValue](colCount)
+              for i in 0 ..< colCount:
+                row[i] = readColumn(stmt, cint(i))
+              curRows.add row
+          elif src == SQLITE_DONE:
+            break
+          else:
+            raise sqlConsoleError(db, src)
+        columns = curCols
+        rows = curRows
+      finally:
+        discard sqlite3_finalize(stmt)
+    pos += consumed

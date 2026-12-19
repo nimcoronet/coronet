@@ -45,9 +45,10 @@ app/request/response/auth/bodyData/bodyFiles/store and the parsed flag.)
 | `apis/collections.nim` | `/api/collections` CRUD, `/truncate`, `/import`, `/meta/scaffolds`, `/meta/oauth2-providers` | 03 |
 | `apis/realtime.nim` | GET/POST `/api/realtime`, broker, record change broadcasting via record after-success hooks, per-client rule checks | 05 realtime |
 | `apis/files.nim` | GET `/api/files/{collection}/{recordId}/{filename}` (+thumb, download, token), POST `/api/files/token` | 05 files |
-| `apis/settings.nim` | GET/PATCH `/api/settings`, POST `/api/settings/test/s3`, `/test/email` (`/apple/generate-client-secret` is not implemented: see DECISIONS) | 05 |
+| `apis/settings.nim` | GET/PATCH `/api/settings`, POST `/api/settings/test/s3`, `/test/email`, `/apple/generate-client-secret` (ES256 in pure Nim via `tools/ecdsa`) | 05 |
 | `apis/logs.nim` | GET `/api/logs`, `/api/logs/stats`, `/api/logs/{id}` | 05 |
 | `apis/health.nim` | GET/HEAD `/api/health` | 05 |
+| `apis/sql.nim` | POST `/api/sql` (superuser SQL console) | 05 |
 | `apis/backups.nim` | `/api/backups` list/create/upload/download/restore/delete | 05 |
 | `apis/crons.nim` | GET `/api/crons`, POST `/api/crons/{id}` | 05 |
 | `apis/batch.nim` | POST `/api/batch` | 05 |

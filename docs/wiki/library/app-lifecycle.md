@@ -23,6 +23,7 @@ allocates these objects; opening databases and creating schema happens in
 | `bootstrapped` | `bool` | Set to `true` at the end of bootstrap; set back to `false` by `close` |
 | `pendingLogs` | `seq[LogEntry]` | Buffered log entries not yet written to `_logs` |
 | `mailQueue` | `seq[MailMessage]` | Declared on `App` but not used by the current mailer (mail is queued on a background thread outside `App`) |
+| `anonymousAuth` | `Table[string, int]` | Coronet extension: anonymous auth config, auth collection name or id → retention days (0 = no cleanup). Set through `enableAnonymousAuth` (see below) or the `--anonymousAuth` CLI flag; never part of the collection JSON or settings |
 | hooks | `Hook[...]` | All lifecycle, record, collection, mailer, realtime and request hooks; see [Hooks reference](hooks.md) |
 
 `app.dataPath(parts...)` joins `app.config.dataDir` with the given path parts using
@@ -229,6 +230,34 @@ matches and `created < now - duration`, and deletes each through `deleteRecord` 
 record hooks and file cleanup run. It is the implementation behind the MFA and OTP
 cleanup cron jobs and runs even when MFA/OTP is disabled.
 
+## `enableAnonymousAuth`
+
+```nim
+# from coronet/apis/records_anonymous.nim
+proc enableAnonymousAuth*(app: App, collection: string,
+                          retentionDays = DefaultAnonymousRetentionDays)  # 30
+```
+
+Enables the [anonymous auth](../concepts/anonymous-auth.md) extension (a Coronet
+addition, not in PocketBase) for `collection` (auth collection name or id; config stored
+in `app.anonymousAuth`, never in the collection JSON). May be called before or after
+`bootstrap()`:
+
+- Before bootstrap, the validation and collection fix-up run from an `onBootstrap`
+  handler (priority `1_000_000`, after the regular bootstrap work, so migrations have run
+  and the collection exists).
+- On an already-bootstrapped app it runs immediately.
+
+Startup fails with a clear `ValueError` when the collection does not exist, is not an
+auth collection, is a system collection (`_superusers`), or has MFA enabled. The setup
+adds the regular `anonymous` bool field (logged info) and makes a required `email` field
+optional (logged warn), registers the hourly `__coronetAnonymousCleanup__` cron job
+(`retentionDays = 0` disables that collection's cleanup) and — together with
+`bindRecordAnonymousApi` (called by `registerApiRoutes`) — installs idempotent hooks that
+reject client-supplied `anonymous` body fields on create/update and treat
+`auth-refresh` of anonymous records as activity. Raises `ValueError` for an empty
+collection name or negative `retentionDays`.
+
 ## Skeleton for a custom embedded server
 
 ```nim
@@ -253,6 +282,7 @@ To stop programmatically instead of running forever, use `bootstrap` +
 - [Hooks reference](hooks.md)
 - [Routing and middlewares](routing.md)
 - [Migrations](migrations.md)
+- [Anonymous auth](../concepts/anonymous-auth.md)
 - [Settings](../concepts/settings.md)
 - [Logs](../concepts/logs.md)
 - [Cron jobs](../concepts/crons.md)

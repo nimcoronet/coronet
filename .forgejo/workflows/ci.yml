@@ -1,0 +1,151 @@
+# Forgejo Actions mirror of .github/workflows/ci.yml (run on a runner labelled ubuntu-latest).
+# Requires Forgejo Actions enabled with an ubuntu runner label; otherwise identical.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Nim 2.4.2
+        id: cache-nim
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/nim-2.4.2
+          key: nim-2.4.2-linux_x64
+      - name: Install Nim 2.4.2
+        if: steps.cache-nim.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.cache"
+          curl -fsSL https://nim-lang.org/download/nim-2.4.2-linux_x64.tar.xz -o /tmp/nim-2.4.2-linux_x64.tar.xz
+          tar -xJf /tmp/nim-2.4.2-linux_x64.tar.xz -C "$HOME/.cache"
+      - name: Add Nim to PATH
+        run: echo "$HOME/.cache/nim-2.4.2/bin" >> "$GITHUB_PATH"
+      - name: Cache nimble packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-${{ runner.os }}-${{ hashFiles('coronet.nimble') }}
+          restore-keys: nimble-${{ runner.os }}-
+      - name: Install dependencies
+        run: nimble install -y --depsOnly
+      - name: Run unit tests
+        run: nimble test
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Nim 2.4.2
+        id: cache-nim
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/nim-2.4.2
+          key: nim-2.4.2-linux_x64
+      - name: Install Nim 2.4.2
+        if: steps.cache-nim.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.cache"
+          curl -fsSL https://nim-lang.org/download/nim-2.4.2-linux_x64.tar.xz -o /tmp/nim-2.4.2-linux_x64.tar.xz
+          tar -xJf /tmp/nim-2.4.2-linux_x64.tar.xz -C "$HOME/.cache"
+      - name: Add Nim to PATH
+        run: echo "$HOME/.cache/nim-2.4.2/bin" >> "$GITHUB_PATH"
+      - name: Cache nimble packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-${{ runner.os }}-${{ hashFiles('coronet.nimble') }}
+          restore-keys: nimble-${{ runner.os }}-
+      - name: Install dependencies
+        run: nimble install -y --depsOnly
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build Coronet
+        run: nim c -d:release -o:tmp/coronet-dev src/coronet_main.nim
+      - name: Download reference PocketBase v0.43.1
+        run: |
+          curl -fsSL https://github.com/pocketbase/pocketbase/releases/download/v0.43.1/pocketbase_0.43.1_linux_amd64.zip -o /tmp/pocketbase.zip
+          mkdir -p tmp
+          unzip -o /tmp/pocketbase.zip -d tmp
+          mv tmp/pocketbase tmp/pocketbase-ref
+          chmod +x tmp/pocketbase-ref
+      - name: Install e2e dependencies
+        working-directory: tests/e2e
+        run: npm ci
+      - name: Run differential e2e
+        working-directory: tests/e2e
+        env:
+          E2E_REF_BIN: ${{ github.workspace }}/tmp/pocketbase-ref
+        run: node run.mjs
+      - name: Upload e2e report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            tmp/e2e_report*.txt
+            tmp/e2e_*.log
+          if-no-files-found: ignore
+
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install UI dependencies
+        working-directory: ui
+        run: npm ci
+      - name: Lint UI
+        working-directory: ui
+        run: npm run lint
+      - name: Build UI
+        working-directory: ui
+        run: npm run build
+      - name: Check committed dashboard build is up to date
+        run: |
+          if [ -n "$(git status --porcelain src/coronet/ui_dist)" ]; then
+            git status --porcelain src/coronet/ui_dist
+            git diff --stat -- src/coronet/ui_dist
+            echo "::error::src/coronet/ui_dist is out of date; run 'cd ui && npm run build' (or 'nimble ui') and commit the result."
+            exit 1
+          fi
+
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Nim 2.4.2
+        id: cache-nim
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/nim-2.4.2
+          key: nim-2.4.2-linux_x64
+      - name: Install Nim 2.4.2
+        if: steps.cache-nim.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.cache"
+          curl -fsSL https://nim-lang.org/download/nim-2.4.2-linux_x64.tar.xz -o /tmp/nim-2.4.2-linux_x64.tar.xz
+          tar -xJf /tmp/nim-2.4.2-linux_x64.tar.xz -C "$HOME/.cache"
+      - name: Add Nim to PATH
+        run: echo "$HOME/.cache/nim-2.4.2/bin" >> "$GITHUB_PATH"
+      - name: Cache nimble packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-${{ runner.os }}-${{ hashFiles('coronet.nimble') }}
+          restore-keys: nimble-${{ runner.os }}-
+      - name: Install dependencies
+        run: nimble install -y --depsOnly
+      - name: Check library install layout
+        run: bash scripts/install-check.sh

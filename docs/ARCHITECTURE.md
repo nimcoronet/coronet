@@ -21,7 +21,7 @@ Coronet is a re-implementation of [PocketBase](https://pocketbase.io) in Nim 2.x
 
 ## Runtime model
 
-* One OS thread runs a `std/asyncdispatch` event loop with `std/asynchttpserver`.
+* One OS thread runs a `std/asyncdispatch` event loop with `std/asynchttpserver` (a vendored copy in `src/coronet/vendor/asynchttpserver.nim` that accepts requests without `Content-Length`).
 * **Request handlers, hooks and the DB layer are synchronous** (plain closures, not
   `{.async.}`). SQLite calls are fast and serialised; this keeps the core and the
   library API simple. Only the HTTP server, SSE realtime fan-out and file streaming are

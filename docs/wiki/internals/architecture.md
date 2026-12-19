@@ -6,7 +6,7 @@ Coronet is a PocketBase-compatible backend written in Nim 2.4. It targets the Po
 
 ## Runtime model
 
-- One OS thread runs a `std/asyncdispatch` event loop with `std/asynchttpserver`. The HTTP server accepts requests and calls `app.dispatch(e)` **synchronously** (wrapped in `{.cast(gcsafe).}`).
+- One OS thread runs a `std/asyncdispatch` event loop with `std/asynchttpserver` (vendored as `src/coronet/vendor/asynchttpserver.nim`, unchanged except that a request without `Content-Length` gets an empty body instead of `411`). The HTTP server accepts requests and calls `app.dispatch(e)` **synchronously** (wrapped in `{.cast(gcsafe).}`).
 - Request handlers, hooks and database calls are synchronous plain closures, not `{.async.}`. SQLite writes are serialised. Only the HTTP server, realtime SSE fan-out, and file streaming are async.
 - A response may carry a `stream` callback (`proc(sock: AsyncSocket): Future[void]`) in `Response.stream`. For SSE and large file downloads the server writes the status line and headers, sets `Connection: close` if absent, awaits the callback, then closes the socket.
 - Outbound email is queued to a background `Thread` fed by a `Channel[string]` in `core/mails.nim`; SMTP/sendmail work runs off the event loop, while mailer hooks fire synchronously before queueing (see [Hook system](hook-system.md)).

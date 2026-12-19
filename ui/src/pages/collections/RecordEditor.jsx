@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Offcanvas from '../../components/Offcanvas.jsx'
 import Loader from '../../components/Loader.jsx'
 import Dropdown from '../../components/Dropdown.jsx'
+import Tabs from '../../components/Tabs.jsx'
 import { useToast } from '../../components/Toasts.jsx'
 import { useConfirm } from '../../components/Confirm.jsx'
 import { useApp } from '../../store/AppContext.jsx'
@@ -9,6 +10,7 @@ import { getApiErrorData, handleApiError, isAbort, pb } from '../../pb.js'
 import { copyTextToClipboard, randomString } from '../../fields/utils.js'
 import RecordFormFields from './RecordFormFields.jsx'
 import RecordImpersonateModal from './RecordImpersonateModal.jsx'
+import RecordExternalAuths from './RecordExternalAuths.jsx'
 import {
   buildDraft,
   buildSavePayload,
@@ -49,6 +51,7 @@ export default function RecordEditor({
   const [draftChecked, setDraftChecked] = useState(false)
   const [jsonValidity, setJsonValidity] = useState({})
   const [impersonateOpen, setImpersonateOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState('main')
 
   const editorKey = `${collection?.id || ''}:${record?.id || ''}`
   const targetId = original?.id || record?.id || form?.id || ''
@@ -82,6 +85,7 @@ export default function RecordEditor({
     const seq = ++loadSeqRef.current
     setErrors({})
     setJsonValidity({})
+    setActiveTab('main')
     setDraftInfo(null)
     setDraftChecked(false)
     setImpersonateOpen(false)
@@ -132,6 +136,7 @@ export default function RecordEditor({
   )
   const hasChanges = formSig !== originalSig
   const canSave = (isNew || hasChanges) && !loading && !saving && !locked
+  const showTabs = !isNew && isAuth && collection?.name !== '_superusers'
 
   useEffect(() => {
     if (!show || !collection || loading || !draftChecked || draftInfo) return undefined
@@ -310,6 +315,7 @@ export default function RecordEditor({
     setIsNew(true)
     setSourceRecord(null)
     setLocked(false)
+    setActiveTab('main')
     setErrors({})
     setJsonValidity({})
     setDraftInfo(null)
@@ -573,7 +579,19 @@ export default function RecordEditor({
                 />
               </div>
 
-              {draftInfo && (
+              {showTabs && (
+                <Tabs
+                  tabs={[
+                    { key: 'main', label: 'Account', disabled: loading || saving },
+                    { key: 'authProviders', label: 'Auth providers', disabled: loading || saving },
+                  ]}
+                  active={activeTab}
+                  onChange={setActiveTab}
+                  className="mb-3"
+                />
+              )}
+
+              {draftInfo && activeTab === 'main' && (
                 <div className="alert alert-warning d-flex align-items-center justify-content-between gap-2 py-2 flex-wrap">
                   <span className="small">
                     <i className="bi bi-clock-history me-1" aria-hidden="true" />
@@ -594,18 +612,21 @@ export default function RecordEditor({
                 </div>
               )}
 
-              {collection && (
-                <RecordFormFields
-                  collection={collection}
-                  form={form}
-                  sourceRecord={sourceRecord}
-                  errors={errors}
-                  isNew={isNew}
-                  disabled={saving}
-                  onChange={updateField}
-                  onJsonValidity={handleJsonValidity}
-                />
-              )}
+              {collection &&
+                (showTabs && activeTab === 'authProviders' ? (
+                  <RecordExternalAuths collection={collection} recordId={targetId} />
+                ) : (
+                  <RecordFormFields
+                    collection={collection}
+                    form={form}
+                    sourceRecord={sourceRecord}
+                    errors={errors}
+                    isNew={isNew}
+                    disabled={saving}
+                    onChange={updateField}
+                    onJsonValidity={handleJsonValidity}
+                  />
+                ))}
             </>
           )}
         </div>

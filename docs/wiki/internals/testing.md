@@ -1,8 +1,8 @@
 # Testing
 
-Source: `tests/run_all.sh`, `tests/config.nims`, `tests/test_*.nim`, `tests/fakes3.nim`, `tests/e2e/run.mjs`, `tests/e2e/lib/helpers.mjs`, `tests/e2e/scenarios/`, `tests/e2e/package.json`, `coronet.nimble`
+Source: `tests/run_all.sh`, `tests/config.nims`, `tests/test_*.nim`, `tests/fakes3.nim`, `tests/e2e/run.mjs`, `tests/e2e/lib/helpers.mjs`, `tests/e2e/scenarios/`, `tests/e2e/accepted-diffs.json`, `tests/e2e/package.json`, `scripts/install-check.sh`, `.github/workflows/ci.yml`, `.forgejo/workflows/ci.yml`, `coronet.nimble`
 
-Coronet has two test layers: Nim `std/unittest` suites under `tests/` (54 `tests/test_*.nim` files, 698 tests, at the time of writing) and a differential Node.js end-to-end harness under `tests/e2e/` (109 scenario files) that runs the official PocketBase JS SDK against a reference PocketBase server and Coronet (or two reference servers) and diffs normalized results.
+Coronet has two test layers: Nim `std/unittest` suites under `tests/` (`tests/test_*.nim`) and a differential Node.js end-to-end harness under `tests/e2e/` (109 scenario files) that runs the official PocketBase JS SDK against a reference PocketBase server and Coronet (or two reference servers) and diffs normalized results. CI (GitHub Actions, with a Forgejo mirror) runs unit tests, the differential e2e harness, the UI build check and a library-install check; see [CI jobs and running them locally](#ci-jobs-and-running-them-locally).
 
 ## Unit tests
 
@@ -32,7 +32,7 @@ nim c -r --hints:off tests/test_<name>.nim
 nim c -r --hints:off --warnings:off tests/test_api_records.nim
 ```
 
-`tests/run_all.sh` changes to the repository root (`cd "$(dirname "$0")/.."`), iterates `for f in tests/test_*.nim`, and for each file runs `nim c -r --hints:off --warnings:off "$f"` capturing combined stdout/stderr. On success it prints `ok   <file> (<N> tests)` where N is the count of `[OK]` lines in the output; on failure it prints `FAIL <file>` and up to 10 lines matching `FAILED|Error|Check failed` from the captured output. It does not stop on the first failure; at the end it prints `FAILED: <files...>` and exits 1 if any suite failed, otherwise `All test suites passed.`
+`tests/run_all.sh` changes to the repository root (`cd "$(dirname "$0")/.."`), iterates `for f in tests/test_*.nim` (non-test helpers such as `tests/fakes3.nim` and `tests/dsl_migration_probe.nim` do not match the glob and are excluded), and for each file runs `nim c -r --hints:off --warnings:off --nimcache:"tmp/nc/run_all/<suite>" "$f"` capturing combined stdout/stderr. Giving each suite its own nimcache directory (`tmp/nc/run_all/test_<name>`) keeps repeated/CI runs deterministic and avoids stale cache collisions. On success it prints `ok   <file> (<N> tests)` where N is the count of `[OK]` lines in the output; on failure it prints `FAIL <file>` and up to 10 lines matching `FAILED|Error|Check failed` from the captured output. It does not stop on the first failure; at the end it prints `Summary: <total> suites, <passed> passed, <failed> failed`, then `FAILED: <files...>` and exits 1 if any suite failed, otherwise `All test suites passed.` and exits 0.
 
 Most API/core suites construct an app against a directory under `tmp/` (for example `newApp(AppConfig(dataDir: "tmp/test_api_records"))`), call `bootstrap()`, bind only the API module under test to a router, and drive requests with `testRequest(app, method, url, body, headers)` using the in-process dispatch (sockets are not opened). Tests clean or overwrite their `tmp/test_*` directories. S3 tests use `tests/fakes3.nim`, an in-process path-style S3-compatible HTTP server running in a background thread with in-memory objects, multipart upload support, ListObjectsV2, XML errors, and SigV4 verification via `coronet/tools/s3` (a signature mismatch answers 403 `SignatureDoesNotMatch` and increments `sigFailures`).
 
@@ -63,9 +63,10 @@ node tests/e2e/run.mjs --only=files   # only scenarios whose name or filename co
 
 | Variable / arg | Default | Meaning |
 |---|---|---|
-| `tmp/pocketbase-ref` | — | Required reference PocketBase binary (built from `tmp/pocketbase/examples/base` per `docs/DECISIONS.md`; not committed). Missing binary fails with `Missing reference binary: ...`. |
+| `tmp/pocketbase-ref` | — | Default reference PocketBase binary (built from `tmp/pocketbase/examples/base` per `docs/DECISIONS.md`; not committed; CI downloads the v0.43.1 release there). Missing binary fails with `Missing reference binary: ...`. |
+| `E2E_REF_BIN` | `tmp/pocketbase-ref` | Overrides the reference PocketBase binary path (resolved with `path.resolve`); used by CI after downloading the release. |
 | `E2E_NB_BIN` | `tmp/coronet-dev` | Coronet binary under test (path resolved with `path.resolve`, so relative paths are relative to the current directory; run from repo root). Ignored in `--self` mode. Missing binary fails with `Missing Coronet binary: ...`. |
-| `--self` | off | Runs reference vs a second reference instance instead of Coronet. Uses ports `PORT_BASE` and `PORT_BASE + 2`, reference dirs `tmp/e2e_ref<suffix>` and `tmp/e2e_ref2<suffix>`, and separate migrations dirs. Exits 1 if any scenario DIFFs or ERRORs. |
+| `--self` | off | Runs reference vs a second reference instance instead of Coronet. Uses ports `PORT_BASE` and `PORT_BASE + 2`, reference dirs `tmp/e2e_ref<suffix>` and `tmp/e2e_ref2<suffix>`, and separate migrations dirs. Exits 1 if any scenario DIFFs or ERRORs (and does not report stale allowlist entries). |
 | `--only=<substring>` | none | Runs only scenario modules where `mod.name.includes(substring)` or the scenario filename includes the substring. Only the first `--only=` argument is considered. If none match: `No scenarios found` (throws, exit 1). |
 | `E2E_SLOT` | empty | Suffix `_<slot>` appended to `tmp/e2e_ref`, `tmp/e2e_nb`, `tmp/e2e_ref2`, their migrations dirs, and `tmp/e2e_report<suffix>.txt`, for isolating concurrent runs. It does not change ports; combine with distinct `E2E_PORT_BASE`. Server log files (`tmp/e2e_ref.log`, `tmp/e2e_nb.log`, `tmp/e2e_ref2.log`) do not include the slot suffix. |
 | `E2E_PORT_BASE` | `8191` | Base port: reference = base, Coronet (or second reference) = base + 1, self second reference = base + 2. |
@@ -133,7 +134,7 @@ The harness also installs a minimal `MiniEventSource` polyfill for Node (global 
 Each side's raw result is converted with `JSON.parse(JSON.stringify(result))` (fallback deep sort/sanitize), recursively key-sorted, and normalized with placeholder maps so random and environment-dependent values compare equal:
 
 - JWT-like tokens (`eyJ...`) → `__TOKEN_n__`.
-- Dates (`YYYY-MM-DD[T ]HH:MM:SS...` with optional fractional seconds and zone) → `__DATE_n__`.
+- Dates (`YYYY-MM-DD[T ]HH:MM:SS...` with optional fractional seconds and zone) → `__DATE_n__`, numbered per *occurrence* in first-seen traversal order (objects are key-sorted, arrays keep their order) instead of deduplicating equal raw values. Wall-clock timestamps differ by a millisecond between servers, so two writes in one request can produce equal timestamps on one server and adjacent milliseconds on the other; deduplicating equal strings used to collapse two placeholders into one on one side and shift every later number (the `collections_import` flake). Occurrence numbering compares date-field presence/position/shape independently of millisecond collisions, at the cost of not comparing exact or near-equal timestamp values/equality.
 - Stored upload filenames matching `<base>_<10 alphanumeric>.<ext>` → `__FILE_n__`.
 - 40-character alphanumeric realtime client ids → `__CLIENT_n__`.
 - Random scaffold auth index suffixes (`idx_tokenKey_...`, `idx_email_...`), view clone ids (`_clone_<4>`), dry-run temp view names (`temp_view_<5>`), collection ids (`pbc_...`), UUIDs, and 15-character lowercase alphanumeric record/log ids → `__ID_n__`.
@@ -143,19 +144,42 @@ Each side's raw result is converted with `JSON.parse(JSON.stringify(result))` (f
 If both sides completed, the two normalized pretty-printed JSON strings are compared:
 
 - Equal → `PASS`.
-- Different → `DIFF`, with a unified line diff (LCS with 3 lines of context) shown first; compact console output shows up to 40 diff lines per scenario, while the report file contains the full diff.
+- Different and the scenario name is listed in `tests/e2e/accepted-diffs.json` → `ACCEPTED`: the console line is followed by the allowlist reason, and the full unified line diff is still written to the report for review.
+- Different and not allowlisted → `DIFF`, with a unified line diff (LCS with 3 lines of context) shown first; compact console output shows up to 40 diff lines per scenario, while the report file contains the full diff.
 - Either side failed → `ERROR` with up to 20 lines of error text in the console and full error in the report.
 
-Output lines are `PASS  NN <scenario name>` / `DIFF` / `ERROR`, followed by a summary `DIFFERENTIAL SUMMARY: <p> passed, <d> diff, <e> error (<total> scenarios)` (or `SELF-CHECK SUMMARY: ...`) and `Full report: tmp/e2e_report.txt`. The full report includes mode, server URLs/binaries, scenario count, per-scenario statuses/diffs/errors, summary, and elapsed seconds.
+Output lines are `PASS     NN <scenario name>` / `ACCEPTED` / `DIFF` / `ERROR` (status column padded to 8 characters), followed by a summary `DIFFERENTIAL SUMMARY: <p> passed, <a> accepted, <d> diff, <e> error (<total> scenarios)` (or `SELF-CHECK SUMMARY: ...`) and `Full report: tmp/e2e_report.txt`. The full report includes mode, server URLs/binaries, scenario count, allowlist path, per-scenario statuses/diffs/errors, stale allowlist warnings, summary, and elapsed seconds.
 
-Exit status:
+Allowlist entries (`tests/e2e/accepted-diffs.json`, a JSON object mapping scenario name to a short reason string) are loaded at startup; a missing/malformed file or non-string/empty reason throws and exits 1. In differential runs, an allowlisted scenario that now `PASS`es produces a `STALE` line (also recorded in the report) telling you to remove it from the allowlist; an allowlist key matching no scenario in a full (non-`--only`) run is reported the same way. Stale entries do not fail the run. In `--self` mode stale entries are not reported.
 
-- Normal differential mode: exit code is **0 even when scenarios DIFF or ERROR** (only fatal harness failures such as missing binaries, startup failure, no scenarios, or uncaught exceptions exit 1).
-- `--self` mode: exit code is 1 if there is any DIFF or ERROR; otherwise 0. This is used to verify that the reference server and normalization are deterministic (a self-check should report zero diffs and errors).
+Exit status (both differential and `--self` modes):
 
-### Known accepted diff
+- Exit **1** if any scenario is `ERROR`, or `DIFF` without being allowlisted; or on fatal harness failures (missing binaries, bad allowlist, startup failure, no scenarios, uncaught exception/rejection, interruption).
+- Exit **0** otherwise — `PASS` and allowlisted `ACCEPTED` diffs do not fail the run. Stale allowlist warnings do not change the exit code.
 
-Two scenarios are accepted differential diffs: `logs_list_filter` (Coronet stores `ApiError` data or `null` in request log `data.details` for errors vs PocketBase's wrapped Go error text) and `files_thumb_and_url` (hashed thumbnail bytes differ from Go's encoders; dimensions/headers match). The harness strips the Coronet-only `llms` key from settings before comparison. See [Compatibility](compatibility.md).
+This makes differential mode safe as a CI gate. `--self` mode (reference vs reference) is still useful to verify that the reference server and normalization are deterministic (a self-check should report zero diffs and errors).
+
+### Accepted diffs
+
+The allowlist lives in `tests/e2e/accepted-diffs.json` and currently accepts two deliberate divergences:
+
+- `files_thumb_and_url`: hashed thumbnail bytes differ from Go's image encoders (Coronet uses vendored stb PNG/JPEG; dimensions and headers match).
+- `logs_list_filter`: request log `data.details` for errors stores Coronet's `ApiError` data or `null` vs PocketBase's wrapped Go error text.
+
+Only add an entry for a deliberate, already documented divergence (see `docs/DECISIONS.md` and [Compatibility](compatibility.md)) with a short reason; when a scenario starts passing, remove its entry (the harness prints `STALE` until you do). The harness also strips the Coronet-only `llms` key from settings before comparison.
+
+## CI jobs and running them locally
+
+`.github/workflows/ci.yml` runs on `push` and `pull_request` to `main` with four `ubuntu-latest` jobs; `.forgejo/workflows/ci.yml` is an identical copy (apart from a header comment) for Forgejo Actions with an `ubuntu-latest` runner label. The unit/e2e/install jobs install Nim 2.4.2 from the official prebuilt tarball (`nim-2.4.2-linux_x64.tar.xz`), cache `~/.cache/nim-2.4.2`, add its `bin/` to `PATH`, cache `~/.nimble`, and run `nimble install -y --depsOnly`. The e2e and ui jobs use Node 22 via `actions/setup-node`.
+
+| Job | What CI runs | Run locally from the repository root |
+|---|---|---|
+| `unit` | `nimble test` (all `tests/test_*.nim` suites via `tests/run_all.sh`, each with its own `--nimcache`) | `nimble install -y --depsOnly && nimble test` (or `bash tests/run_all.sh`) |
+| `e2e` | Builds `tmp/coronet-dev` (`nim c -d:release -o:tmp/coronet-dev src/coronet_main.nim`), downloads the PocketBase v0.43.1 linux_amd64 release zip and unpacks its `pocketbase` binary as `tmp/pocketbase-ref`, runs `npm ci` in `tests/e2e`, then `node run.mjs` with `E2E_REF_BIN=$GITHUB_WORKSPACE/tmp/pocketbase-ref`; uploads `tmp/e2e_report*.txt` and `tmp/e2e_*.log` as the `e2e-report` artifact on failure | Put the reference binary at `tmp/pocketbase-ref` (or set `E2E_REF_BIN=/path/to/pocketbase-ref`), build `nim c -d:release -o:tmp/coronet-dev src/coronet_main.nim`, then `cd tests/e2e && npm ci && node run.mjs` (or `node tests/e2e/run.mjs` from the root). For concurrent local runs use `E2E_SLOT=<name> E2E_PORT_BASE=<port>`. |
+| `ui` | Node 22: `cd ui && npm ci && npm run lint && npm run build`, then fails if `git status --porcelain src/coronet/ui_dist` shows changes | `cd ui && npm ci && npm run lint && npm run build && git status --porcelain src/coronet/ui_dist`. `npm run build` is deterministic (two builds into temporary outDirs are byte-identical), so the committed `src/coronet/ui_dist/` must match the sources; rebuild with `npm run build`/`nimble ui` and commit it with the source change. |
+| `install` | Runs `bash scripts/install-check.sh` | `nimble install -y --depsOnly && bash scripts/install-check.sh`. The script copies only files under `src/` whose extension is in `installExt` from `coronet.nimble` (the same filter nimble applies) into a temporary package layout, checks `coronet.nim` and `ui_dist/index.html` are present, then compiles and runs a tiny program that does `import coronet`, bootstraps an `App` against a temporary data directory, checks the system collections exist and closes it. |
+
+The `e2e` upload step uses `actions/upload-artifact` with `if: failure()`; `if-no-files-found: ignore`. The `ui` build determinism was checked locally by building twice with `npx vite build --outDir ...` and diffing the outputs.
 
 ## See also
 

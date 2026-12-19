@@ -253,7 +253,7 @@ Body (all values must be string or null, otherwise load error):
 - Invalid JSON/body -> `400 "An error occurred while loading the submitted data."`.
 - Validation errors -> `400` message `"Failed to send the test email."` with field errors in `data`.
 - Calls `testEmailImpl(app, body)`. The default implementation returns `"SMTP is not configured."`; **Coronet has no built-in test-email sender**, so out of the box this endpoint always answers `400 "Failed to send the test email. Raw error: \nSMTP is not configured."`. Embedding code or tests can replace the exported `testEmailImpl` variable; returning `""` yields `204`, any non-empty string yields `400 "Failed to send the test email. Raw error: \n<raw>"`.
-- The `/api/settings/apple/generate-client-secret` endpoint mentioned in PocketBase is **not implemented** in Coronet.
+- `POST /api/settings/apple/generate-client-secret` **is implemented** (pure-Nim ES256 via `coronet/tools/ecdsa`); see [Settings API](../api/settings.md) for the body, validation and JWT shape.
 
 ## See also
 

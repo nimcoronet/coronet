@@ -772,7 +772,7 @@ proc collectionRateLimitMw*(baseTags: seq[string],
       e.next()
   )
 
-proc requireSameCollectionContextAuthMw(): Middleware[RequestEvent] =
+proc requireSameCollectionContextAuthMw*(): Middleware[RequestEvent] =
   result = Middleware[RequestEvent](
     id: "pbRequireSameCollectionContextAuth",
     priority: 0,
@@ -859,7 +859,7 @@ proc bindBodyForm(e: RequestEvent,
 # ---------------------------------------------------------------------------
 # Finders / system collection helpers
 
-proc findAuthCollection(e: RequestEvent): Collection =
+proc findAuthCollection*(e: RequestEvent): Collection =
   let c = findCollection(e.app, e.pathParam("collection"))
   if c.isNil or not c.isAuth():
     raise notFoundError("Missing or invalid auth collection context.")
@@ -886,7 +886,7 @@ proc findRecordByIdentityField(app: App, c: Collection, field,
   if row.isNone: return nil
   recordFromRow(c, row.get)
 
-proc findRecordByEmailRaw(app: App, c: Collection, email: string): Record =
+proc findRecordByEmailRaw*(app: App, c: Collection, email: string): Record =
   if app.isNil or app.db.isNil or c.isNil or not c.isAuth(): return nil
   try:
     let row = app.db.queryOne(

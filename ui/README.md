@@ -53,19 +53,12 @@ Build flags: `-d:coronetUiDir=/abs/path` embeds another build, and `-d:coronetNo
 | Geo point fields | Leaflet map with OSM tiles and Nominatim address search | Plain longitude/latitude number inputs. No map, and no requests to third-party tile or geocoding services. |
 | Logs chart | uPlot | Hand-written SVG chart (stats buckets are UTC hours) |
 | Color scheme | Light / dark / auto, stored in `localStorage.pbColorScheme` | Light / dark / auto (Bootstrap `data-bs-theme`), stored in `localStorage.nbColorScheme` |
-| Accent color (`meta.accentColor`) | Applied to the dashboard theme | Editable and saved in Settings → Application, but **not applied** to the dashboard's own theme (it keeps Bootstrap's primary color) |
+| Accent color (`meta.accentColor`) | Applied to the dashboard theme | Applied to the dashboard theme: updates Bootstrap primary/link variables, `.btn-primary`/`.text-primary`/`.bg-primary`/focus rings/form-check overrides and `<meta name="theme-color">` in light and dark mode, with a live 100 ms preview in Settings → Application |
 
 ### Missing compared to PocketBase
 
 * **SQL console**: the page exists (`Settings → SQL`), but the server has no `POST /api/sql`
   endpoint yet, so it shows "not available on this server (404)".
-* **API preview modal** (PocketBase's per-collection API docs): not implemented.
-* **Auth providers tab** in the record editor (listing or unlinking a user's OAuth2 identities):
-  not implemented.
-* **Impersonation snippet**: JS SDK only, no Dart tab.
-* **Apple client-secret generator** in the OAuth2 provider settings: the server lacks
-  `POST /api/settings/apple/generate-client-secret`, so the modal asks you to paste a secret
-  generated elsewhere.
 
 ### Coronet-only additions
 

@@ -76,6 +76,12 @@ method upload*(fs: FileSystem, content: string, key: string) {.base.} =
 method read*(fs: FileSystem, key: string): string {.base.} =
   raise newException(ValueError, "read not implemented")
 
+method readRange*(fs: FileSystem, key: string, offset,
+                  length: int64): string {.base.} =
+  ## Returns up to `length` bytes starting at `offset` (fewer at EOF, "" past
+  ## EOF). Missing keys raise IOError like `read`.
+  raise newException(ValueError, "readRange not implemented")
+
 method exists*(fs: FileSystem, key: string): bool {.base.} =
   false
 
@@ -117,6 +123,39 @@ method read*(fs: LocalFileSystem, key: string): string =
   if not fileExists(path):
     raise newException(IOError, "file not found: " & key)
   readFile(path)
+
+method readRange*(fs: LocalFileSystem, key: string, offset,
+                  length: int64): string =
+  if length <= 0:
+    return ""
+  if offset < 0:
+    raise newException(ValueError, "negative read offset")
+  let path = fs.resolveKey(key)
+  if not fileExists(path):
+    raise newException(IOError, "file not found: " & key)
+  let total = int64(getFileSize(path))
+  if offset >= total:
+    return ""
+  var toRead = min(length, total - offset)
+  var f: File
+  if not open(f, path, fmRead):
+    raise newException(IOError, "file not found: " & key)
+  defer:
+    close(f)
+  try:
+    f.setFilePos(offset)
+  except CatchableError:
+    raise newException(IOError, "failed to seek file: " & key)
+  result = newString(int(toRead))
+  var got = 0
+  while toRead > 0:
+    let n = readBuffer(f, addr result[got], int(toRead))
+    if n <= 0:
+      break
+    got += n
+    toRead -= int64(n)
+  if got < result.len:
+    result.setLen(got)
 
 method exists*(fs: LocalFileSystem, key: string): bool =
   let path = fs.resolveKey(key)
@@ -421,6 +460,30 @@ method read*(fs: S3FileSystem, key: string): string =
   try:
     let obj = fs.client.getObject(escapeKey(normalized))
     result = obj.body
+  except S3NotFound:
+    raise newException(IOError, "file not found: " & key)
+
+method readRange*(fs: S3FileSystem, key: string, offset,
+                  length: int64): string =
+  if length <= 0:
+    return ""
+  if offset < 0:
+    raise newException(ValueError, "negative read offset")
+  let normalized = normalizeS3Key(key)
+  let endPos = offset + length - 1
+  let rangeHeader = "bytes=" & $offset & "-" & $endPos
+  try:
+    let obj = fs.client.getObject(escapeKey(normalized), rangeHeader)
+    if obj.head.contentRange.len > 0:
+      # Real S3 honoured the Range header (206 Partial Content).
+      result = obj.body
+    else:
+      # Servers that ignore Range return the whole object with 200.
+      if offset >= obj.body.len:
+        return ""
+      let start = int(offset)
+      let stop = min(obj.body.len, start + int(length))
+      result = if start >= stop: "" else: obj.body[start ..< stop]
   except S3NotFound:
     raise newException(IOError, "file not found: " & key)
 

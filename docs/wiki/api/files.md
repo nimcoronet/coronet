@@ -1,6 +1,6 @@
 # Files
 
-Source: `src/coronet/apis/files.nim`, `src/coronet/core/tokens.nim`, `src/coronet/core/types.nim`, `src/coronet/core/filesystem.nim`, `src/coronet/tools/thumbs.nim`, `src/coronet/tools/mime.nim`, `src/coronet/apis/middlewares.nim`
+Source: `src/coronet/apis/files.nim`, `src/coronet/core/tokens.nim`, `src/coronet/core/types.nim`, `src/coronet/core/filesystem.nim`, `src/coronet/tools/thumbs.nim`, `src/coronet/tools/mime.nim`, `src/coronet/tools/servecontent.nim`, `src/coronet/tools/s3.nim`, `src/coronet/apis/middlewares.nim`
 
 The Files API issues short-lived file access tokens and serves files stored in
 record file fields. Files live under the local storage directory
@@ -15,12 +15,9 @@ Global route behaviour that applies to this page:
   `Authorization` header is rejected by the global `rejectUnknownToken`
   middleware with `401` `{"data":{},"message":"Missing or invalid authentication.","status":401}`.
 - The global 32 MiB body limit, rate limiter (when enabled) and security
-  headers apply. Coronet does **not** implement PocketBase's
-  `collectionPathRateLimit` tag for files; only the global rate-limit rules
-  apply.
-- A `POST` sent with neither `Content-Length` nor a body (for example a bare
-  `curl -X POST`) is rejected by the HTTP server with `411 Length Required`
-  plain text before the handler runs. Send `-d ''` or `Content-Length: 0`.
+  headers apply. File downloads also apply PocketBase's collection-aware
+  `<collection>:file` and `*:file` rate-limit labels; a collection-specific
+  rule takes precedence over the `*:file` wildcard.
 
 ## POST /api/files/token
 
@@ -151,9 +148,12 @@ For a public file field, `?token=` and `viewRule` are ignored.
      event.
 8. Trigger `onFileDownloadRequest` (see Hooks).
 9. Default handler removes the `X-Frame-Options` header from the response and:
-   - reads `servedPath` (hook may override `servedPath`/`servedName`; empty
-     values fall back to the original path/name); read error → `404` default;
-   - computes `Content-Type` from `servedName` and content bytes (see below);
+   - loads the stored file's metadata (size and modification time) from
+     `servedPath` (hook may override `servedPath`/`servedName`; empty values
+     fall back to the original path/name) and reads only the first 512 bytes
+     for content sniffing; metadata/read error → `404` default;
+   - computes `Content-Type` from `servedName` and those first bytes (see
+     below);
    - sets `Content-Disposition` to `inline` only when `download` is not true
      and the content type is in the inline list; otherwise `attachment`.
      Filename is Go-quoted (`"..."` with `\\`, `\"`, `\n`, `\r`, `\t` and
@@ -161,10 +161,49 @@ For a public file field, `?token=` and `viewRule` are ignored.
    - sets these headers only if the hook has not already set them:
      `Content-Disposition: <disposition>; filename="<servedName>"`,
      `Content-Type`, `Content-Security-Policy: default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; sandbox`,
-     `Cache-Control: max-age=2592000, stale-while-revalidate=86400`;
-   - if content length is greater than `StreamThreshold` = 1 MiB (1,048,576
-     bytes), sets `Content-Length` and streams the body in 64 KiB chunks with
-     status `200`; otherwise writes the body with status `200`.
+     `Cache-Control: max-age=2592000, stale-while-revalidate=86400`.
+     `Last-Modified` is set to the file modification time as an HTTP GMT date
+     (omitted when the modification time is zero);
+   - evaluates conditional request headers as Go's `http.ServeContent` does
+     (no ETag is ever emitted):
+     - `If-Match` (only `*` can pass) or, when `If-Match` is absent,
+       `If-Unmodified-Since` → `412 Precondition Failed` with an empty body
+       (`Content-Length: 0`);
+     - otherwise `If-None-Match` (`*` matches; other tags never match because
+       no ETag is emitted) or `If-Modified-Since` (second precision) → `304 Not Modified`
+       with an empty body, no `Content-Type` and no `Content-Length`, keeping
+       the other headers (including `Last-Modified`);
+     - `If-Range`: an HTTP date equal to the file modification time keeps the
+       `Range` header; any other date or an entity tag ignores the range and
+       serves the full `200` response;
+   - parses `Range` (`bytes=` only):
+     - a single closed (`a-b`), open (`a-`) or suffix (`-n`) range returns
+       `206 Partial Content` with `Content-Range: bytes a-b/size` and the
+       requested bytes (ranges reaching past the end are clamped);
+     - multiple ranges return `206` with
+       `Content-Type: multipart/byteranges; boundary=<60 hex chars>` and one
+       part per range carrying `Content-Range` and `Content-Type`; overlapping
+       ranges are returned as requested;
+     - unsatisfiable ranges return `416 Requested Range Not Satisfiable` with
+       `Content-Range: bytes */size` and body `invalid range: failed to overlap\n`;
+       malformed headers/units return `416` without `Content-Range` and with
+       body `invalid range\n`; both are plain text
+       (`Content-Type: text/plain; charset=utf-8`, `X-Content-Type-Options: nosniff`)
+       without `Cache-Control` or `Last-Modified` (other headers such as
+       `Content-Disposition` remain);
+     - ranges whose total length exceeds the file size, and headers with more
+       than 200 ranges, are ignored and the full file is served with `200`; a
+       `Range` on an empty file also gets `200`;
+   - every `200` and `206` response sets `Accept-Ranges: bytes` and the exact
+     `Content-Length`; `HEAD` returns the same status and headers as `GET`
+     with an empty body;
+   - sends responses up to `StreamThreshold` = 1 MiB (1,048,576 bytes) as the
+     response body. Larger responses are streamed in 64 KiB chunks: local
+     storage streams the requested offset(s)/length(s) directly from disk
+     without reading the whole file into memory; S3 uses a ranged GET
+     (`Range: bytes=a-b`) for `206` responses (one per multipart part), while
+     full `200` S3 responses still load the object into memory before
+     streaming it.
 
 Inline-served content types are: images `image/png`, `image/jpg`,
 `image/jpeg`, `image/jxl`, `image/gif`, `image/webp`, `image/x-icon`,
@@ -191,6 +230,7 @@ Success is `200 OK` with the file bytes. Captured response for a text file:
 
 ```http
 HTTP/1.1 200 OK
+accept-ranges: bytes
 vary: Origin
 content-security-policy: default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; sandbox
 content-disposition: attachment; filename="hello_7a4jkanvjg.txt"
@@ -199,6 +239,7 @@ x-content-type-options: nosniff
 content-type: text/plain; charset=utf-8
 cache-control: max-age=2592000, stale-while-revalidate=86400
 x-xss-protection: 1; mode=block
+last-modified: Sat, 19 Dec 2026 08:28:16 GMT
 Content-Length: 10
 
 hello file
@@ -218,6 +259,17 @@ Content-Length: 540
 An unaccepted thumb size (`?thumb=999x999`) serves the original with
 `content-disposition: inline; filename="img_hmq08q7gmd.png"` and status `200`.
 
+Conditional and range response summary:
+
+| Case | Status | Notable headers / body |
+|---|---|---|
+| `Range: bytes=0-4` | `206` | `Content-Range: bytes 0-4/26`, `Content-Length: 5`, body `abcde` |
+| `Range: bytes=0-1,4-6` | `206` | `Content-Type: multipart/byteranges; boundary=...`, one part per range with `Content-Range` and `Content-Type` |
+| `Range: bytes=100-200` | `416` | `Content-Range: bytes */26`, body `invalid range: failed to overlap\n` |
+| `Range: bytes=abc` | `416` | body `invalid range\n`, no `Content-Range` |
+| `If-Modified-Since` equal | `304` | empty body, no `Content-Type`/`Content-Length`, `Last-Modified` kept |
+| `If-Match: "x"` / old `If-Unmodified-Since` | `412` | empty body, `Content-Length: 0` |
+
 Captured error bodies:
 
 ```json
@@ -236,7 +288,9 @@ Captured error bodies:
 | 404 | `The requested resource wasn't found.` | Record missing, `recordId` empty, filename not found in any file field, protected access denied, storage file missing/unreadable, or original unreadable during thumbnail resolution. |
 | 401 | `Missing or invalid authentication.` | Invalid `Authorization` header on an otherwise public download (global `rejectUnknownToken`). |
 | 403 | `You are not allowed to perform this request.` | Authenticated superuser whose IP is not in `settings.superuserIPs` (global whitelist middleware). |
-| 429 | `Too Many Requests.` | Global rate limit matched. |
+| 412 | (empty body) | `If-Match` did not match or `If-Unmodified-Since` is older than the file modification time. |
+| 416 | `invalid range` / `invalid range: failed to overlap` (plain text, with trailing newline) | Malformed or unsatisfiable `Range` header. |
+| 429 | `Too Many Requests.` | Global, `<collection>:file` or `*:file` rate limit matched. |
 
 ### Hooks
 
@@ -282,9 +336,11 @@ const protectedUrl = pb.files.getURL(protectedRecord, protectedRecord.doc, {
 ### Limitations and divergences from PocketBase
 
 - The download event has no `ThumbError` field.
-- Responses do not implement `Range`, `If-Modified-Since`, `Last-Modified`
-  or ETag handling; the whole file is read into memory (then streamed in
-  64 KiB chunks if larger than 1 MiB).
+- S3 full `200` responses load the whole object into memory before streaming
+  it in 64 KiB chunks (local files stream from disk, and S3 `206` responses
+  use ranged GETs). `Range`, `If-Range`, `Last-Modified` and conditional
+  requests are implemented as in Go's `http.ServeContent`; no ETag is ever
+  emitted.
 - Thumbnail generation uses vendored stb: PNG/JPEG/GIF/BMP sources can be
   decoded, output is JPEG for JPEG sources and PNG otherwise (GIF/BMP thumbs
   become PNG); WebP sources cannot be decoded and fall back to the original;
@@ -292,8 +348,6 @@ const protectedUrl = pb.files.getURL(protectedRecord, protectedRecord.doc, {
   Thumb bytes therefore differ from PocketBase's encoders.
 - View-collection downloads use the view record/collection for the protected
   check; files of view collections resolve to the source record.
-- Collection-aware file rate limiting (`<collection>:file` / `*:file`) is not
-  implemented; only global rate-limit rules apply.
 
 ## See also
 

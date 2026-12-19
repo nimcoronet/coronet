@@ -6,7 +6,7 @@ when defined(posix):
 import ../core/[types, app, request, records, tokens, logs, collections_db]
 import ../tools/[security, mime, cron]
 import server, admin_ui, llms, middlewares, health, collections, settings, logs as logsApi,
-       crons, records_crud, records_auth, realtime, files, batch, backups
+       crons, records_crud, records_auth, records_anonymous, realtime, files, batch, backups, sql
 
 export server
 
@@ -71,12 +71,14 @@ proc registerApiRoutes*(app: App, cfg = defaultServeConfig()) =
   bindCollectionsApi(app, api)
   bindRecordsApi(app, api)
   bindRecordAuthApi(app, api)
+  bindRecordAnonymousApi(app, api)
   bindRealtimeApi(app, api)
   bindFilesApi(app, api)
   bindLogsApi(app, api)
   bindCronsApi(app, api)
   bindBatchApi(app, api)
   bindBackupsApi(app, api)
+  bindSqlApi(app, api)
   bindAdminUi(app)
   bindLlmText(app)
   if cfg.publicDir.len > 0 and dirExists(cfg.publicDir):

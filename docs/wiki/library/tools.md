@@ -1,5 +1,5 @@
 # Tools (security, cron, datetime, ...)
-Source: `src/coronet/tools/security.nim`, `src/coronet/tools/bcrypt.nim`, `src/coronet/tools/datetime.nim`, `src/coronet/tools/cron.nim`, `src/coronet/tools/hook.nim`, `src/coronet/tools/router.nim`, `src/coronet/tools/mailer.nim`, `src/coronet/tools/mime.nim`, `src/coronet/tools/multipart.nim`, `src/coronet/tools/picker.nim`, `src/coronet/tools/inflector.nim`, `src/coronet/tools/fexpr.nim`, `src/coronet/tools/search.nim`, `src/coronet/tools/thumbs.nim`, `src/coronet/tools/html2text.nim`, `src/coronet/tools/randomregex.nim`, `src/coronet/tools/dbindex.nim`, `src/coronet/tools/zip.nim`, `src/coronet/tools/inflate.nim`, `src/coronet/tools/s3.nim`
+Source: `src/coronet/tools/security.nim`, `src/coronet/tools/bcrypt.nim`, `src/coronet/tools/datetime.nim`, `src/coronet/tools/cron.nim`, `src/coronet/tools/hook.nim`, `src/coronet/tools/router.nim`, `src/coronet/tools/mailer.nim`, `src/coronet/tools/mime.nim`, `src/coronet/tools/multipart.nim`, `src/coronet/tools/picker.nim`, `src/coronet/tools/inflector.nim`, `src/coronet/tools/fexpr.nim`, `src/coronet/tools/search.nim`, `src/coronet/tools/thumbs.nim`, `src/coronet/tools/html2text.nim`, `src/coronet/tools/randomregex.nim`, `src/coronet/tools/dbindex.nim`, `src/coronet/tools/zip.nim`, `src/coronet/tools/inflate.nim`, `src/coronet/tools/s3.nim`, `src/coronet/tools/ecdsa.nim`
 
 `import coronet` re-exports `security`, `datetime`, `cron`, `hook`, `router`, `mailer`
 and `multipart`. The other modules listed here are imported explicitly from
@@ -71,6 +71,53 @@ proc bcryptVerify*(password, hash: string): bool
 - `bcryptVerify` accepts `$2a$`, `$2b$` and `$2y$` hashes, checks length 60, cost
   4..31 and valid base64 alphabet characters; malformed hashes return false rather
   than raising.
+
+## ecdsa
+
+Source: `src/coronet/tools/ecdsa.nim`
+
+```nim
+type
+  EcPrivateKey* = object
+    d*: array[32, byte]           # big-endian scalar, 1 <= d < n
+  EcPublicKey* = object
+    x*, y*: array[32, byte]       # big-endian affine coordinates
+
+proc parseEcPrivateKeyPem*(pem: string): EcPrivateKey
+proc publicKey*(key: EcPrivateKey): EcPublicKey
+proc es256Sign*(key: EcPrivateKey, message: openArray[byte]): array[64, byte]
+proc es256Sign*(key: EcPrivateKey, message: string): array[64, byte]
+proc es256Verify*(pub: EcPublicKey, message: openArray[byte], sig: array[64, byte]): bool
+proc es256Verify*(pub: EcPublicKey, message: string, sig: array[64, byte]): bool
+proc signJwtES256*(header, claims: JsonNode, key: EcPrivateKey): string
+```
+
+ES256 (ECDSA over NIST P-256) used by
+`POST /api/settings/apple/generate-client-secret` (Sign in with Apple client
+secrets) and available for any other ES256/JWS need. It is **pure Nim** —
+no C crypto and no new dependencies; nimcrypto supplies only SHA-256 and
+HMAC-SHA256.
+
+- `parseEcPrivateKeyPem` accepts PKCS#8 `-----BEGIN PRIVATE KEY-----`
+  (the Apple .p8 format) and SEC1 `-----BEGIN EC PRIVATE KEY-----`, with
+  CRLF/whitespace tolerance and Go-like skipping of leading non-PEM text.
+  It raises `ValueError` for bad PEM/base64, malformed DER, non-EC keys,
+  other curves and out-of-range scalars; the messages match golang-jwt v5
+  for the cases the Apple endpoint can hit.
+- `es256Sign` implements ECDSA with **RFC 6979 deterministic nonces**
+  (HMAC-SHA256, section 3.2) and returns the JWS ES256 format: `r || s`,
+  32 bytes each, big-endian, no low-s normalisation.
+- `es256Verify` is the mirror image and also rejects `r`/`s` outside
+  `[1, n-1]` and public keys that are not curve points.
+- `signJwtES256` signs `base64url(header).base64url(claims)` and appends
+  the base64url signature; `JsonNode` key insertion order is preserved, so
+  callers control the exact header/claims order.
+- Field arithmetic is 8x32-bit Montgomery multiplication (CIOS); point
+  arithmetic is Jacobian (dbl-2001-b / add-2007-bl / madd-2007-bl);
+  inversions use Fermat's little theorem. Secret scalars (the RFC 6979
+  nonce and `d`) are multiplied with a fixed 4-bit window over a constant
+  G-table selected with masks, so no branch or memory index depends on
+  secret data.
 
 ## datetime
 

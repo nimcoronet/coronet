@@ -1,6 +1,6 @@
 # Authentication
 
-Source: `src/coronet/apis/records_auth.nim`, `src/coronet/core/tokens.nim`, `src/coronet/core/collections.nim`, `src/coronet/core/records.nim`, `src/coronet/core/fields.nim`, `src/coronet/core/migrations.nim`, `src/coronet/core/mails.nim`, `src/coronet/tools/security.nim`, `src/coronet/tools/bcrypt.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/files.nim`, `src/coronet/apis/backups.nim`, `src/coronet/apis/base.nim`, `src/coronet/cli.nim`
+Source: `src/coronet/apis/records_auth.nim`, `src/coronet/core/tokens.nim`, `src/coronet/core/collections.nim`, `src/coronet/core/records.nim`, `src/coronet/core/fields.nim`, `src/coronet/core/migrations.nim`, `src/coronet/core/mails.nim`, `src/coronet/tools/security.nim`, `src/coronet/tools/bcrypt.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/records_anonymous.nim`, `src/coronet/apis/files.nim`, `src/coronet/apis/backups.nim`, `src/coronet/apis/base.nim`, `src/coronet/cli.nim`
 
 Coronet implements PocketBase-style record authentication for `auth` collections: password, one-time password (OTP), multi-factor authentication (MFA), OAuth2, JWT auth tokens, verification/password-reset/email-change flows, impersonation, superusers and login alert emails. This page documents only what the current Coronet code implements.
 
@@ -96,6 +96,10 @@ Signup and profile updates use the normal records endpoints (`POST /api/collecti
 
 All routes below are under `/api/collections/{collection}`. Every handler resolves `{collection}` by id or name and requires an auth collection. On routes with the collection rate-limit middleware, a missing collection answers `404 "Missing or invalid collection context."`; the handler itself answers `404 "Missing or invalid auth collection context."` for a missing or non-auth collection (impersonation has no rate-limit middleware and uses the auth-specific message).
 
+> Coronet adds two auth endpoints that PocketBase does not have — anonymous sign-in and
+> its upgrade flow. They are documented in
+> [Anonymous auth](anonymous-auth.md#endpoints).
+
 | Method | Path | Extra middleware / auth |
 |---|---|---|
 | GET | `/api/collections/{collection}/auth-methods` | Rate-limit tag `listAuthMethods` |
@@ -111,6 +115,8 @@ All routes below are under `/api/collections/{collection}`. Every handler resolv
 | POST | `/api/collections/{collection}/request-email-change` | Rate-limit tag `requestEmailChange`; `requireSameCollectionContextAuth` |
 | POST | `/api/collections/{collection}/confirm-email-change` | Rate-limit tag `confirmEmailChange` |
 | POST | `/api/collections/{collection}/impersonate/{id}` | `requireSuperuserAuth` |
+| POST | `/api/collections/{collection}/auth-anonymous` | Rate-limit tags `authAnonymous`, `auth` (Coronet extension; see [Anonymous auth](../concepts/anonymous-auth.md)) |
+| POST | `/api/collections/{collection}/upgrade-anonymous` | Rate-limit tag `upgradeAnonymous`; `requireSameCollectionContextAuth` (Coronet extension) |
 | GET / POST | `/api/oauth2-redirect` | No auth; success activity log skipped |
 | POST | `/api/oauth2-redirect/confirm` | No auth; hard 3 attempts / 180 s per state |
 
@@ -535,6 +541,7 @@ Rate limiting details (the default rules and `settings.rateLimits`) are document
 - [Fields](fields.md)
 - [Records](records.md)
 - [API rules](api-rules.md)
+- [Anonymous auth (Coronet extension)](anonymous-auth.md)
 - [Email](email.md)
 - [Settings](settings.md)
 - [Files and thumbnails](files-and-thumbnails.md)
