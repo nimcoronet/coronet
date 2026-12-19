@@ -42,6 +42,7 @@ nav:
       - Command line: wiki/getting-started/cli.md
       - Configuration and the data directory: wiki/getting-started/configuration.md
       - Deployment: wiki/getting-started/deployment.md
+      - JS/TS SDK (Coronet): https://nimcoronet.github.io/js-sdk/
       - Kotlin SDK (Coronet): https://nimcoronet.github.io/kotlin-sdk/
       - PHP SDK (Coronet): https://nimcoronet.github.io/php-sdk/
       - Calling from Kotlin (no SDK): wiki/getting-started/kotlin-client.md
