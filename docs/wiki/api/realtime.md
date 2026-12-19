@@ -1,6 +1,6 @@
 # Realtime
 
-Source: `src/nimbase/apis/realtime.nim`, `src/nimbase/core/types.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/base.nim`
+Source: `src/coronet/apis/realtime.nim`, `src/coronet/core/types.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/apis/base.nim`
 
 Realtime is an SSE broker. `GET /api/realtime` opens a stream and sends a
 `PB_CONNECT` event with a client id; `POST /api/realtime` replaces that
@@ -259,7 +259,7 @@ SDK note: the official JS SDK builds this topic string for you when you pass
 
 ## Subscription topics and rule checks
 
-For each broadcast record, NimBase checks every client's every subscription
+For each broadcast record, Coronet checks every client's every subscription
 key. The base topic is the part before the first `?`. Only these forms match
 (a collection may be referenced by `name` or `id`):
 
@@ -339,7 +339,7 @@ rolled-back transaction) discards the cached messages without sending.
 ## Broadcast events and hooks
 
 `bindRealtimeEvents` runs once per app (guarded by
-`app.store["__nimbaseRealtimeEventsBound"]`):
+`app.store["__coronetRealtimeEventsBound"]`):
 
 | Hook | Priority | Action |
 |---|---|---|
@@ -349,7 +349,7 @@ rolled-back transaction) discards the cached messages without sending.
 | `onRecordAfterDeleteSuccess` | -99 | If auth collection, unset matching clients' auth; then send the cached `"delete"` messages and clear the cache. |
 | `onRecordAfterDeleteError` | -99 | Discard any cached `"delete"` messages for the record. |
 
-Because NimBase defers after-success hooks to the outermost transaction
+Because Coronet defers after-success hooks to the outermost transaction
 commit (`core/records.nim` / `db/sqlite.nim` `onTxComplete`), broadcasts from
 a successful batch happen only after the batch commits; a rolled-back batch
 fires after-error hooks instead and broadcasts nothing.
@@ -439,4 +439,4 @@ await unsubscribe();
 - [API rules](../concepts/api-rules.md)
 - [Hooks reference](../library/hooks.md)
 - [Batch](batch.md)
-- [NimBase wiki](../Home.md)
+- [Coronet wiki](../Home.md)

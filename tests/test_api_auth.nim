@@ -1,8 +1,8 @@
 import std/[unittest, os, json, strutils, options, tables, times, uri, sequtils]
-import nimbase/core/[types, app, collections, collections_db, records, tokens,
+import coronet/core/[types, app, collections, collections_db, records, tokens,
                     mails]
-import nimbase/tools/[security, datetime]
-import nimbase/apis/[server, records_auth]
+import coronet/tools/[security, datetime]
+import coronet/apis/[server, records_auth]
 
 var captured: seq[MailMessage]
 

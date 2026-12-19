@@ -1,6 +1,6 @@
-# NimBase wiki
+# Coronet wiki
 
-NimBase is a single-binary backend written in Nim, compatible with PocketBase's REST and realtime
+Coronet is a single-binary backend written in Nim, compatible with PocketBase's REST and realtime
 API. It runs as a standalone server and can also be embedded as a Nim library. This wiki
 documents all of it. Every page states the source files it describes.
 
@@ -49,8 +49,8 @@ documents all of it. Every page states the source files it describes.
 - [Logs](admin-ui/logs.md)
 - [Developing the dashboard](admin-ui/development.md)
 
-## 5. Using NimBase as a Nim library
-- [Embedding NimBase](library/embedding.md)
+## 5. Using Coronet as a Nim library
+- [Embedding Coronet](library/embedding.md)
 - [App lifecycle](library/app-lifecycle.md)
 - [Hooks reference](library/hooks.md)
 - [Routing and middlewares](library/routing.md)

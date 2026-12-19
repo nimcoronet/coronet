@@ -1,6 +1,6 @@
 import PocketBase from 'pocketbase'
 
-// The admin UI is served at /_/ so "../" resolves to the NimBase server root.
+// The admin UI is served at /_/ so "../" resolves to the Coronet server root.
 export const pb = new PocketBase(import.meta.env.VITE_BACKEND_URL || '../')
 export default pb
 

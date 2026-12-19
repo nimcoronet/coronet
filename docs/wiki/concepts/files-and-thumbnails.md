@@ -1,8 +1,8 @@
 # Files and thumbnails
 
-Source: `src/nimbase/apis/files.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/core/fields.nim`, `src/nimbase/core/records.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/tools/thumbs.nim`, `src/nimbase/tools/mime.nim`, `docs/DECISIONS.md`
+Source: `src/coronet/apis/files.nim`, `src/coronet/core/filesystem.nim`, `src/coronet/core/fields.nim`, `src/coronet/core/records.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/tools/thumbs.nim`, `src/coronet/tools/mime.nim`, `docs/DECISIONS.md`
 
-NimBase stores uploaded record files (`file` fields) in a local directory or an S3-compatible bucket and serves them through `/api/files/...`. Thumbnails are generated on demand with stb image libraries. This page covers file fields, storage keys, upload/download behavior, image thumbnails, and the divergences from PocketBase.
+Coronet stores uploaded record files (`file` fields) in a local directory or an S3-compatible bucket and serves them through `/api/files/...`. Thumbnails are generated on demand with stb image libraries. This page covers file fields, storage keys, upload/download behavior, image thumbnails, and the divergences from PocketBase.
 
 ## File field options
 
@@ -185,7 +185,7 @@ Examples with a 40x20 source: `0x10` -> 20x10, `20x0` -> 20x10, `20x20` fill -> 
 
 ### stb divergences from PocketBase
 
-NimBase uses vendored stb libraries (`vendor/stb` via `stb_impl.c`) instead of Go's image encoders. Documented divergences (`docs/DECISIONS.md`):
+Coronet uses vendored stb libraries (`vendor/stb` via `stb_impl.c`) instead of Go's image encoders. Documented divergences (`docs/DECISIONS.md`):
 
 - **Decoding** supports PNG, JPEG, GIF, and BMP. WebP sources cannot be decoded by stb, so `?thumb=` on a WebP (which is in `ImageContentTypes`) fails `createThumb`, logs a warning, and falls back to serving the original file.
 - **Encoding** supports PNG and JPEG only. GIF inputs are decoded (first frame) but encoded as PNG (stb cannot write GIF). BMP inputs are encoded as PNG when `createThumb` is called directly, but through the files API BMP content type `image/bmp` is not in `ImageContentTypes`, so the API serves the original BMP without attempting a thumbnail. (The `tools/thumbs` test covers BMP -> PNG.)

@@ -1,6 +1,6 @@
 import std/[unittest, json, os]
-import nimbase/core/[types, app, settings, filesystem]
-import nimbase/tools/hook
+import coronet/core/[types, app, settings, filesystem]
+import coronet/tools/hook
 
 suite "onSettingsReload":
   let dir = "tmp/test_settings_reload"

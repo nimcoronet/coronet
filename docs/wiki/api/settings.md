@@ -1,6 +1,6 @@
 # Settings
 
-Source: `src/nimbase/apis/settings.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/llms.nim`
+Source: `src/coronet/apis/settings.nim`, `src/coronet/core/settings.nim`, `src/coronet/core/app.nim`, `src/coronet/apis/llms.nim`
 
 The Settings API reads and updates application settings stored in the `_params`
 table under row id `"settings"`, tests S3 connectivity, and validates test
@@ -10,7 +10,7 @@ omit secret fields.
 Global notes:
 
 - All four routes share the group middleware
-  `nimbaseRequireSuperuserAuthSettings`:
+  `coronetRequireSuperuserAuthSettings`:
   - missing/invalid/expired/guest auth → `401`
     `The request requires valid record authorization token.`;
   - authenticated non-superuser → `403`
@@ -27,11 +27,11 @@ Global notes:
   stored. Loading fails with
   `invalid settings db data or missing encryption key "<env>"` if stored data
   cannot be parsed and no encryption key is available.
-- There are no `onModel*` hooks in NimBase; only the settings request hooks and
+- There are no `onModel*` hooks in Coronet; only the settings request hooks and
   `onSettingsReload` described below.
-- Responses include the NimBase-only top-level key `llms` (default
+- Responses include the Coronet-only top-level key `llms` (default
   `{"enabled": true}`, ignored by the e2e harness); see
-  [`llms`](#llms-nimbase-extension).
+  [`llms`](#llms-coronet-extension).
 
 ## GET /api/settings
 
@@ -218,7 +218,7 @@ None beyond request logging.
 
 Validates a test-email payload and invokes a pluggable test implementation.
 
-> **NimBase limitation:** the default `testEmailImpl` always returns
+> **Coronet limitation:** the default `testEmailImpl` always returns
 > `"SMTP is not configured."`; it does not send a real email and is not wired
 > to the mailer. Library code can set
 > `settingsApi.testEmailImpl` (`proc(app, body): string`) to implement real
@@ -348,9 +348,9 @@ Both configs have the same shape and validation:
 | `trustedProxy.headers` | string[] | `[]` | Header names checked in order by `realIp()` and reported by health's `possibleProxyHeader`. No validation. |
 | `trustedProxy.useLeftmostIP` | bool | `false` | If true take the leftmost valid IP from the header value, else the rightmost valid IP. No validation. |
 
-### `llms` (NimBase extension)
+### `llms` (Coronet extension)
 
-NimBase-only key (e2e strips it from settings comparisons). No validation rules.
+Coronet-only key (e2e strips it from settings comparisons). No validation rules.
 
 | Name | Type | Default | Description |
 |---|---|---|---|
@@ -425,7 +425,7 @@ curl -s -X PATCH http://127.0.0.1:8441/api/settings \
   -H "Content-Type: application/json" \
   -d '{"meta":{"appName":"WikiDemo"},"smtp":{"password":"secret"}}'
 
-# toggle NimBase-only LLM docs
+# toggle Coronet-only LLM docs
 curl -s -X PATCH http://127.0.0.1:8441/api/settings \
   -H "Authorization: Bearer $SUPERUSER_TOKEN" \
   -H "Content-Type: application/json" -d '{"llms":{"enabled":false}}'
@@ -450,10 +450,10 @@ const emailOk = await pb.settings.testEmail('users', 'test@example.com', 'verifi
 ## Not implemented
 
 - `POST /api/settings/apple/generate-client-secret` (present in PocketBase and
-  listed in `docs/API-SPEC.md`) has no handler in NimBase; the route does not
+  listed in `docs/API-SPEC.md`) has no handler in Coronet; the route does not
   exist.
 - No `onModelUpdate` / `onModelValidate` / `onModelAfterUpdateSuccess` hooks
-  are fired for settings saves (NimBase has no Model-level hooks).
+  are fired for settings saves (Coronet has no Model-level hooks).
 
 ## See also
 
@@ -465,4 +465,4 @@ const emailOk = await pb.settings.testEmail('users', 'test@example.com', 'verifi
 - [Configuration and the data directory](../getting-started/configuration.md)
 - [S3 storage](../concepts/s3-storage.md)
 - [Hooks reference](../library/hooks.md)
-- [NimBase wiki](../Home.md)
+- [Coronet wiki](../Home.md)

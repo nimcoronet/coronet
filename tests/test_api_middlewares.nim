@@ -1,6 +1,6 @@
 import std/[unittest, json, os, tables, httpcore]
-import nimbase/core/[app, types, request, records, tokens, collections_db, logs]
-import nimbase/apis/[server, helpers, middlewares]
+import coronet/core/[app, types, request, records, tokens, collections_db, logs]
+import coronet/apis/[server, helpers, middlewares]
 
 const DataDir = "tmp/test_api_middlewares"
 

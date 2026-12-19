@@ -1,5 +1,5 @@
 import std/unittest
-import nimbase/tools/hook
+import coronet/tools/hook
 
 type
   MyEvent = ref object of HookEvent

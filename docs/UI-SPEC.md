@@ -1,4 +1,4 @@
-# NimBase admin UI — implementation spec
+# Coronet admin UI — implementation spec
 
 Functional reference: `docs/pocketbase-ref/07-admin-ui.md` (screen-by-screen spec of the
 PocketBase dashboard). This file fixes **our** technical choices; follow it over the
@@ -22,7 +22,7 @@ reference when they differ.
   `new PocketBase(import.meta.env.VITE_BACKEND_URL || '../')`
   (the UI is served at `/_/`, so `../` is the server root). Superuser auth via
   `pb.collection('_superusers')`. Auth persisted by the SDK's default LocalAuthStore.
-* Dev: `VITE_BACKEND_URL=http://127.0.0.1:8091 npm run dev` against any PocketBase/NimBase.
+* Dev: `VITE_BACKEND_URL=http://127.0.0.1:8091 npm run dev` against any PocketBase/Coronet.
 * `npm run build` must succeed with no errors; output `ui/dist/` (embedded into the binary).
 
 ## Source layout (ui/src)
@@ -49,7 +49,7 @@ components/
   RuleInput.jsx (textarea for API rules: null = locked "superusers only" state with
   unlock button; "" = public; autocomplete of fields/@request/@collection is a NICE-to-have)
 layout/
-  AppLayout.jsx          top navbar: logo "NimBase", links Collections/Logs/Settings (active state),
+  AppLayout.jsx          top navbar: logo "Coronet", links Collections/Logs/Settings (active state),
                          right: color scheme toggle + superuser avatar dropdown (email, Logout).
                          Requires superuser, else redirect #/login.
   GuestLayout.jsx        centered narrow card with logo; redirects to #/ if already logged in.

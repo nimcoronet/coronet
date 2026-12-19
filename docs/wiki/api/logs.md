@@ -1,6 +1,6 @@
 # Logs
 
-Source: `src/nimbase/apis/logs.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/tools/search.nim`, `src/nimbase/tools/datetime.nim`
+Source: `src/coronet/apis/logs.nim`, `src/coronet/core/logs.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/tools/search.nim`, `src/coronet/tools/datetime.nim`
 
 Logs are stored in the auxiliary database `auxiliary.db` in the `_logs`
 table (`id`, `level`, `message`, `data` JSON, `created` UTC timestamp). All
@@ -8,7 +8,7 @@ table (`id`, `level`, `message`, `data` JSON, `created` UTC timestamp). All
 
 Global notes:
 
-- Group middleware `nimbaseRequireSuperuserAuthLogs`:
+- Group middleware `coronetRequireSuperuserAuthLogs`:
   - missing/invalid/expired auth → `401`
     `The request requires valid record authorization token.`;
   - authenticated non-superuser → `403`
@@ -334,4 +334,4 @@ Captured errors:
 - [Crons](crons.md)
 - [Configuration and the data directory](../getting-started/configuration.md)
 - [Admin UI logs](../admin-ui/logs.md)
-- [NimBase wiki](../Home.md)
+- [Coronet wiki](../Home.md)

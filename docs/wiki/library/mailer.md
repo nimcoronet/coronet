@@ -1,12 +1,12 @@
 # Mailer
-Source: `src/nimbase/core/mails.nim`, `src/nimbase/tools/mailer.nim`, `src/nimbase/tools/html2text.nim`, `src/nimbase/tools/mime.nim`
+Source: `src/coronet/core/mails.nim`, `src/coronet/tools/mailer.nim`, `src/coronet/tools/html2text.nim`, `src/coronet/tools/mime.nim`
 
-NimBase has two mail layers:
+Coronet has two mail layers:
 
-1. **App mailer (`nimbase/core/mails`, re-exported by `import nimbase`)** — record
+1. **App mailer (`coronet/core/mails`, re-exported by `import coronet`)** — record
    auth emails, template rendering, mailer hooks, the `MailMessage` type and a
    background transport. Most library code should use this layer.
-2. **Low-level mailer (`nimbase/tools/mailer`, also re-exported through `mails`)** —
+2. **Low-level mailer (`coronet/tools/mailer`, also re-exported through `mails`)** —
    MIME message building, `sendmail` piping and a synchronous SMTP client. It has no
    dependency on `App`.
 
@@ -26,7 +26,7 @@ type MailMessage* = object
   attachments*: seq[UploadedFile]
 ```
 
-`UploadedFile` comes from `nimbase/tools/multipart` (`fieldName`, `filename`,
+`UploadedFile` comes from `coronet/tools/multipart` (`fieldName`, `filename`,
 `contentType`, `content`, `originalName`). For `MailMessage.attachments` the mailer
 uses `filename`, `contentType` and `content`; `inline`/`contentId` are only available
 on the low-level `MailAttachment` type.
@@ -53,7 +53,7 @@ returns immediately and never blocks the async event loop:
   `localName` from settings. (Timeout fields are not read from settings by this
   path; `SmtpConfig` defaults apply: 30 s each.)
 - Otherwise it calls `sendmail(msg)` using the default path `/usr/sbin/sendmail`.
-- Errors in the worker thread are printed to stderr as `[nimbase] mailer error: ...`.
+- Errors in the worker thread are printed to stderr as `[coronet] mailer error: ...`.
 - Attachments are serialized with `inline = false` and empty `contentId` through this
   path (the background worker reconstructs `MailMessage` as a low-level `Message`).
 
@@ -124,8 +124,8 @@ Default template subjects/bodies (exported from `core/collections`):
 
 ```nim
 import std/[json, strutils, times]
-import nimbase
-import nimbase/tools/mailer as lowMailer
+import coronet
+import coronet/tools/mailer as lowMailer
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-mailer"))
 app.bootstrap()

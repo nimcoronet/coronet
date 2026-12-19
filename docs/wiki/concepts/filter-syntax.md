@@ -1,7 +1,7 @@
 # Filter syntax
-Source: `src/nimbase/tools/fexpr.nim`, `src/nimbase/tools/search.nim`, `src/nimbase/core/resolver.nim`
+Source: `src/coronet/tools/fexpr.nim`, `src/coronet/tools/search.nim`, `src/coronet/core/resolver.nim`
 
-Filters are used by the `filter` query parameter of search/list endpoints (records, collections, logs, etc.), by collection API rules, and by the Nim helpers `findRecordsByFilter` / `findFirstRecordByFilter` / `buildFilterExpr` / `buildRuleFilter`. NimBase ports PocketBase's `fexpr` parser (v0.7.0), `tools/search` filter compiler, and `RecordFieldResolver`. The same compiler also builds `sort` expressions.
+Filters are used by the `filter` query parameter of search/list endpoints (records, collections, logs, etc.), by collection API rules, and by the Nim helpers `findRecordsByFilter` / `findFirstRecordByFilter` / `buildFilterExpr` / `buildRuleFilter`. Coronet ports PocketBase's `fexpr` parser (v0.7.0), `tools/search` filter compiler, and `RecordFieldResolver`. The same compiler also builds `sort` expressions.
 
 ## Limits, defaults and query parameters
 
@@ -86,7 +86,7 @@ For `~`/`!~`:
 - Back-relations `collection_via_field`: a single back-relation without a single-column unique index, and any multiple back-relation, enable multi-match; `?` gives any-match semantics.
 - `@collection.<collection>.*`: always uses a cross join over all rows of the target collection and enables multi-match; unprefixed comparisons require all target rows to match, `?` comparisons match if any target row matches. Use `?` for ordinary existence checks.
 - `:each` on a multiple `select`/`relation`/`file` field enables multi-match; `field:each = 'x'` requires every element to be `'x'`, `field:each ?= 'x'` requires at least one element to be `'x'`.
-- On a direct multi-valued field without `:each` (e.g. `tags` select multiple or `rels` relation multiple), NimBase resolves the column itself (the stored JSON string for arrays), so `tags = 'a'` compares the JSON text to `'a'` (false for `["a","b"]`) and `tags ?= 'a'` behaves identically; use `tags:each ?= 'a'` for element checks and `tags:length` for length. `tags ~ 'a'` / `tags ?~ 'a'` performs LIKE on the stored JSON text.
+- On a direct multi-valued field without `:each` (e.g. `tags` select multiple or `rels` relation multiple), Coronet resolves the column itself (the stored JSON string for arrays), so `tags = 'a'` compares the JSON text to `'a'` (false for `["a","b"]`) and `tags ?= 'a'` behaves identically; use `tags:each ?= 'a'` for element checks and `tags:length` for length. `tags ~ 'a'` / `tags ?~ 'a'` performs LIKE on the stored JSON text.
 - `:length` on a multiple field does not by itself enable multi-match; `:length ?= 2` / `:length = 2` compare the array length.
 
 ## Field paths and relations
@@ -305,10 +305,10 @@ Complete Nim program using `findRecordsByFilter` with placeholder params:
 
 ```nim
 import std/[json, options, os]
-import nimbase/core/[types, app, collections, collections_db, records, resolver, fields]
+import coronet/core/[types, app, collections, collections_db, records, resolver, fields]
 
 proc main() =
-  let dir = "tmp/nimbase_filter_example"
+  let dir = "tmp/coronet_filter_example"
   removeDir(dir)
   let pbApp = newApp(AppConfig(dataDir: dir))
   pbApp.bootstrap()

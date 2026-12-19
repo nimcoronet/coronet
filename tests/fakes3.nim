@@ -1,7 +1,7 @@
 ## A small in-process S3-compatible server for the tests and manual checks.
 ##
 ## It listens on 127.0.0.1 (auto-assigned port when 0), keeps the objects in
-## memory and supports the operations needed by nimbase's S3 client:
+## memory and supports the operations needed by coronet's S3 client:
 ## GetObject, HeadObject, PutObject (single and multipart upload),
 ## DeleteObject, CopyObject and ListObjectsV2 (prefix, delimiter,
 ## start-after, max-keys and continuation). Errors use the S3 XML error
@@ -10,7 +10,7 @@
 ## Path style addressing only ("http://127.0.0.1:<port>/<bucket>/<key>").
 ##
 ## Every request is verified against the SigV4 signature recomputed by
-## `nimbase/tools/s3`'s own signer for the configured key pair; a mismatch
+## `coronet/tools/s3`'s own signer for the configured key pair; a mismatch
 ## answers 403 `SignatureDoesNotMatch` and bumps the `sigFailures` counter
 ## (see `f3SigFailures`).
 ##
@@ -21,7 +21,7 @@
 import std/[algorithm, net, selectors, strutils, tables, times]
 from std/typedthreads import Thread, createThread, joinThread
 
-import nimbase/tools/s3
+import coronet/tools/s3
 
 # ---------------------------------------------------------------------------
 # control protocol (main thread <-> server thread)

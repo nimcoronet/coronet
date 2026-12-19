@@ -1,8 +1,8 @@
 # Cron jobs
 
-Source: `src/nimbase/tools/cron.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/crons.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/apis/records_auth.nim`
+Source: `src/coronet/tools/cron.nim`, `src/coronet/core/app.nim`, `src/coronet/apis/crons.nim`, `src/coronet/apis/base.nim`, `src/coronet/core/settings.nim`, `src/coronet/core/logs.nim`, `src/coronet/apis/records_auth.nim`
 
-NimBase has an in-process cron parser and scheduler (`tools/cron.nim`) used for system maintenance jobs, plus a superuser API to list and manually run registered jobs. Jobs execute on the single event loop in UTC; expressions support standard 5-field cron syntax and a small set of macros. There is no persistent user-facing cron API for adding or deleting jobs — jobs are registered in code via `app.cron.add(...)`.
+Coronet has an in-process cron parser and scheduler (`tools/cron.nim`) used for system maintenance jobs, plus a superuser API to list and manually run registered jobs. Jobs execute on the single event loop in UTC; expressions support standard 5-field cron syntax and a small set of macros. There is no persistent user-facing cron API for adding or deleting jobs — jobs are registered in code via `app.cron.add(...)`.
 
 ## Cron expression syntax
 
@@ -139,9 +139,9 @@ await pb.crons.run('__pbLogsCleanup__');
 ### Registering extra jobs in library code
 
 ```nim
-import nimbase/core/types
-from nimbase/core/app import newApp, bootstrap
-import nimbase/tools/cron
+import coronet/core/types
+from coronet/core/app import newApp, bootstrap
+import coronet/tools/cron
 
 let application = newApp()
 # after bootstrap:

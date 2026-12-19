@@ -21,7 +21,7 @@ export default function GuestLayout({ redirectIfAuth = true }) {
             <div className="nb-brand-mark mb-3">
               <i className="bi bi-database-fill" aria-hidden="true" />
             </div>
-            <h1 className="h4 fw-semibold mb-1">NimBase</h1>
+            <h1 className="h4 fw-semibold mb-1">Coronet</h1>
             <div className="text-body-secondary small">Administration dashboard</div>
           </div>
           <Outlet />

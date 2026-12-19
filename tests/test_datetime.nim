@@ -1,7 +1,7 @@
 import std/[unittest, strutils]
 from std/times import initDuration, initTimeInterval
 
-import nimbase/tools/datetime
+import coronet/tools/datetime
 
 suite "datetime":
   test "layout constant and zero value":

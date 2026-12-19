@@ -1,4 +1,4 @@
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 collection nohooks, base, NoHook:
   title: text

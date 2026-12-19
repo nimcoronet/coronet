@@ -1,6 +1,6 @@
 # Developing the dashboard
 
-Source: `ui/package.json`, `ui/vite.config.js`, `ui/index.html`, `ui/src/main.jsx`, `ui/src/pb.js`, `ui/.oxlintrc.json`, `ui/src/pages/auth/ConfirmPasswordReset.jsx`, `src/nimbase/apis/admin_ui.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/cli.nim`, `nimbase.nimble`, `README.md`
+Source: `ui/package.json`, `ui/vite.config.js`, `ui/index.html`, `ui/src/main.jsx`, `ui/src/pb.js`, `ui/.oxlintrc.json`, `ui/src/pages/auth/ConfirmPasswordReset.jsx`, `src/coronet/apis/admin_ui.nim`, `src/coronet/apis/base.nim`, `src/coronet/cli.nim`, `coronet.nimble`, `README.md`
 
 The admin dashboard is a Vite + React 19 single-page app written in plain JSX (no TypeScript) using Bootstrap 5.3 CSS/JS and `bootstrap-icons`, `react-router-dom` v7 with `HashRouter`, and the official `pocketbase` JS SDK (`^0.29.0`). `npm run build` produces `ui/dist`, which the Nim compiler embeds into the binary at compile time and the server serves under `/_/`.
 
@@ -53,7 +53,7 @@ new PocketBase(import.meta.env.VITE_BACKEND_URL || '../')
 `ConfirmPasswordReset.jsx` also creates its own separate unauthenticated `PocketBase(import.meta.env.VITE_BACKEND_URL || '../')` client. `VITE_BACKEND_URL` is a Vite environment variable read at dev-server start/build time (normally via `ui/.env.local` or the shell environment); it is not read at runtime by the served app. Examples:
 
 ```sh
-# Backend on default NimBase port 8090, using the Vite /api proxy:
+# Backend on default Coronet port 8090, using the Vite /api proxy:
 cd ui && npm run dev
 
 # Point the SDK at another server directly (e.g. 8091):
@@ -63,44 +63,44 @@ cd ui && VITE_BACKEND_URL=http://127.0.0.1:8091 npm run dev
 cd ui && VITE_BACKEND_URL=http://127.0.0.1:8091 npm run build
 ```
 
-When `VITE_BACKEND_URL` is an absolute URL, the browser makes cross-origin requests; the NimBase server's CORS middleware defaults to allowing `*` (configurable via `--origins`). When unset, `../` resolves relative to the app's location. Under `/_/` that is the NimBase server root; on the Vite dev server (`http://localhost:5173/`) it resolves to the Vite origin, so `/api/...` calls go through the Vite proxy. Remember that the dashboard uses hash routes (`http://localhost:5173/#/login`), not path routes.
+When `VITE_BACKEND_URL` is an absolute URL, the browser makes cross-origin requests; the Coronet server's CORS middleware defaults to allowing `*` (configurable via `--origins`). When unset, `../` resolves relative to the app's location. Under `/_/` that is the Coronet server root; on the Vite dev server (`http://localhost:5173/`) it resolves to the Vite origin, so `/api/...` calls go through the Vite proxy. Remember that the dashboard uses hash routes (`http://localhost:5173/#/login`), not path routes.
 
 The backend server can be built/run separately during UI development, for example:
 
 ```sh
-nim c --hints:off -o:tmp/nimbase-dev src/nimbase_main.nim
-./tmp/nimbase-dev serve --http=127.0.0.1:8090 --dir=tmp/dev_data
+nim c --hints:off -o:tmp/coronet-dev src/coronet_main.nim
+./tmp/coronet-dev serve --http=127.0.0.1:8090 --dir=tmp/dev_data
 ```
 
 ## Building and embedding the UI
 
-`nimbase.nimble` tasks:
+`coronet.nimble` tasks:
 
 - `nimble ui`: `cd ui && npm install && npm run build`.
-- `nimble release`: if `ui/node_modules` exists or `npm` is on `PATH`, runs `cd ui && npm install --silent && npm run build`, then builds the optimized single binary `./nimbase` with `nim c -d:release --opt:speed -o:nimbase src/nimbase_main.nim`.
+- `nimble release`: if `ui/node_modules` exists or `npm` is on `PATH`, runs `cd ui && npm install --silent && npm run build`, then builds the optimized single binary `./coronet` with `nim c -d:release --opt:speed -o:coronet src/coronet_main.nim`.
 
-`src/nimbase/apis/admin_ui.nim` embeds the built files at compile time:
+`src/coronet/apis/admin_ui.nim` embeds the built files at compile time:
 
-- `const nimbaseUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"` — by default the repository's `ui/dist`.
-- `collectUiFiles` runs at compile time (`{.compileTime.}`): unless `-d:nimbaseNoUi` is defined, it walks `ui/dist` recursively (`walkDirRec(relative = true)`), normalizes `\` to `/`, and embeds each file with `staticRead`. The resulting `(relativePath, content)` pairs are loaded into a runtime `Table[string, string]`. If the directory does not exist or is empty, the table is empty.
-- Override the embedded directory with `-d:nimbaseUiDir=/abs/path/to/dist`.
-- Skip embedding entirely with `-d:nimbaseNoUi`. The binary then serves a built-in HTML page explaining how to build the UI instead.
+- `const coronetUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"` — by default the repository's `ui/dist`.
+- `collectUiFiles` runs at compile time (`{.compileTime.}`): unless `-d:coronetNoUi` is defined, it walks `ui/dist` recursively (`walkDirRec(relative = true)`), normalizes `\` to `/`, and embeds each file with `staticRead`. The resulting `(relativePath, content)` pairs are loaded into a runtime `Table[string, string]`. If the directory does not exist or is empty, the table is empty.
+- Override the embedded directory with `-d:coronetUiDir=/abs/path/to/dist`.
+- Skip embedding entirely with `-d:coronetNoUi`. The binary then serves a built-in HTML page explaining how to build the UI instead.
 - Because files are read during compilation, **rebuild the Nim binary after every `npm run build`** for the embedded assets to change.
 
 Build examples:
 
 ```sh
 cd ui && npm run build
-cd .. && nim c -d:release --opt:speed -o:nimbase src/nimbase_main.nim
+cd .. && nim c -d:release --opt:speed -o:coronet src/coronet_main.nim
 
 # Alternative embed directory or no UI:
-nim c -d:nimbaseUiDir=/abs/path/to/dist -o:tmp/nimbase-custom src/nimbase_main.nim
-nim c -d:nimbaseNoUi -o:tmp/nimbase-headless src/nimbase_main.nim
+nim c -d:coronetUiDir=/abs/path/to/dist -o:tmp/coronet-custom src/coronet_main.nim
+nim c -d:coronetNoUi -o:tmp/coronet-headless src/coronet_main.nim
 ```
 
 ## How the server serves the UI
 
-`bindAdminUi(app)` (`src/nimbase/apis/admin_ui.nim`) registers `GET /_/{path...}`. `registerApiRoutes` calls it after binding the API groups. The handler (`serveAdminUi`) behaves as follows:
+`bindAdminUi(app)` (`src/coronet/apis/admin_ui.nim`) registers `GET /_/{path...}`. `registerApiRoutes` calls it after binding the API groups. The handler (`serveAdminUi`) behaves as follows:
 
 1. Exact path `/_` (no trailing slash) answers **307 Temporary Redirect** to `/_/`, so relative asset URLs resolve correctly.
 2. Reads path parameter `path` (URL-decoded by the router). If it is empty or ends with `/`, appends `index.html`.

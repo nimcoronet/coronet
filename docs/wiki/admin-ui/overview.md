@@ -2,7 +2,7 @@
 
 Source: `ui/src/main.jsx`, `ui/src/App.jsx`, `ui/src/pb.js`, `ui/src/store/AppContext.jsx`, `ui/src/hideControls.css`, `ui/src/layout/AppLayout.jsx`, `ui/src/layout/GuestLayout.jsx`, `ui/src/components/`, `ui/src/pages/auth/Login.jsx`, `ui/src/pages/auth/Installer.jsx`, `ui/src/pages/auth/RequestPasswordReset.jsx`, `ui/src/pages/auth/ConfirmPasswordReset.jsx`, `ui/src/pages/auth/ConfirmVerification.jsx`, `ui/src/pages/auth/ConfirmEmailChange.jsx`, `ui/src/pages/Placeholder.jsx`
 
-The NimBase administration dashboard is a React single-page application served by the NimBase binary at `/_/`. It talks to the server exclusively through the official `pocketbase` JavaScript SDK. This page describes its shell, routing, authentication, shared UI primitives and client-side conventions. The individual screens are covered in [Collections](collections.md), [Records](records.md), [Settings](settings.md) and [Logs](logs.md).
+The Coronet administration dashboard is a React single-page application served by the Coronet binary at `/_/`. It talks to the server exclusively through the official `pocketbase` JavaScript SDK. This page describes its shell, routing, authentication, shared UI primitives and client-side conventions. The individual screens are covered in [Collections](collections.md), [Records](records.md), [Settings](settings.md) and [Logs](logs.md).
 
 ## Bootstrap and navigation
 
@@ -42,12 +42,12 @@ The default verification and email-change templates link to `/_/#/auth/confirm-v
 
 `AppLayout`'s top navbar contains:
 
-- The NimBase brand link to `/collections`.
+- The Coronet brand link to `/collections`.
 - Links Collections (`/collections`), Logs (`/logs`) and Settings (`/settings`), with active styling. Collections and Logs use exact path matching; Settings stays active on its child routes.
 - A color-scheme dropdown (Light, Dark, Auto) with the current resolved icon (`bi-sun` or `bi-moon-stars`).
 - An account dropdown showing a two-letter uppercase avatar (first two characters of email/name, fallback `SU`) and the superuser email or `Superuser`; items: "Manage superusers" (`#/collections?collection=_superusers`), "Logout" (`pb.authStore.clear()` then navigate to `/login`).
 
-`GuestLayout` centers a narrow card with the NimBase logo and "Administration dashboard" subtitle. With the default `redirectIfAuth`, an authenticated superuser is redirected to `/`; the confirm-password-reset routes disable that redirect so a logged-in superuser can still use a reset link.
+`GuestLayout` centers a narrow card with the Coronet logo and "Administration dashboard" subtitle. With the default `redirectIfAuth`, an authenticated superuser is redirected to `/`; the confirm-password-reset routes disable that redirect so a logged-in superuser can still use a reset link.
 
 ## API client and global state
 
@@ -57,7 +57,7 @@ The default verification and email-change templates link to `/_/#/auth/confirm-v
 new PocketBase(import.meta.env.VITE_BACKEND_URL || '../')
 ```
 
-The default `../` is relative to `/_/`, so it resolves to the NimBase server root in production. The SDK's default `LocalAuthStore` persists the session in `localStorage` under `pocketbase_auth`. Superuser login/logout is done through `pb.collection('_superusers')`.
+The default `../` is relative to `/_/`, so it resolves to the Coronet server root in production. The SDK's default `LocalAuthStore` persists the session in `localStorage` under `pocketbase_auth`. Superuser login/logout is done through `pb.collection('_superusers')`.
 
 Helpers in `pb.js`:
 
@@ -130,7 +130,7 @@ The heading shows `Superuser login (current/total)` when multiple steps apply. A
 
 The page decodes the token with the SDK's `getTokenPayload` and accepts it only when `type === 'auth'` and `isTokenExpired(token)` is false. Otherwise it shows toast `The installer token is invalid or has expired.` and replaces the hash with `/`.
 
-Content: heading "Setup your NimBase instance", intro text, and a form with:
+Content: heading "Setup your Coronet instance", intro text, and a form with:
 
 - Email (`type=email`, required, autofocus, autocomplete off).
 - Password (`minLength=10`, required, show/hide button) with help "Recommended at least 10 characters."

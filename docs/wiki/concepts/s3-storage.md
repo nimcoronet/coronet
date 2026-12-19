@@ -1,8 +1,8 @@
 # S3 storage
 
-Source: `src/nimbase/tools/s3.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/settings.nim`, `src/nimbase/apis/files.nim`, `src/nimbase/apis/backups.nim`, `docs/S3-SPEC.md`, `docs/DECISIONS.md`
+Source: `src/coronet/tools/s3.nim`, `src/coronet/core/filesystem.nim`, `src/coronet/core/app.nim`, `src/coronet/apis/settings.nim`, `src/coronet/apis/files.nim`, `src/coronet/apis/backups.nim`, `docs/S3-SPEC.md`, `docs/DECISIONS.md`
 
-NimBase can store uploaded record files and backups in any S3-compatible object store (AWS S3, MinIO, R2, Backblaze B2, Wasabi, ...). The S3 client is a synchronous port of PocketBase's minimal `s3blob/s3` implementation using `std/httpclient` (TLS enabled by the project's `-d:ssl` build configuration), `nimcrypto` for SHA-256/HMAC, and stdlib XML parsing. It implements AWS Signature Version 4, virtual-hosted or path-style URLs, single and multipart uploads, object get/head/delete/copy, and ListObjectsV2.
+Coronet can store uploaded record files and backups in any S3-compatible object store (AWS S3, MinIO, R2, Backblaze B2, Wasabi, ...). The S3 client is a synchronous port of PocketBase's minimal `s3blob/s3` implementation using `std/httpclient` (TLS enabled by the project's `-d:ssl` build configuration), `nimcrypto` for SHA-256/HMAC, and stdlib XML parsing. It implements AWS Signature Version 4, virtual-hosted or path-style URLs, single and multipart uploads, object get/head/delete/copy, and ListObjectsV2.
 
 ## Configuration
 
@@ -160,8 +160,8 @@ await pb.settings.update({
 Nim usage of the S3 filesystem directly:
 
 ```nim
-import nimbase/core/filesystem
-import nimbase/tools/s3
+import coronet/core/filesystem
+import coronet/tools/s3
 
 # Construct a client (endpoint may be "http://host:port" for path-style/MinIO)
 let fs = newS3FileSystem("my-bucket", "us-east-1",

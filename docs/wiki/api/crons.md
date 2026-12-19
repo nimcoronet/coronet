@@ -1,13 +1,13 @@
 # Crons
 
-Source: `src/nimbase/apis/crons.nim`, `src/nimbase/tools/cron.nim`, `src/nimbase/core/app.nim`
+Source: `src/coronet/apis/crons.nim`, `src/coronet/tools/cron.nim`, `src/coronet/core/app.nim`
 
 The Crons API lists registered cron jobs and runs a job immediately. All
 `/api/crons` routes require a superuser auth record.
 
 Global notes:
 
-- Group middleware `nimbaseRequireSuperuserAuthCrons`:
+- Group middleware `coronetRequireSuperuserAuthCrons`:
   - missing/invalid auth → `401`
     `The request requires valid record authorization token.`;
   - authenticated non-superuser → `403`
@@ -77,7 +77,7 @@ Library API (`app.cron`, type `Cron` in `tools/cron.nim`):
 | `__pbLogsCleanup__` | `0 */6 * * *` | `logsCleanup`: flushes pending logs and deletes rows older than `settings.logs.maxDays` days (all rows if `maxDays <= 0`). Does not VACUUM. |
 | `__pbAutoBackup__` | `settings.backups.cron` | Present only when `settings.backups.cron` is non-empty (registered on bootstrap and re-registered through `onSettingsReload`; removed when the setting is cleared). Creates `@auto_pb_backup_<snakecase(appName≤50)>_<UTC timestamp>.zip` via `createBackup` (local/S3), logs failures, and prunes older `@auto_pb_backup_*` backups to `settings.backups.cronMaxKeep` by modification time. |
 
-**Not registered in NimBase:** PocketBase's `__pbRateLimitersCleanup__`.
+**Not registered in Coronet:** PocketBase's `__pbRateLimitersCleanup__`.
 With the default empty `backups.cron` only the four jobs above exist; setting
 `backups.cron` adds `__pbAutoBackup__`. Custom jobs can be added from library
 code with `app.cron.add`.
@@ -220,4 +220,4 @@ await pb.crons.run('__pbLogsCleanup__'); // true on 204
 - [Backups](backups.md)
 - [Tools (cron, ...)](../library/tools.md)
 - [App lifecycle](../library/app-lifecycle.md)
-- [NimBase wiki](../Home.md)
+- [Coronet wiki](../Home.md)

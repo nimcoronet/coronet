@@ -1,8 +1,8 @@
 # Hook system
 
-Source: `src/nimbase/tools/hook.nim`, `src/nimbase/tools/router.nim`, `src/nimbase/core/types.nim`, `src/nimbase/core/app.nim`, `src/nimbase/core/records.nim`, `src/nimbase/core/collections_db.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/apis/records_auth.nim`, `src/nimbase/apis/collections.nim`, `src/nimbase/apis/realtime.nim`, `src/nimbase/apis/files.nim`, `src/nimbase/apis/settings.nim`, `src/nimbase/apis/batch.nim`, `src/nimbase/db/sqlite.nim`
+Source: `src/coronet/tools/hook.nim`, `src/coronet/tools/router.nim`, `src/coronet/core/types.nim`, `src/coronet/core/app.nim`, `src/coronet/core/records.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/settings.nim`, `src/coronet/core/mails.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/records_auth.nim`, `src/coronet/apis/collections.nim`, `src/coronet/apis/realtime.nim`, `src/coronet/apis/files.nim`, `src/coronet/apis/settings.nim`, `src/coronet/apis/batch.nim`, `src/coronet/db/sqlite.nim`
 
-NimBase replaces PocketBase's Go/JS event hooks with Nim closures. Every hook is an instance of the generic `Hook[T]` holding an ordered list of handlers. Handlers run synchronously in priority order and must call `e.next()` to pass control to the next handler and ultimately the final callback. Request handling uses the same `next()` chaining mechanism for its middleware chains.
+Coronet replaces PocketBase's Go/JS event hooks with Nim closures. Every hook is an instance of the generic `Hook[T]` holding an ordered list of handlers. Handlers run synchronously in priority order and must call `e.next()` to pass control to the next handler and ultimately the final callback. Request handling uses the same `next()` chaining mechanism for its middleware chains.
 
 ## Hook mechanics
 
@@ -62,7 +62,7 @@ Example:
 
 ```nim
 import std/[json, strutils]
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/hook-example"))
 

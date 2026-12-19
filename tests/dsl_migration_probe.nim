@@ -5,7 +5,7 @@
 ## program).
 
 import std/[os, strutils]
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 when defined(dsl_probe_changed):
   collection migration_probe, base:

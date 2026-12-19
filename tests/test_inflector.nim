@@ -1,5 +1,5 @@
 import std/unittest
-import nimbase/tools/inflector
+import coronet/tools/inflector
 
 suite "inflector":
   test "ucFirst":

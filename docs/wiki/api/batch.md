@@ -1,6 +1,6 @@
 # Batch
 
-Source: `src/nimbase/apis/batch.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/core/request.nim`, `src/nimbase/core/records.nim`, `src/nimbase/core/settings.nim`
+Source: `src/coronet/apis/batch.nim`, `src/coronet/apis/server.nim`, `src/coronet/core/request.nim`, `src/coronet/core/records.nim`, `src/coronet/core/settings.nim`
 
 `POST /api/batch` executes several record create/update/upsert/delete requests
 sequentially inside one SQLite transaction. Any sub-request failure or a
@@ -54,7 +54,7 @@ The feature gate (`enabled` / `maxRequests`) is checked **before** reading the
 body; `maxBodySize` is checked before form parsing.
 
 The timeout is checked only before each sub-request starts and after it
-completes (`elapsedMs() >= timeoutMs`). NimBase is single-threaded, so a single
+completes (`elapsedMs() >= timeoutMs`). Coronet is single-threaded, so a single
 long-running sub-request is not interrupted mid-flight; once it returns, the
 timed-out batch is rolled back and returns `400 Batch transaction failed.`
 with `data: {}` (no `408`, to avoid browser retries).
@@ -176,7 +176,7 @@ For each entry (sequentially, inside the transaction):
    `requests[<N>].`, stripping the prefix to leave the file field name.
 2. Build a fresh `RequestEvent`:
    - headers: clone of parent request headers; apply entry `headers` except any
-     `authorization` key; set `Content-Type: multipart/form-data; boundary=nimbasebatch`;
+     `authorization` key; set `Content-Type: multipart/form-data; boundary=coronetbatch`;
    - method/URL from the (possibly upsert-rewritten) entry; query preserved;
      body string is empty; remote IP, host and scheme copied from parent;
    - `auth = parent.auth`; `store = parent.store`;
@@ -190,7 +190,7 @@ For each entry (sequentially, inside the transaction):
    which sees an empty raw body here) run; the record CRUD group unbinds the
    global rate limiter, so sub-requests do not consume rate-limit tokens.
    Nested record request hooks fire normally. (PocketBase calls record handlers
-   directly instead; this middleware re-run is a NimBase divergence.)
+   directly instead; this middleware re-run is a Coronet divergence.)
 4. Capture the sub-response: status defaults to `204` if unset; body is parsed
    as JSON (empty body → `null`; non-JSON body → `null`).
 5. If status is `>= 400`, record `failedIndex` and the parsed response body and
@@ -303,7 +303,7 @@ const results = await batch.send(); // [{ status, body }, ...]
 ```
 
 The JS SDK sends the batch as `multipart/form-data` with `@jsonPayload` and
-`requests.<N>.<field>` file parts, which matches the NimBase multipart format.
+`requests.<N>.<field>` file parts, which matches the Coronet multipart format.
 
 ## See also
 
@@ -314,4 +314,4 @@ The JS SDK sends the batch as `multipart/form-data` with `@jsonPayload` and
 - [Hooks reference](../library/hooks.md)
 - [Database layer](../internals/database.md)
 - [Compatibility with PocketBase](../internals/compatibility.md)
-- [NimBase wiki](../Home.md)
+- [Coronet wiki](../Home.md)

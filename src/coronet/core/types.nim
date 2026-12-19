@@ -1,4 +1,4 @@
-## Core object types shared by every NimBase module.
+## Core object types shared by every Coronet module.
 ##
 ## All core types live here to avoid circular imports. Behaviour lives in the
 ## sibling modules (fields.nim, collections.nim, records.nim, app.nim, ...).

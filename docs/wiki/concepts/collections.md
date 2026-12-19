@@ -1,5 +1,5 @@
 # Collections
-Source: `src/nimbase/core/collections.nim`, `src/nimbase/core/collections_db.nim`, `src/nimbase/core/tablesync.nim`, `src/nimbase/apis/collections.nim`, `src/nimbase/core/migrations.nim`
+Source: `src/coronet/core/collections.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/tablesync.nim`, `src/coronet/apis/collections.nim`, `src/coronet/core/migrations.nim`
 
 A collection defines a record table (or view), its fields, indexes, API rules and type-specific options. Collections are stored as rows in the `_collections` table of `data.db`, cached in `App.collectionsById` / `App.collectionsByName`, and managed through the superuser-only `/api/collections` API or the equivalent Nim functions.
 

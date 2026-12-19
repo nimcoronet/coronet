@@ -339,7 +339,7 @@ proc setAllowedFields*(r: RecordFieldResolver, newAllowedFields: seq[string]) =
     r.allowedFieldsList.add f
 
 proc isNonFilterable(f: Field): bool =
-  ## Hidden fields, and (NimBase divergence from PocketBase) every password
+  ## Hidden fields, and (Coronet divergence from PocketBase) every password
   ## field even when not hidden: filtering or sorting on a bcrypt hash would
   ## let a client recover it character by character (`pin ~ "$2a$10$a%"`).
   ## Only applies where hidden fields are not allowed (client filter/sort of

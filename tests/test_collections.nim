@@ -1,6 +1,6 @@
 import std/[unittest, json, options, tables, strutils, sets]
-import nimbase/core/[types, fields, collections, tablesync, collections_db]
-import nimbase/db/sqlite
+import coronet/core/[types, fields, collections, tablesync, collections_db]
+import coronet/db/sqlite
 
 proc newTestApp(): App =
   let db = openDb(":memory:")

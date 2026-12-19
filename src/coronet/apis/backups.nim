@@ -16,7 +16,7 @@
 ## the `backups/` and special temp directories excluded.
 ##
 ## Restore: PocketBase extracts the archive, swaps the data directory
-## contents and then RESTARTS the process. NimBase is single threaded and
+## contents and then RESTARTS the process. Coronet is single threaded and
 ## embeddable, so after the swap we instead mark the app with
 ## `app.store["__restartRequested"] = true` and call `app.terminate(isRestart = true)`
 ## (which closes the databases). A CLI/embedding host can check the store
@@ -376,7 +376,7 @@ proc backupRestore(e: RequestEvent) =
   except CatchableError as ex:
     # PocketBase only logs restore failures; the client already got its 204
     try:
-      stderr.writeLine("[nimbase] failed to restore backup \"", key,
+      stderr.writeLine("[coronet] failed to restore backup \"", key,
         "\": ", ex.msg)
     except CatchableError:
       discard

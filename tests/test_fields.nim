@@ -1,6 +1,6 @@
 import std/[unittest, json, tables, options, strutils]
-import nimbase/core/[types, fields]
-import nimbase/db/sqlite
+import coronet/core/[types, fields]
+import coronet/db/sqlite
 
 proc `==`(a, b: DbValue): bool =
   if a.kind != b.kind: return false

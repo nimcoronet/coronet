@@ -1,27 +1,28 @@
 ## Command line interface (mirrors the PocketBase CLI).
 ##
-##   nimbase serve [--http=127.0.0.1:8090] [--dir=data] [--dev] [--origins=*] [--publicDir=public]
-##   nimbase superuser upsert|create|update EMAIL PASS
-##   nimbase superuser delete EMAIL
-##   nimbase migrate [up|down [N]|history]
-##   nimbase version
+##   coronet serve [--http=127.0.0.1:8090] [--dir=data] [--dev] [--origins=*] [--publicDir=public]
+##   coronet superuser upsert|create|update EMAIL PASS
+##   coronet superuser delete EMAIL
+##   coronet migrate [up|down [N]|history]
+##   coronet version
 
 import std/[parseopt, strutils, os, json, tables]
 import core/[app, records, collections_db, migrations, types]
 import apis/base
 
-const NimbaseVersion* = "0.1.0"
+const CoronetVersion* = "0.1.0"
+const NimbaseVersion* {.deprecated: "use CoronetVersion".} = CoronetVersion
 
-proc usage(): string = """NimBase v""" & NimbaseVersion & """ - PocketBase compatible backend in a single binary
+proc usage(): string = """Coronet v""" & CoronetVersion & """ - PocketBase compatible backend in a single binary
 
 Usage:
-  nimbase serve [flags]                  start the web server (default command)
-  nimbase superuser upsert EMAIL PASS    create or update a superuser
-  nimbase superuser create EMAIL PASS    create a superuser
-  nimbase superuser update EMAIL PASS    change a superuser password
-  nimbase superuser delete EMAIL         delete a superuser
-  nimbase migrate [up|down N|history]    run/revert registered migrations
-  nimbase version                        print the version
+  coronet serve [flags]                  start the web server (default command)
+  coronet superuser upsert EMAIL PASS    create or update a superuser
+  coronet superuser create EMAIL PASS    create a superuser
+  coronet superuser update EMAIL PASS    change a superuser password
+  coronet superuser delete EMAIL         delete a superuser
+  coronet migrate [up|down N|history]    run/revert registered migrations
+  coronet version                        print the version
 
 Flags:
   --dir=PATH         data directory (default "data")
@@ -107,7 +108,7 @@ proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
         echo usage()
         quit(0)
       of "v", "version":
-        echo "NimBase v", NimbaseVersion
+        echo "Coronet v", CoronetVersion
         quit(0)
       else: fail("unknown flag --" & key)
     of cmdEnd: discard
@@ -118,6 +119,6 @@ proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
   of "serve": serve(app, cfg)
   of "superuser": superuserCmd(app, rest)
   of "migrate": migrateCmd(app, rest)
-  of "version": echo "NimBase v", NimbaseVersion
+  of "version": echo "Coronet v", CoronetVersion
   of "help": echo usage()
   else: fail("unknown command " & cmd & "\n\n" & usage())

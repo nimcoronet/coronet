@@ -1,8 +1,8 @@
 # Email
 
-Source: `src/nimbase/core/mails.nim`, `src/nimbase/tools/mailer.nim`, `src/nimbase/tools/html2text.nim`, `src/nimbase/tools/mime.nim`, `src/nimbase/core/collections.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/apis/settings.nim`, `src/nimbase/apis/records_auth.nim`, `src/nimbase/core/app.nim`
+Source: `src/coronet/core/mails.nim`, `src/coronet/tools/mailer.nim`, `src/coronet/tools/html2text.nim`, `src/coronet/tools/mime.nim`, `src/coronet/core/collections.nim`, `src/coronet/core/settings.nim`, `src/coronet/apis/settings.nim`, `src/coronet/apis/records_auth.nim`, `src/coronet/core/app.nim`
 
-NimBase uses email for auth flows: verification, password reset, email change confirmation, OTP delivery and login alerts. Mail is rendered from per-collection templates, passed through hooks, and sent asynchronously through SMTP or a local `sendmail` pipe. This page documents the mail transport, message/MIME format, templates and placeholders, and the auth mail triggers. The `POST /api/settings/test/email` endpoint currently uses a pluggable stub (see [Settings](settings.md)).
+Coronet uses email for auth flows: verification, password reset, email change confirmation, OTP delivery and login alerts. Mail is rendered from per-collection templates, passed through hooks, and sent asynchronously through SMTP or a local `sendmail` pipe. This page documents the mail transport, message/MIME format, templates and placeholders, and the auth mail triggers. The `POST /api/settings/test/email` endpoint currently uses a pluggable stub (see [Settings](settings.md)).
 
 ## Configuration
 
@@ -50,7 +50,7 @@ App emails flow through two hook layers:
 
 - If `smtp.enabled`: constructs an `SmtpConfig` and calls `sendSmtp`.
 - Otherwise: calls `sendmail(message)` which runs `/usr/sbin/sendmail -t -i` with the MIME message on stdin (recipients come from headers).
-- Any exception in the worker is caught and written to stderr as `[nimbase] mailer error: <message>`. There is no retry queue and no delivery status persistence.
+- Any exception in the worker is caught and written to stderr as `[coronet] mailer error: <message>`. There is no retry queue and no delivery status persistence.
 
 The core `MailMessage.attachments` type is `seq[UploadedFile]` (filename/contentType/content only) and the default transport serializes every attachment with `inline: false` and `contentId: ""`. Inline attachments with content IDs are only supported through the lower-level `tools/mailer` `Message`/`MailAttachment` API when used directly.
 
@@ -165,9 +165,9 @@ Mail failures in the HTTP auth handlers are generally logged and swallowed (or s
 Sending mail through the library API:
 
 ```nim
-import nimbase/core/types
-from nimbase/core/app import newApp, bootstrap, close
-from nimbase/core/mails import sendMail, mailTransport
+import coronet/core/types
+from coronet/core/app import newApp, bootstrap, close
+from coronet/core/mails import sendMail, mailTransport
 
 var sent: seq[MailMessage]
 mailTransport = proc (a: App, m: MailMessage) =
@@ -181,7 +181,7 @@ sendMail(application, MailMessage(
   fromAddress: "support@example.com",
   to: @[("", "user@example.com")],
   subject: "Hello",
-  html: "<p>Hello from NimBase</p>",
+  html: "<p>Hello from Coronet</p>",
 ))
 
 application.close()

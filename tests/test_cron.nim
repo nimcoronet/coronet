@@ -1,5 +1,5 @@
 import std/[asyncdispatch, sets, times, unittest]
-import nimbase/tools/cron
+import coronet/tools/cron
 
 proc utcDate(year: int, month: Month, day: int, hour = 0, minute = 0): DateTime =
   dateTime(year, month, day, hour, minute, 0, 0, utc())

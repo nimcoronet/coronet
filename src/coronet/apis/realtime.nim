@@ -834,6 +834,6 @@ proc bindRealtimeApi*(app: App, api: RouterGroup[RequestEvent]) =
   ))
   sub.post("", realtimeSetSubscriptions)
 
-  if not app.store.hasKey("__nimbaseRealtimeEventsBound"):
-    app.store["__nimbaseRealtimeEventsBound"] = %true
+  if not app.store.hasKey("__coronetRealtimeEventsBound"):
+    app.store["__coronetRealtimeEventsBound"] = %true
     bindRealtimeEvents(app)

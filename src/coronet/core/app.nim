@@ -11,7 +11,7 @@ proc dataPath*(app: App, parts: varargs[string]): string =
   result = app.config.dataDir
   for p in parts: result = result / p
 
-const FilesystemRefreshHookId* = "__nimbaseFilesystemRefresh__"
+const FilesystemRefreshHookId* = "__coronetFilesystemRefresh__"
 const DefaultQueryTimeoutMs* = 30_000
 const AutoBackupCronJobId* = "__pbAutoBackup__"
 const AutoBackupNamePrefix* = "@auto_pb_backup_"
@@ -320,7 +320,7 @@ proc newApp*(config = AppConfig(dataDir: "data")): App =
       if not e.app.db.isNil:
         rebuildFilesystem(e.app)))
   result.onSettingsReload.bind(HookHandler[SettingsReloadEvent](
-    id: "__nimbaseAutoBackupCron__",
+    id: "__coronetAutoBackupCron__",
     priority: 1_000_000,
     fn: proc (e: SettingsReloadEvent) =
       e.next()

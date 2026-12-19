@@ -1,8 +1,8 @@
 # Configuration and the data directory
 
-Source: `src/nimbase/core/app.nim`, `src/nimbase/core/types.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/admin_ui.nim`, `src/nimbase/cli.nim`, `src/nimbase/apis/backups.nim`, `src/nimbase/db/sqlite.nim`
+Source: `src/coronet/core/app.nim`, `src/coronet/core/types.nim`, `src/coronet/core/settings.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/admin_ui.nim`, `src/coronet/cli.nim`, `src/coronet/apis/backups.nim`, `src/coronet/db/sqlite.nim`
 
-NimBase has no configuration file. Options come from command-line flags (which populate `AppConfig`
+Coronet has no configuration file. Options come from command-line flags (which populate `AppConfig`
 and `ServeConfig`), from application settings stored in the database, and from one optional
 environment variable naming the settings encryption key. This page describes those sources, the
 data directory layout, encryption, the public directory and the first-run installer flow. The full
@@ -12,9 +12,9 @@ CLI flag table is in [Command line](cli.md#flags).
 
 | Source | What it sets | Notes |
 |---|---|---|
-| Command line (`nimbase serve ...`) | `AppConfig.dataDir`, `AppConfig.isDev`, `AppConfig.encryptionEnv`, and `ServeConfig` fields | Defaults are applied when flags are omitted; see the flag table in [Command line](cli.md#flags). |
-| Application settings (`_params` row `settings`) | SMTP, S3, backups, app metadata, rate limits, trusted proxy, batch, logs, superuser IPs, and the NimBase-only `llms.enabled` switch | Edited through the dashboard or `GET`/`PATCH /api/settings` (superuser only), or with the library API. See [Settings](../concepts/settings.md). |
-| Environment variable named by `--encryptionEnv` | 32-byte key for encrypting the stored settings JSON | Only this variable is read by the server; there are no `PORT`, `NIMBASE_*` or `.env` lookups. |
+| Command line (`coronet serve ...`) | `AppConfig.dataDir`, `AppConfig.isDev`, `AppConfig.encryptionEnv`, and `ServeConfig` fields | Defaults are applied when flags are omitted; see the flag table in [Command line](cli.md#flags). |
+| Application settings (`_params` row `settings`) | SMTP, S3, backups, app metadata, rate limits, trusted proxy, batch, logs, superuser IPs, and the Coronet-only `llms.enabled` switch | Edited through the dashboard or `GET`/`PATCH /api/settings` (superuser only), or with the library API. See [Settings](../concepts/settings.md). |
+| Environment variable named by `--encryptionEnv` | 32-byte key for encrypting the stored settings JSON | Only this variable is read by the server; there are no `PORT`, `CORONET_*` or `.env` lookups. |
 
 There is no settings file precedence chain: stored settings are merged over built-in defaults
 (`defaultSettings()`), with arrays and scalar values replaced and nested objects merged. Missing
@@ -46,9 +46,9 @@ cron are initialized. Its fields (`core/types.nim`):
 Library example (compile-checked):
 
 ```nim
-import nimbase
+import coronet
 
-let app = newApp(AppConfig(dataDir: "data", encryptionEnv: "NIMBASE_KEY"))
+let app = newApp(AppConfig(dataDir: "data", encryptionEnv: "CORONET_KEY"))
 
 var cfg = defaultServeConfig()
 cfg.httpAddr = "127.0.0.1:8090"
@@ -60,7 +60,7 @@ app.serve(cfg)
 ```
 
 For CLI behavior use `app.runCli()` instead of `app.serve(...)`; `runCli` is the same entry point
-the `nimbase` binary uses. See [Embedding NimBase](../library/embedding.md) and
+the `coronet` binary uses. See [Embedding Coronet](../library/embedding.md) and
 [App lifecycle](../library/app-lifecycle.md).
 
 ## Data directory layout
@@ -77,7 +77,7 @@ needed, then opens the databases. Typical contents:
 | `storage/` | Default local filesystem root for uploaded record files and their thumbnails. Created during bootstrap when the local filesystem is used (i.e. `settings.s3.enabled` is false). Files are stored as `<collectionId>/<recordId>/<filename>`; thumbnails as `<collectionId>/<recordId>/thumbs_<filename>/<size>_<filename>`. |
 | `backups/` | Default local directory for backup zips (`<name>.zip`). Created on first use of the local backups filesystem (when `settings.backups.s3.enabled` is false). |
 | `.pb_temp_to_delete/` | Scratch directory used by backup creation and restore (`<dataDir>/.pb_temp_to_delete`). It is excluded from backups and is not automatically removed; leftovers from an interrupted operation can be removed while the server is stopped. |
-| `.pb_notify/`, `.autocert_cache/`, `lost+found/` | Reserved directory names excluded from backup creation if present. NimBase does not create `.pb_notify` or `.autocert_cache` (there is no autocert implementation) or `lost+found`. |
+| `.pb_notify/`, `.autocert_cache/`, `lost+found/` | Reserved directory names excluded from backup creation if present. Coronet does not create `.pb_notify` or `.autocert_cache` (there is no autocert implementation) or `lost+found`. |
 
 Both databases are opened with these SQLite pragmas: `journal_mode = WAL`, `synchronous = NORMAL`,
 `foreign_keys = ON`, `busy_timeout = 10000` (ms), `journal_size_limit = 200000000`,
@@ -152,8 +152,8 @@ Failure behavior on load:
 Generating a 32-character key and starting the server:
 
 ```sh
-export NIMBASE_KEY="$(openssl rand -base64 24)"   # 24 bytes -> 32 base64 characters
-./nimbase serve --dir=/var/lib/nimbase --encryptionEnv=NIMBASE_KEY
+export CORONET_KEY="$(openssl rand -base64 24)"   # 24 bytes -> 32 base64 characters
+./coronet serve --dir=/var/lib/coronet --encryptionEnv=CORONET_KEY
 ```
 
 Keep the key outside the data directory (for example in a root-readable systemd
@@ -165,7 +165,7 @@ load with the old environment value, set the new one, call `saveSettings`).
 
 ## Public directory
 
-NimBase can serve static files at `/` alongside the API at `/api/` and the admin UI at `/_/`.
+Coronet can serve static files at `/` alongside the API at `/api/` and the admin UI at `/_/`.
 
 - **Automatic default:** if `--publicDir` is not passed and a directory named `public` exists in
   the process working directory when `runCli` parses arguments, `ServeConfig.publicDir` is set to
@@ -198,8 +198,8 @@ Example:
 ```sh
 mkdir -p public
 printf '<!doctype html><title>My app</title>' > public/index.html
-./nimbase serve --publicDir=public          # / serves index.html
-./nimbase serve --publicDir=public --indexFallback=false
+./coronet serve --publicDir=public          # / serves index.html
+./coronet serve --publicDir=public --indexFallback=false
 ```
 
 ## Installer URL flow
@@ -241,8 +241,8 @@ Notes:
   treat the URL as a secret.
 - The printed URL uses `http://` and the `--http` address, so behind a TLS reverse proxy or when
   binding `0.0.0.0`/`:port`, open your public URL with the same `/_/#/pbinstall/<token>` path.
-- If the admin UI was not embedded (`-d:nimbaseNoUi` or no `ui/dist` at compile time), the URL leads
-  to the "admin UI was not embedded" page. Use `nimbase superuser upsert EMAIL PASSWORD` instead.
+- If the admin UI was not embedded (`-d:coronetNoUi` or no `ui/dist` at compile time), the URL leads
+  to the "admin UI was not embedded" page. Use `coronet superuser upsert EMAIL PASSWORD` instead.
 
 ## See also
 
@@ -255,5 +255,5 @@ Notes:
 - [Backups](../concepts/backups.md)
 - [S3 storage](../concepts/s3-storage.md)
 - [Email](../concepts/email.md)
-- [Embedding NimBase](../library/embedding.md)
+- [Embedding Coronet](../library/embedding.md)
 - [Filesystem](../library/filesystem.md)

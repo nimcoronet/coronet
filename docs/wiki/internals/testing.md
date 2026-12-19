@@ -1,8 +1,8 @@
 # Testing
 
-Source: `tests/run_all.sh`, `tests/config.nims`, `tests/test_*.nim`, `tests/fakes3.nim`, `tests/e2e/run.mjs`, `tests/e2e/lib/helpers.mjs`, `tests/e2e/scenarios/`, `tests/e2e/package.json`, `nimbase.nimble`
+Source: `tests/run_all.sh`, `tests/config.nims`, `tests/test_*.nim`, `tests/fakes3.nim`, `tests/e2e/run.mjs`, `tests/e2e/lib/helpers.mjs`, `tests/e2e/scenarios/`, `tests/e2e/package.json`, `coronet.nimble`
 
-NimBase has two test layers: Nim `std/unittest` suites under `tests/` (54 `tests/test_*.nim` files, 698 tests, at the time of writing) and a differential Node.js end-to-end harness under `tests/e2e/` (109 scenario files) that runs the official PocketBase JS SDK against a reference PocketBase server and NimBase (or two reference servers) and diffs normalized results.
+Coronet has two test layers: Nim `std/unittest` suites under `tests/` (54 `tests/test_*.nim` files, 698 tests, at the time of writing) and a differential Node.js end-to-end harness under `tests/e2e/` (109 scenario files) that runs the official PocketBase JS SDK against a reference PocketBase server and Coronet (or two reference servers) and diffs normalized results.
 
 ## Unit tests
 
@@ -34,7 +34,7 @@ nim c -r --hints:off --warnings:off tests/test_api_records.nim
 
 `tests/run_all.sh` changes to the repository root (`cd "$(dirname "$0")/.."`), iterates `for f in tests/test_*.nim`, and for each file runs `nim c -r --hints:off --warnings:off "$f"` capturing combined stdout/stderr. On success it prints `ok   <file> (<N> tests)` where N is the count of `[OK]` lines in the output; on failure it prints `FAIL <file>` and up to 10 lines matching `FAILED|Error|Check failed` from the captured output. It does not stop on the first failure; at the end it prints `FAILED: <files...>` and exits 1 if any suite failed, otherwise `All test suites passed.`
 
-Most API/core suites construct an app against a directory under `tmp/` (for example `newApp(AppConfig(dataDir: "tmp/test_api_records"))`), call `bootstrap()`, bind only the API module under test to a router, and drive requests with `testRequest(app, method, url, body, headers)` using the in-process dispatch (sockets are not opened). Tests clean or overwrite their `tmp/test_*` directories. S3 tests use `tests/fakes3.nim`, an in-process path-style S3-compatible HTTP server running in a background thread with in-memory objects, multipart upload support, ListObjectsV2, XML errors, and SigV4 verification via `nimbase/tools/s3` (a signature mismatch answers 403 `SignatureDoesNotMatch` and increments `sigFailures`).
+Most API/core suites construct an app against a directory under `tmp/` (for example `newApp(AppConfig(dataDir: "tmp/test_api_records"))`), call `bootstrap()`, bind only the API module under test to a router, and drive requests with `testRequest(app, method, url, body, headers)` using the in-process dispatch (sockets are not opened). Tests clean or overwrite their `tmp/test_*` directories. S3 tests use `tests/fakes3.nim`, an in-process path-style S3-compatible HTTP server running in a background thread with in-memory objects, multipart upload support, ListObjectsV2, XML errors, and SigV4 verification via `coronet/tools/s3` (a signature mismatch answers 403 `SignatureDoesNotMatch` and increments `sigFailures`).
 
 Suite files by area:
 
@@ -54,7 +54,7 @@ Suite files by area:
 Location: `tests/e2e/`. It is a separate Node.js ES-module package (`tests/e2e/package.json`, dependency `pocketbase` `^0.26.0` in the package manifest; `node_modules/` is git-ignored). Run from the repository root with Node:
 
 ```sh
-node tests/e2e/run.mjs                # differential: reference PocketBase vs NimBase
+node tests/e2e/run.mjs                # differential: reference PocketBase vs Coronet
 node tests/e2e/run.mjs --self         # self-check: reference vs second reference
 node tests/e2e/run.mjs --only=files   # only scenarios whose name or filename contains "files"
 ```
@@ -64,35 +64,35 @@ node tests/e2e/run.mjs --only=files   # only scenarios whose name or filename co
 | Variable / arg | Default | Meaning |
 |---|---|---|
 | `tmp/pocketbase-ref` | — | Required reference PocketBase binary (built from `tmp/pocketbase/examples/base` per `docs/DECISIONS.md`; not committed). Missing binary fails with `Missing reference binary: ...`. |
-| `E2E_NB_BIN` | `tmp/nimbase-dev` | NimBase binary under test (path resolved with `path.resolve`, so relative paths are relative to the current directory; run from repo root). Ignored in `--self` mode. Missing binary fails with `Missing NimBase binary: ...`. |
-| `--self` | off | Runs reference vs a second reference instance instead of NimBase. Uses ports `PORT_BASE` and `PORT_BASE + 2`, reference dirs `tmp/e2e_ref<suffix>` and `tmp/e2e_ref2<suffix>`, and separate migrations dirs. Exits 1 if any scenario DIFFs or ERRORs. |
+| `E2E_NB_BIN` | `tmp/coronet-dev` | Coronet binary under test (path resolved with `path.resolve`, so relative paths are relative to the current directory; run from repo root). Ignored in `--self` mode. Missing binary fails with `Missing Coronet binary: ...`. |
+| `--self` | off | Runs reference vs a second reference instance instead of Coronet. Uses ports `PORT_BASE` and `PORT_BASE + 2`, reference dirs `tmp/e2e_ref<suffix>` and `tmp/e2e_ref2<suffix>`, and separate migrations dirs. Exits 1 if any scenario DIFFs or ERRORs. |
 | `--only=<substring>` | none | Runs only scenario modules where `mod.name.includes(substring)` or the scenario filename includes the substring. Only the first `--only=` argument is considered. If none match: `No scenarios found` (throws, exit 1). |
 | `E2E_SLOT` | empty | Suffix `_<slot>` appended to `tmp/e2e_ref`, `tmp/e2e_nb`, `tmp/e2e_ref2`, their migrations dirs, and `tmp/e2e_report<suffix>.txt`, for isolating concurrent runs. It does not change ports; combine with distinct `E2E_PORT_BASE`. Server log files (`tmp/e2e_ref.log`, `tmp/e2e_nb.log`, `tmp/e2e_ref2.log`) do not include the slot suffix. |
-| `E2E_PORT_BASE` | `8191` | Base port: reference = base, NimBase (or second reference) = base + 1, self second reference = base + 2. |
+| `E2E_PORT_BASE` | `8191` | Base port: reference = base, Coronet (or second reference) = base + 1, self second reference = base + 2. |
 
 Ports and files (without `E2E_SLOT`):
 
 | Item | Differential | `--self` |
 |---|---|---|
 | Reference port | `8191` | `8191` |
-| Second server port | `8192` (NimBase) | `8193` (reference) |
+| Second server port | `8192` (Coronet) | `8193` (reference) |
 | Reference data dir | `tmp/e2e_ref` | `tmp/e2e_ref` and `tmp/e2e_ref2` |
-| NimBase data dir | `tmp/e2e_nb` | — |
+| Coronet data dir | `tmp/e2e_nb` | — |
 | Reference migrations dirs | `tmp/e2e_ref_migrations` | `tmp/e2e_ref_migrations`, `tmp/e2e_ref2_migrations` |
 | Report | `tmp/e2e_report.txt` | `tmp/e2e_report.txt` |
 | Server logs | `tmp/e2e_ref.log`, `tmp/e2e_nb.log` | `tmp/e2e_ref.log`, `tmp/e2e_ref2.log` |
 
 ### Server lifecycle
 
-For each of the two servers (in differential mode: reference and NimBase; in self mode: reference and reference2):
+For each of the two servers (in differential mode: reference and Coronet; in self mode: reference and reference2):
 
 1. `prepareDir` removes and recreates the data dir and (for reference servers) the migrations dir. `tests/e2e/run.mjs` explains that PocketBase resolves its default migrations dir to `<dataDir>/../pb_migrations` and writes auto-migrations there, so each reference server gets a freshly cleared separate migrations directory.
 2. Creates the superuser before serving:
-   - NimBase: `<NB_BIN> superuser upsert admin@example.com 1234567890 --dir=<dir>`.
+   - Coronet: `<NB_BIN> superuser upsert admin@example.com 1234567890 --dir=<dir>`.
    - Reference: `<REF_BIN> superuser upsert admin@example.com 1234567890 --dir <dir>`.
    - A non-zero exit throws with stdout/stderr.
 3. Starts the server as a child process with stdout/stderr redirected to the log file:
-   - NimBase: `serve --http=127.0.0.1:<port> --dir=<dir>`.
+   - Coronet: `serve --http=127.0.0.1:<port> --dir=<dir>`.
    - Reference: `serve --http 127.0.0.1:<port> --dir <dir> --migrationsDir <migrationsDir>`.
 4. Waits up to 30 seconds for `GET /api/health` to return HTTP ok with JSON `code === 200` (polls every 100 ms; checks whether the process exited early and includes the log tail on failure).
 5. On shutdown (normal end, SIGINT/SIGTERM, uncaught exception/rejection, or process exit) sends SIGTERM to all live children, waits up to 2.5 seconds, then SIGKILLs any survivors. The test superuser credentials are constants `admin@example.com` / `1234567890`.
@@ -155,7 +155,7 @@ Exit status:
 
 ### Known accepted diff
 
-Two scenarios are accepted differential diffs: `logs_list_filter` (NimBase stores `ApiError` data or `null` in request log `data.details` for errors vs PocketBase's wrapped Go error text) and `files_thumb_and_url` (hashed thumbnail bytes differ from Go's encoders; dimensions/headers match). The harness strips the NimBase-only `llms` key from settings before comparison. See [Compatibility](compatibility.md).
+Two scenarios are accepted differential diffs: `logs_list_filter` (Coronet stores `ApiError` data or `null` in request log `data.details` for errors vs PocketBase's wrapped Go error text) and `files_thumb_and_url` (hashed thumbnail bytes differ from Go's encoders; dimensions/headers match). The harness strips the Coronet-only `llms` key from settings before comparison. See [Compatibility](compatibility.md).
 
 ## See also
 

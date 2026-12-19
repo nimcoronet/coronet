@@ -1,6 +1,6 @@
 import std/[unittest, json, tables, times]
-import nimbase/core/[types, tokens, fields]
-import nimbase/tools/security
+import coronet/core/[types, tokens, fields]
+import coronet/tools/security
 
 proc testTokenOptions(): JsonNode =
   %*{

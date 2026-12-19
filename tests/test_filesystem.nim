@@ -1,6 +1,6 @@
 import std/[unittest, os, json, times, tables, sequtils, strutils]
-import nimbase/core/[types, filesystem]
-import nimbase/tools/s3
+import coronet/core/[types, filesystem]
+import coronet/tools/s3
 import fakes3
 
 const TestRoot = "tmp/test_filesystem_root"

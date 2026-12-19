@@ -1010,7 +1010,7 @@ proc registerRecordCompatHooks(app: App) =
   # superuser cannot be deleted if it is the only existing one
   discard app.onRecordDelete.tagged(CollectionNameSuperusers).bind(
     HookHandler[RecordEvent](
-      id: "nimbaseRecordsCrudSuperuserDeleteGuard", priority: -100,
+      id: "coronetRecordsCrudSuperuserDeleteGuard", priority: -100,
       fn: proc (e: RecordEvent) =
         var total = 0
         try:
@@ -1026,7 +1026,7 @@ proc registerRecordCompatHooks(app: App) =
 
   # superusers are always verified (+ installer cleanup on create)
   let superuserSave = HookHandler[RecordEvent](
-    id: "nimbaseRecordsCrudSuperuserSaveExec", priority: -99,
+    id: "coronetRecordsCrudSuperuserSaveExec", priority: -99,
     fn: proc (e: RecordEvent) =
       if not e.record.isNil and not e.record.collection.isNil and
          e.record.collection.isSuperusers():

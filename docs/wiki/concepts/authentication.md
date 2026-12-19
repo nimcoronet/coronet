@@ -1,8 +1,8 @@
 # Authentication
 
-Source: `src/nimbase/apis/records_auth.nim`, `src/nimbase/core/tokens.nim`, `src/nimbase/core/collections.nim`, `src/nimbase/core/records.nim`, `src/nimbase/core/fields.nim`, `src/nimbase/core/migrations.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/tools/security.nim`, `src/nimbase/tools/bcrypt.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/apis/files.nim`, `src/nimbase/apis/backups.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/cli.nim`
+Source: `src/coronet/apis/records_auth.nim`, `src/coronet/core/tokens.nim`, `src/coronet/core/collections.nim`, `src/coronet/core/records.nim`, `src/coronet/core/fields.nim`, `src/coronet/core/migrations.nim`, `src/coronet/core/mails.nim`, `src/coronet/tools/security.nim`, `src/coronet/tools/bcrypt.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/files.nim`, `src/coronet/apis/backups.nim`, `src/coronet/apis/base.nim`, `src/coronet/cli.nim`
 
-NimBase implements PocketBase-style record authentication for `auth` collections: password, one-time password (OTP), multi-factor authentication (MFA), OAuth2, JWT auth tokens, verification/password-reset/email-change flows, impersonation, superusers and login alert emails. This page documents only what the current NimBase code implements.
+Coronet implements PocketBase-style record authentication for `auth` collections: password, one-time password (OTP), multi-factor authentication (MFA), OAuth2, JWT auth tokens, verification/password-reset/email-change flows, impersonation, superusers and login alert emails. This page documents only what the current Coronet code implements.
 
 ## Auth collections
 
@@ -268,7 +268,7 @@ A system cron hourly deletes expired `_mfas` records (`__pbMFACleanup__`, fallba
 
 ## OAuth2
 
-OAuth2 is enabled with `authOptions.oauth2.enabled`. Provider configurations are stored in `authOptions.oauth2.providers`. NimBase implements a fixed provider defaults table of **32 providers**:
+OAuth2 is enabled with `authOptions.oauth2.enabled`. Provider configurations are stored in `authOptions.oauth2.providers`. Coronet implements a fixed provider defaults table of **32 providers**:
 
 | `name` | `displayName` | PKCE | Default scopes |
 |---|---|---|---|
@@ -489,10 +489,10 @@ On every successful auth response with a non-empty `authMethod` (`password`, `ot
 ### CLI management
 
 ```bash
-nimbase superuser upsert EMAIL PASS   # create or update
-nimbase superuser create EMAIL PASS   # fail if exists
-nimbase superuser update EMAIL PASS   # fail if missing
-nimbase superuser delete EMAIL        # fail if missing
+coronet superuser upsert EMAIL PASS   # create or update
+coronet superuser create EMAIL PASS   # fail if exists
+coronet superuser update EMAIL PASS   # fail if missing
+coronet superuser delete EMAIL        # fail if missing
 ```
 
 Pass `--dir=PATH` as a global flag. `create` fails with "superuser already exists"; `update`/`delete` fail with "superuser not found"; validation failures print "failed to save superuser: ..." and exit 1. The CLI comment header mentions `superuser otp EMAIL`, but no `otp` action is implemented (unknown action fails).

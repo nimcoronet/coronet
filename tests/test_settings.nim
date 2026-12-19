@@ -1,6 +1,6 @@
 import std/[unittest, json, os, strutils]
-import nimbase/core/[types, settings]
-import nimbase/tools/security
+import coronet/core/[types, settings]
+import coronet/tools/security
 
 proc newTestApp(encryptionEnv = ""): App =
   result = App()

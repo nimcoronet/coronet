@@ -545,7 +545,7 @@ export default function SettingsApplication() {
           />
         </Field>
         <div className="form-text">
-          When enabled, anyone who can reach this server can read the full NimBase documentation
+          When enabled, anyone who can reach this server can read the full Coronet documentation
           as one text file at <code>/llm.txt</code> (also <code>/llms.txt</code> and{' '}
           <code>/llms-full.txt</code>), for LLM tools and coding agents. It contains no data from
           your app, only the documentation built into this binary. When disabled, those paths

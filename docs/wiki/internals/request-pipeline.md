@@ -1,6 +1,6 @@
 # Request pipeline
 
-Source: `src/nimbase/apis/server.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/llms.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/helpers.nim`, `src/nimbase/core/request.nim`, `src/nimbase/core/types.nim`, `src/nimbase/tools/router.nim`, `src/nimbase/tools/hook.nim`, `src/nimbase/apis/records_crud.nim`
+Source: `src/coronet/apis/server.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/llms.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/core/request.nim`, `src/coronet/core/types.nim`, `src/coronet/tools/router.nim`, `src/coronet/tools/hook.nim`, `src/coronet/apis/records_crud.nim`
 
 An HTTP request enters through `apis/server.nim`, is wrapped in a `RequestEvent`, matched by the router, and passed through a priority-ordered middleware chain that ends in the route handler (or a 404/405 handler). Handlers run synchronously, write to a `Response`, or install an async stream callback for SSE and file downloads.
 

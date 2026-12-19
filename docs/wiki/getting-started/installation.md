@@ -1,8 +1,8 @@
 # Installation and building
 
-Source: `nimbase.nimble`, `config.nims`, `src/nimbase_main.nim`, `src/nimbase/apis/admin_ui.nim`, `src/nimbase/apis/llms.nim`, `src/nimbase/dsl.nim`, `ui/package.json`, `ui/vite.config.js`, `tests/run_all.sh`, `tests/config.nims`
+Source: `coronet.nimble`, `config.nims`, `src/coronet_main.nim`, `src/coronet/apis/admin_ui.nim`, `src/coronet/apis/llms.nim`, `src/coronet/dsl.nim`, `ui/package.json`, `ui/vite.config.js`, `tests/run_all.sh`, `tests/config.nims`
 
-NimBase is a single Nim executable, `nimbase`. It embeds SQLite (the amalgamation in
+Coronet is a single Nim executable, `coronet`. It embeds SQLite (the amalgamation in
 `vendor/sqlite/` is compiled into the binary) and, unless disabled, the built admin dashboard
 (`ui/dist/` is read at compile time). This page covers requirements, nimble tasks, build flags and
 how the dashboard is embedded.
@@ -11,8 +11,8 @@ how the dashboard is embedded.
 
 | Requirement | Version / note |
 |---|---|
-| Nim compiler | **Nim 2.4** is the target (README and architecture docs say Nim 2.4+). `nimbase.nimble` declares `requires "nim >= 2.2.0"`. |
-| Nim dependencies | `nimcrypto >= 0.7.0` and `regex >= 0.26.0` (declared in `nimbase.nimble`). Install with `nimble install -d`. |
+| Nim compiler | **Nim 2.4** is the target (README and architecture docs say Nim 2.4+). `coronet.nimble` declares `requires "nim >= 2.2.0"`. |
+| Nim dependencies | `nimcrypto >= 0.7.0` and `regex >= 0.26.0` (declared in `coronet.nimble`). Install with `nimble install -d`. |
 | SQLite | Not required on the system: the 3.55 amalgamation is vendored in `vendor/sqlite/` and compiled in. |
 | Node.js / npm | Required only to build or develop the admin dashboard (`README.md` recommends Node 20+). Without Node you can build a binary without an embedded UI or embed a prebuilt directory. |
 | UI dependencies | Declared in `ui/package.json`: Vite 8, React 19, Bootstrap 5.3, bootstrap-icons, react-router-dom 7, and the `pocketbase` JS SDK. |
@@ -29,7 +29,7 @@ test binaries to `tmp/testbin/`.
 | `nimble install -d` | Standard nimble dependency install | Installs `nimcrypto` and `regex`. |
 | `nimble test` | `bash tests/run_all.sh` | Compiles and runs every `tests/test_*.nim` suite. See [Contributing](../contributing.md). |
 | `nimble ui` | `cd ui && npm install && npm run build` | Rebuilds the admin dashboard into `ui/dist/`. |
-| `nimble release` | If `ui/node_modules` exists or `npm` is found: `cd ui && npm install --silent && npm run build`; then `nim c -d:release --opt:speed -o:nimbase src/nimbase_main.nim` | Builds the optimized single binary `./nimbase` with the UI embedded. |
+| `nimble release` | If `ui/node_modules` exists or `npm` is found: `cd ui && npm install --silent && npm run build`; then `nim c -d:release --opt:speed -o:coronet src/coronet_main.nim` | Builds the optimized single binary `./coronet` with the UI embedded. |
 
 `ui/package.json` scripts are `dev` (Vite dev server), `build` (Vite build to `ui/dist/`), `lint`
 (`oxlint`) and `preview`.
@@ -39,36 +39,36 @@ test binaries to `tmp/testbin/`.
 ```sh
 nimble install -d
 nimble release
-./nimbase version      # NimBase v0.1.0
+./coronet version      # Coronet v0.1.0
 ```
 
-The equivalent manual sequence (the UI must be built *before* compiling NimBase because the UI is
+The equivalent manual sequence (the UI must be built *before* compiling Coronet because the UI is
 embedded at compile time):
 
 ```sh
 nimble install -d
 cd ui && npm install && npm run build && cd ..
-nim c -d:release --opt:speed -o:nimbase src/nimbase_main.nim
+nim c -d:release --opt:speed -o:coronet src/coronet_main.nim
 ```
 
 For a quick unoptimized build:
 
 ```sh
-nim c --hints:off --warnings:off -o:tmp/nimbase src/nimbase_main.nim
+nim c --hints:off --warnings:off -o:tmp/coronet src/coronet_main.nim
 ```
 
-`src/nimbase_main.nim` is only:
+`src/coronet_main.nim` is only:
 
 ```nim
-## The `nimbase` executable.
-import nimbase
+## The `coronet` executable.
+import coronet
 
 when isMainModule:
   let app = newApp()
   app.runCli()
 ```
 
-The nimble package sets `srcDir = "src"`, installs `nimbase_main` under the binary name `nimbase`
+The nimble package sets `srcDir = "src"`, installs `coronet_main` under the binary name `coronet`
 (`namedBin`), and includes `nim`, `c` and `h` sources/extensions.
 
 ## Build flags
@@ -77,27 +77,32 @@ The nimble package sets `srcDir = "src"`, installs `nimbase_main` under the bina
 |---|---|---|
 | `-d:release` | off | Release mode; used by `nimble release` together with `--opt:speed`. |
 | `--opt:speed` | off | Optimized code generation (used by `nimble release`). |
-| `-d:nimbaseUiDir=/abs/path` | `ui/dist` relative to `src/nimbase/apis/admin_ui.nim` | String define replacing the directory whose files are embedded as the admin UI. Use an absolute path. The directory is walked at compile time and each file is read with `staticRead`. If it does not exist, no UI is embedded. |
-| `-d:nimbaseNoUi` | off | Skips UI embedding entirely. `GET /_/` still exists and answers `200` with a small HTML page saying the admin UI was not embedded and how to build it; `GET /_` still redirects `307` to `/_/`. |
-| `-d:nimbaseDocsDir=/abs/path` | repo `docs/` | Directory read at compile time (`staticRead`) for `/llm.txt`, `/llms.txt`, `/llms-full.txt`; use an absolute path. Includes the wiki (Home order then unlisted pages), fixed specs (`ARCHITECTURE`, `CORE-SPEC`, `API-SPEC`, `UI-SPEC`, `S3-SPEC`, `DSL-SPEC`, `DECISIONS`) and `proposals/*.md`; excludes `pocketbase-ref/` and `queued/`. Missing/empty dir serves the short not-embedded notice. Rebuild after changing docs. |
-| `-d:nimbaseNoDocs` | off | Embeds no docs (`buildLlmText` returns `""`); the three routes still answer `200` with a short not-embedded note when `llms.enabled` is true. |
-| `-d:ssl` | on via `config.nims` | Enables TLS in the Nim standard library. Required for outbound SMTP STARTTLS/implicit TLS (the mailer otherwise raises `IOError: STARTTLS/implicit TLS requires compiling with -d:ssl`) and for HTTPS endpoints used by the S3 client (`std/httpclient`). If you compile outside the repository's `config.nims`, pass `-d:ssl` yourself. This flag does **not** make the NimBase HTTP server serve HTTPS; the server itself is plain HTTP only (see [Deployment](deployment.md)). |
-| `-d:nimbaseDslDebug` | off | When using the optional typed-collections DSL (`import nimbase/dsl`), prints the code generated for every `collection` declaration at compile time. |
+| `-d:coronetUiDir=/abs/path` | `ui/dist` relative to `src/coronet/apis/admin_ui.nim` | String define replacing the directory whose files are embedded as the admin UI. Use an absolute path. The directory is walked at compile time and each file is read with `staticRead`. If it does not exist, no UI is embedded. |
+| `-d:coronetNoUi` | off | Skips UI embedding entirely. `GET /_/` still exists and answers `200` with a small HTML page saying the admin UI was not embedded and how to build it; `GET /_` still redirects `307` to `/_/`. |
+| `-d:coronetDocsDir=/abs/path` | repo `docs/` | Directory read at compile time (`staticRead`) for `/llm.txt`, `/llms.txt`, `/llms-full.txt`; use an absolute path. Includes the wiki (Home order then unlisted pages), fixed specs (`ARCHITECTURE`, `CORE-SPEC`, `API-SPEC`, `UI-SPEC`, `S3-SPEC`, `DSL-SPEC`, `DECISIONS`) and `proposals/*.md`; excludes `pocketbase-ref/` and `queued/`. Missing/empty dir serves the short not-embedded notice. Rebuild after changing docs. |
+| `-d:coronetNoDocs` | off | Embeds no docs (`buildLlmText` returns `""`); the three routes still answer `200` with a short not-embedded note when `llms.enabled` is true. |
+| `-d:ssl` | on via `config.nims` | Enables TLS in the Nim standard library. Required for outbound SMTP STARTTLS/implicit TLS (the mailer otherwise raises `IOError: STARTTLS/implicit TLS requires compiling with -d:ssl`) and for HTTPS endpoints used by the S3 client (`std/httpclient`). If you compile outside the repository's `config.nims`, pass `-d:ssl` yourself. This flag does **not** make the Coronet HTTP server serve HTTPS; the server itself is plain HTTP only (see [Deployment](deployment.md)). |
+| `-d:coronetDslDebug` | off | When using the optional typed-collections DSL (`import coronet/dsl`), prints the code generated for every `collection` declaration at compile time. |
+
+The project was called NimBase before 2026-12-19. For one release the old flag names
+(`-d:nimbaseUiDir`, `-d:nimbaseNoUi`, `-d:nimbaseDocsDir`, `-d:nimbaseNoDocs`, `-d:nimbaseDslDebug`)
+are still accepted as deprecated aliases. `import nimbase` and `import nimbase/dsl` also still
+compile, with a deprecation warning, and re-export `coronet` / `coronet/dsl`.
 
 ## Documentation embedding
 
-`src/nimbase/apis/llms.nim` serves `GET /llm.txt` (also `/llms.txt`, `/llms-full.txt`) from docs embedded at compile time with `staticRead` and assembled once on first use (relative links rewritten to `docs/...`, each page gets a `Path:` line; `pocketbase-ref/` and `queued/` excluded), controlled by `settings.llms.enabled` (default true; see [Settings](../concepts/settings.md#llms)). `-d:nimbaseDocsDir=/absolute/path` embeds another folder; `-d:nimbaseNoDocs` (or a missing dir) embeds nothing and serves a short notice `200` reply when enabled. Rebuild after editing docs. See [HTTP API overview](../api/overview.md#documentation-routes).
+`src/coronet/apis/llms.nim` serves `GET /llm.txt` (also `/llms.txt`, `/llms-full.txt`) from docs embedded at compile time with `staticRead` and assembled once on first use (relative links rewritten to `docs/...`, each page gets a `Path:` line; `pocketbase-ref/` and `queued/` excluded), controlled by `settings.llms.enabled` (default true; see [Settings](../concepts/settings.md#llms)). `-d:coronetDocsDir=/absolute/path` embeds another folder; `-d:coronetNoDocs` (or a missing dir) embeds nothing and serves a short notice `200` reply when enabled. Rebuild after editing docs. See [HTTP API overview](../api/overview.md#documentation-routes).
 
 ## Admin UI embedding
 
-`src/nimbase/apis/admin_ui.nim` computes:
+`src/coronet/apis/admin_ui.nim` computes:
 
 ```nim
-const nimbaseUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
+const coronetUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
 ```
 
 At compile time `collectUiFiles` walks that directory and reads every file with `staticRead` (unless
-`nimbaseNoUi` is defined). The files are served by `GET /_/{path...}`:
+`coronetNoUi` is defined). The files are served by `GET /_/{path...}`:
 
 - `GET /_` redirects `307` to `/_/` so relative asset URLs resolve.
 - A path ending in `/` or empty maps to `index.html`.
@@ -108,7 +113,7 @@ At compile time `collectUiFiles` walks that directory and reads every file with 
 - HTML/JS/JSON/SVG content types get `; charset=utf-8` if missing.
 
 Because the files are embedded with `staticRead`, rebuilding the UI does not affect an existing
-binary: recompile NimBase after `npm run build`. For UI development see
+binary: recompile Coronet after `npm run build`. For UI development see
 [Developing the dashboard](../admin-ui/development.md).
 
 The Vite config uses `base: './'` so the dashboard works under `/_/`, and its dev server on port
@@ -124,5 +129,5 @@ The Vite config uses `base: './'` so the dashboard works under `/_/`, and its de
 - [Developing the dashboard](../admin-ui/development.md)
 - [Settings](../concepts/settings.md)
 - [HTTP API overview](../api/overview.md)
-- [Embedding NimBase](../library/embedding.md)
+- [Embedding Coronet](../library/embedding.md)
 - [Contributing](../contributing.md)

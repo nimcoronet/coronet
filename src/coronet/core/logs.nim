@@ -177,7 +177,7 @@ proc flushLogs*(app: App) =
             ("data", dbValue(dataStr)),
             ("created", dbValue(created))]))
   except CatchableError as e:
-    stderr.writeLine("[nimbase] failed to write logs: ", e.msg)
+    stderr.writeLine("[coronet] failed to write logs: ", e.msg)
 
 proc log*(app: App, level: int, message: string, data: JsonNode = nil) =
   ## Buffers a log entry (flushed every LogsBatchSize entries and by a timer).

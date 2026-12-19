@@ -1,5 +1,5 @@
 # App lifecycle
-Source: `src/nimbase/core/app.nim`, `src/nimbase/core/types.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/core/migrations.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/server.nim`
+Source: `src/coronet/core/app.nim`, `src/coronet/core/types.nim`, `src/coronet/core/settings.nim`, `src/coronet/core/migrations.nim`, `src/coronet/core/logs.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/server.nim`
 
 An `App` owns the database handles, settings, collection cache, router, cron
 registry, filesystem, realtime clients, log buffer and every hook. `newApp` only
@@ -10,7 +10,7 @@ allocates these objects; opening databases and creating schema happens in
 
 | Field | Type | Meaning |
 |---|---|---|
-| `config` | `AppConfig` | Data directory, `isDev`, `encryptionEnv`, `queryTimeoutMs` (normalized to default 30000 ms when `<= 0`; see [Embedding NimBase](embedding.md)) |
+| `config` | `AppConfig` | Data directory, `isDev`, `encryptionEnv`, `queryTimeoutMs` (normalized to default 30000 ms when `<= 0`; see [Embedding Coronet](embedding.md)) |
 | `db` | `DbConn` | `data.db` connection; `nil` until bootstrap/close |
 | `auxDb` | `DbConn` | `auxiliary.db` connection (logs); `nil` until bootstrap/close |
 | `settings` | `JsonNode` | Full settings object in PocketBase shape; `newApp` sets `defaultSettings()` |
@@ -42,9 +42,9 @@ proc newApp*(config = AppConfig(dataDir: "data")): App
 - Allocates a fresh `Hook[...]` for every hook field on `App`.
 - Binds two internal `onSettingsReload` handlers (both priority `1_000_000`,
   calling `e.next()` first):
-  - `id = "__nimbaseFilesystemRefresh__"`: if `e.app.db != nil`, replaces
+  - `id = "__coronetFilesystemRefresh__"`: if `e.app.db != nil`, replaces
     `app.filesystem` with `newFilesystem(app)`.
-  - `id = "__nimbaseAutoBackupCron__"`: calls `loadAutoBackupJob(app)`, which
+  - `id = "__coronetAutoBackupCron__"`: calls `loadAutoBackupJob(app)`, which
     registers/replaces the `__pbAutoBackup__` cron job from
     `settings.backups.cron` (or removes it when empty).
 - Performs no file or database I/O.
@@ -233,7 +233,7 @@ cleanup cron jobs and runs even when MFA/OTP is disabled.
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-serve"))
 app.onServe.bindFn(proc (e: ServeEvent) =
@@ -249,7 +249,7 @@ To stop programmatically instead of running forever, use `bootstrap` +
 
 ## See also
 
-- [Embedding NimBase](embedding.md)
+- [Embedding Coronet](embedding.md)
 - [Hooks reference](hooks.md)
 - [Routing and middlewares](routing.md)
 - [Migrations](migrations.md)

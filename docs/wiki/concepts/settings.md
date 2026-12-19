@@ -1,6 +1,6 @@
 # Settings
 
-Source: `src/nimbase/core/settings.nim`, `src/nimbase/apis/settings.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/records_auth.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/apis/batch.nim`, `src/nimbase/apis/llms.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/tools/mailer.nim`, `src/nimbase/cli.nim`, `docs/DECISIONS.md`
+Source: `src/coronet/core/settings.nim`, `src/coronet/apis/settings.nim`, `src/coronet/core/app.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/apis/records_auth.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/batch.nim`, `src/coronet/apis/llms.nim`, `src/coronet/core/mails.nim`, `src/coronet/core/logs.nim`, `src/coronet/tools/mailer.nim`, `src/coronet/cli.nim`, `docs/DECISIONS.md`
 
 Application settings are a single JSON object stored in the `_params` table of `data.db` under the row id `"settings"`. `defaultSettings()` returns the full default object; `loadSettings` merges stored values over the defaults; `saveSettings` validates, optionally encrypts, persists, and updates `app.settings`. The settings API exposes `GET/PATCH /api/settings` and two connection-test endpoints, all requiring a superuser auth record.
 
@@ -17,7 +17,7 @@ Application settings are a single JSON object stored in the `_params` table of `
 | `meta` | object | see below | Application metadata, mail sender defaults, admin UI appearance. |
 | `rateLimits` | object | see below | Request rate limiting rules (disabled by default). |
 | `trustedProxy` | object | see below | Proxy header handling for client IP resolution (`realIp`). No validation rules. |
-| `llms` | object | `{"enabled": true}` | **NimBase-only extension** (not in PocketBase): switches the `/llm.txt` / `/llms.txt` / `/llms-full.txt` routes. See below. |
+| `llms` | object | `{"enabled": true}` | **Coronet-only extension** (not in PocketBase): switches the `/llm.txt` / `/llms.txt` / `/llms-full.txt` routes. See below. |
 | `batch` | object | see below | `/api/batch` feature flag and limits. |
 | `logs` | object | see below | Request/application log filtering, cleanup and fields. |
 
@@ -118,7 +118,7 @@ Runtime matching:
 
 ### `llms`
 
-NimBase-only key (not in PocketBase), present in GET/PATCH settings responses:
+Coronet-only key (not in PocketBase), present in GET/PATCH settings responses:
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -183,7 +183,7 @@ Common validation error codes/messages:
   - Creates `stored = storageReady(s)`: copies `s` and deletes `s3.secret` / `backups.s3.secret` when empty (the `smtp.password` key is kept even when empty).
   - If `app.config.encryptionEnv` names a non-empty env var, encrypts `$stored` with that key (must be exactly 32 bytes; `encrypt` raises `ValueError` otherwise) before writing.
   - Upserts the `_params` row.
-  - Triggers `onSettingsReload`; its finalizer assigns `app.settings = s.copy()` (the supplied settings, not the storage copy). The default hook bound by `newApp` (id `__nimbaseFilesystemRefresh__`, priority 1,000,000) runs after other handlers and rebuilds `app.filesystem` via `newFilesystem(app)` when the database is open, so switching `s3.enabled` takes effect immediately.
+  - Triggers `onSettingsReload`; its finalizer assigns `app.settings = s.copy()` (the supplied settings, not the storage copy). The default hook bound by `newApp` (id `__coronetFilesystemRefresh__`, priority 1,000,000) runs after other handlers and rebuilds `app.filesystem` via `newFilesystem(app)` when the database is open, so switching `s3.enabled` takes effect immediately.
 - CLI flag `--encryptionEnv=NAME` sets `AppConfig.encryptionEnv`. Settings saved without an encryption env can still be loaded when an env is configured if the stored value is valid JSON; plaintext is used.
 - `redactedSettings(s)` returns a deep copy with `smtp.password`, `s3.secret`, and `backups.s3.secret` keys deleted entirely (even if empty).
 
@@ -252,8 +252,8 @@ Body (all values must be string or null, otherwise load error):
 
 - Invalid JSON/body -> `400 "An error occurred while loading the submitted data."`.
 - Validation errors -> `400` message `"Failed to send the test email."` with field errors in `data`.
-- Calls `testEmailImpl(app, body)`. The default implementation returns `"SMTP is not configured."`; **NimBase has no built-in test-email sender**, so out of the box this endpoint always answers `400 "Failed to send the test email. Raw error: \nSMTP is not configured."`. Embedding code or tests can replace the exported `testEmailImpl` variable; returning `""` yields `204`, any non-empty string yields `400 "Failed to send the test email. Raw error: \n<raw>"`.
-- The `/api/settings/apple/generate-client-secret` endpoint mentioned in PocketBase is **not implemented** in NimBase.
+- Calls `testEmailImpl(app, body)`. The default implementation returns `"SMTP is not configured."`; **Coronet has no built-in test-email sender**, so out of the box this endpoint always answers `400 "Failed to send the test email. Raw error: \nSMTP is not configured."`. Embedding code or tests can replace the exported `testEmailImpl` variable; returning `""` yields `204`, any non-empty string yields `400 "Failed to send the test email. Raw error: \n<raw>"`.
+- The `/api/settings/apple/generate-client-secret` endpoint mentioned in PocketBase is **not implemented** in Coronet.
 
 ## See also
 

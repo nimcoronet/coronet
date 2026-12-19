@@ -93,7 +93,7 @@ export default function Installer() {
 
   return (
     <>
-      <h2 className="h5 text-center mb-2">Setup your NimBase instance</h2>
+      <h2 className="h5 text-center mb-2">Setup your Coronet instance</h2>
       <p className="text-body-secondary small text-center mb-4">
         Create your first superuser account in order to continue:
       </p>

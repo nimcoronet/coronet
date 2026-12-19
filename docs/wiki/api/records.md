@@ -1,6 +1,6 @@
 # Records API
 
-Source: `src/nimbase/apis/records_crud.nim`, `src/nimbase/apis/helpers.nim`, `src/nimbase/core/records.nim`, `src/nimbase/core/fields.nim`, `src/nimbase/core/expand.nim`, `src/nimbase/core/resolver.nim`
+Source: `src/coronet/apis/records_crud.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/core/records.nim`, `src/coronet/core/fields.nim`, `src/coronet/core/expand.nim`, `src/coronet/core/resolver.nim`
 
 Records live under `/api/collections/{collection}/records`. `{collection}` may be the collection name (case-insensitive) or its id. The endpoints implement PocketBase's record CRUD API, including API rules, field modifiers, hidden field rules, auth upsert validation and relation expansion. Shared error/pagination/fields/expand/rate-limit behaviour is described in [HTTP API overview](overview.md).
 
@@ -287,7 +287,7 @@ For `auth` collections, create/update forms validate in this order before `saveR
 - Superusers and manager-rule matches bypass the email/verified/oldPassword restrictions.
 - OAuth2 create context with no submitted password disables the plain password validators and injects a random password.
 
-NimBase-specific: superusers are still normal auth records for the form; creating a `_superusers` record through this endpoint still requires `password` and `passwordConfirm` on create.
+Coronet-specific: superusers are still normal auth records for the form; creating a `_superusers` record through this endpoint still requires `password` and `passwordConfirm` on create.
 
 ## Submitted data, modifiers and hidden fields
 
@@ -373,7 +373,7 @@ Field validation runs after auth form validation (for auth collections) in `save
 | Autodate field with neither onCreate nor onUpdate (collection validation) | `validation_required` | `Either onCreate or onUpdate must be enabled.` |
 | Password setting errors (collection validation) | min/max constraints | Password field settings allow min/max 1..71 and cost 4..31; invalid regex → `validation_invalid_regex`. |
 
-Record validation creates field errors in collection field order and stops before saving if any exist. Note NimBase returns `400 "Failed to create record."` / `"Failed to update record."` with these `data` field maps (not the generic validation message) because the record handlers catch `ValidationError` and wrap it.
+Record validation creates field errors in collection field order and stops before saving if any exist. Note Coronet returns `400 "Failed to create record."` / `"Failed to update record."` with these `data` field maps (not the generic validation message) because the record handlers catch `ValidationError` and wrap it.
 
 ## Hooks fired by record endpoints
 

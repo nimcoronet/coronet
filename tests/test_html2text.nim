@@ -1,6 +1,6 @@
 import std/unittest
 
-import nimbase/tools/html2text
+import coronet/tools/html2text
 
 # The large document from html2text_test.go. The Go original mixes tabs and
 # spaces for indentation; every inter-tag whitespace run collapses to a single

@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// The admin UI is served by NimBase at /_/ and embedded into the binary at build time.
+// The admin UI is served by Coronet at /_/ and embedded into the binary at build time.
 export default defineConfig({
   base: './',
   plugins: [react()],

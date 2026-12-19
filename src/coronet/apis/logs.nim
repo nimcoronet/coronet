@@ -158,7 +158,7 @@ proc bindLogsApi*(app: App, api: RouterGroup[RequestEvent]) =
   ## Registers the `/api/logs` routes on the `/api` group.
   let group = api.group("/logs")
   group.bindMw(Middleware[RequestEvent](
-    id: "nimbaseRequireSuperuserAuthLogs",
+    id: "coronetRequireSuperuserAuthLogs",
     priority: 0,
     fn: requireSuperuser))
   group.bindMw(skipSuccessActivityLog())

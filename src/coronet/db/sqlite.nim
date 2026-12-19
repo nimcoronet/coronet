@@ -2,7 +2,7 @@
 ##
 ## Features: typed values, positional and named parameters, a bounded prepared
 ## statement cache, nested transactions via savepoints, online backup and
-## small convenience helpers used by the rest of NimBase.
+## small convenience helpers used by the rest of Coronet.
 
 import std/[tables, options, json, base64, os, strutils, syncio,
             monotimes, times]
@@ -618,7 +618,7 @@ proc inTransaction*(db: DbConn): bool =
 
 proc logTxCallbackError(e: ref CatchableError) =
   try:
-    stderr.writeLine("[nimbase] transaction completion callback failed: ",
+    stderr.writeLine("[coronet] transaction completion callback failed: ",
       e.msg, "\n", e.getStackTrace())
   except CatchableError:
     discard

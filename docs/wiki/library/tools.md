@@ -1,14 +1,14 @@
 # Tools (security, cron, datetime, ...)
-Source: `src/nimbase/tools/security.nim`, `src/nimbase/tools/bcrypt.nim`, `src/nimbase/tools/datetime.nim`, `src/nimbase/tools/cron.nim`, `src/nimbase/tools/hook.nim`, `src/nimbase/tools/router.nim`, `src/nimbase/tools/mailer.nim`, `src/nimbase/tools/mime.nim`, `src/nimbase/tools/multipart.nim`, `src/nimbase/tools/picker.nim`, `src/nimbase/tools/inflector.nim`, `src/nimbase/tools/fexpr.nim`, `src/nimbase/tools/search.nim`, `src/nimbase/tools/thumbs.nim`, `src/nimbase/tools/html2text.nim`, `src/nimbase/tools/randomregex.nim`, `src/nimbase/tools/dbindex.nim`, `src/nimbase/tools/zip.nim`, `src/nimbase/tools/inflate.nim`, `src/nimbase/tools/s3.nim`
+Source: `src/coronet/tools/security.nim`, `src/coronet/tools/bcrypt.nim`, `src/coronet/tools/datetime.nim`, `src/coronet/tools/cron.nim`, `src/coronet/tools/hook.nim`, `src/coronet/tools/router.nim`, `src/coronet/tools/mailer.nim`, `src/coronet/tools/mime.nim`, `src/coronet/tools/multipart.nim`, `src/coronet/tools/picker.nim`, `src/coronet/tools/inflector.nim`, `src/coronet/tools/fexpr.nim`, `src/coronet/tools/search.nim`, `src/coronet/tools/thumbs.nim`, `src/coronet/tools/html2text.nim`, `src/coronet/tools/randomregex.nim`, `src/coronet/tools/dbindex.nim`, `src/coronet/tools/zip.nim`, `src/coronet/tools/inflate.nim`, `src/coronet/tools/s3.nim`
 
-`import nimbase` re-exports `security`, `datetime`, `cron`, `hook`, `router`, `mailer`
+`import coronet` re-exports `security`, `datetime`, `cron`, `hook`, `router`, `mailer`
 and `multipart`. The other modules listed here are imported explicitly from
-`nimbase/tools/<module>`. All tools are leaf modules (no dependency on `App`) unless
+`coronet/tools/<module>`. All tools are leaf modules (no dependency on `App`) unless
 noted.
 
 ## security
 
-Source: `src/nimbase/tools/security.nim`
+Source: `src/coronet/tools/security.nim`
 
 ```nim
 const AlphanumericAlphabet* = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -58,7 +58,7 @@ proc parseUnverifiedJwt*(token: string): JsonNode
 
 ## bcrypt
 
-Source: `src/nimbase/tools/bcrypt.nim`
+Source: `src/coronet/tools/bcrypt.nim`
 
 ```nim
 proc bcryptHash*(password: string, cost = 10): string
@@ -74,7 +74,7 @@ proc bcryptVerify*(password, hash: string): bool
 
 ## datetime
 
-Source: `src/nimbase/tools/datetime.nim`
+Source: `src/coronet/tools/datetime.nim`
 
 ```nim
 const PbDateLayout* = "yyyy-MM-dd HH:mm:ss'.'fff'Z'"
@@ -108,7 +108,7 @@ proc add*(d: PbDateTime, interval: TimeInterval): PbDateTime
 
 ## cron
 
-Source: `src/nimbase/tools/cron.nim`
+Source: `src/coronet/tools/cron.nim`
 
 ```nim
 type Schedule* = object
@@ -155,7 +155,7 @@ proc stop*(c: Cron)
 
 ## hook
 
-Source: `src/nimbase/tools/hook.nim` (re-exported by `nimbase` and used by every
+Source: `src/coronet/tools/hook.nim` (re-exported by `coronet` and used by every
 `App` hook). See [Hooks reference](hooks.md) for the full semantics and all `App`
 hooks. Public API:
 
@@ -185,7 +185,7 @@ proc bindFn*[T](h: TaggedHook[T], fn: proc (e: T)): string {.discardable.}
 
 ## router
 
-Source: `src/nimbase/tools/router.nim`. See [Routing and middlewares](routing.md) for
+Source: `src/coronet/tools/router.nim`. See [Routing and middlewares](routing.md) for
 matching rules, middleware chain semantics and the `RequestEvent` pipeline.
 Public API:
 
@@ -239,12 +239,12 @@ proc runChain*[T: HookEvent](e: T, middlewares: seq[Middleware[T]], action: proc
 
 ## mailer
 
-Source: `src/nimbase/tools/mailer.nim`. See [Mailer](mailer.md) for the MIME builder,
+Source: `src/coronet/tools/mailer.nim`. See [Mailer](mailer.md) for the MIME builder,
 SMTP/sendmail behavior, timeouts, TLS rules and App-level record email helpers.
 
 ## mime
 
-Source: `src/nimbase/tools/mime.nim`
+Source: `src/coronet/tools/mime.nim`
 
 ```nim
 const DefaultMime* = "application/octet-stream"
@@ -261,7 +261,7 @@ proc detectMime*(content: string, filename = ""): string
 
 ## multipart
 
-Source: `src/nimbase/tools/multipart.nim` (re-exported by `nimbase`)
+Source: `src/coronet/tools/multipart.nim` (re-exported by `coronet`)
 
 ```nim
 type
@@ -293,7 +293,7 @@ proc parseUrlEncoded*(body: string): seq[(string, string)]
 
 ## picker
 
-Source: `src/nimbase/tools/picker.nim`
+Source: `src/coronet/tools/picker.nim`
 
 ```nim
 proc pickFields*(data: JsonNode, fields: string): JsonNode
@@ -313,7 +313,7 @@ input is not modified.
 
 ## inflector
 
-Source: `src/nimbase/tools/inflector.nim`
+Source: `src/coronet/tools/inflector.nim`
 
 ```nim
 proc ucFirst*(s: string): string
@@ -337,7 +337,7 @@ proc singularize*(s: string): string
 
 ## fexpr
 
-Source: `src/nimbase/tools/fexpr.nim`
+Source: `src/coronet/tools/fexpr.nim`
 
 ```nim
 type
@@ -381,7 +381,7 @@ mirror Go's `strconv.Quote`/`QuoteRune`.
 
 ## search
 
-Source: `src/nimbase/tools/search.nim` (also exports `sqlite.Params`/`DbValue`/`Row`/
+Source: `src/coronet/tools/search.nim` (also exports `sqlite.Params`/`DbValue`/`Row`/
 `DbConn` and `query.SelectQuery`/`newSelect`/`andWhere`/`addJoin`/`build`/`countSql`/
 `nextParamName`/`mergeParams`/`mergeParamsInto`/`paramsSet`/`normalizeSql`)
 
@@ -527,7 +527,7 @@ proc parseAndExec*(p: Provider, db: DbConn, urlQuery: string): SearchResult
 
 ## thumbs
 
-Source: `src/nimbase/tools/thumbs.nim`
+Source: `src/coronet/tools/thumbs.nim`
 
 ```nim
 proc createThumb*(original: string, thumbSize: string,
@@ -546,7 +546,7 @@ WebP is decoded as unsupported and callers fall back to the original). Images ab
 
 ## html2text
 
-Source: `src/nimbase/tools/html2text.nim`
+Source: `src/coronet/tools/html2text.nim`
 
 ```nim
 proc html2Text*(htmlDocument: string): string
@@ -561,7 +561,7 @@ handled without nested parsing).
 
 ## randomregex
 
-Source: `src/nimbase/tools/randomregex.nim`
+Source: `src/coronet/tools/randomregex.nim`
 
 ```nim
 proc generateRandomByPattern*(pattern: string): string
@@ -576,7 +576,7 @@ Unbounded quantifiers use max repeat 6. Empty/malformed/unsupported patterns rai
 
 ## dbindex
 
-Source: `src/nimbase/tools/dbindex.nim`
+Source: `src/coronet/tools/dbindex.nim`
 
 ```nim
 type
@@ -608,7 +608,7 @@ proc hasSingleColumnUniqueIndex*(indexes: seq[string], column: string): bool
 
 ## zip
 
-Source: `src/nimbase/tools/zip.nim`, `src/nimbase/tools/inflate.nim`
+Source: `src/coronet/tools/zip.nim`, `src/coronet/tools/inflate.nim`
 
 ```nim
 type
@@ -652,7 +652,7 @@ proc extractZip*(zipPath, destDir: string,
 - Reading: `readZipEntries` parses the central directory (tolerates trailing comment;
   zip64/encrypted/malformed raise `ZipError`). `readZipEntry` supports **stored (0)
   and deflated (8)** entries; deflate uses pure-Nim RFC 1951 `inflateRaw`
-  (`nimbase/tools/inflate.nim`, stored/fixed/dynamic Huffman blocks). Other methods,
+  (`coronet/tools/inflate.nim`, stored/fixed/dynamic Huffman blocks). Other methods,
   encryption and zip64 raise `ZipError`. Size is checked against the central
   directory and optional `maxUncompressedSize` (default `MaxZipEntrySize` = 1 GiB) and
   CRC-32 is verified. `readZip` loads all entries; `extractZip` applies `zipSafePath`
@@ -663,7 +663,7 @@ proc extractZip*(zipPath, destDir: string,
 
 ## s3
 
-Source: `src/nimbase/tools/s3.nim`. See [Filesystem](filesystem.md) for the client
+Source: `src/coronet/tools/s3.nim`. See [Filesystem](filesystem.md) for the client
 operations, uploader, list parameters, errors and key escaping used by `S3FileSystem`.
 Summary of public types/procs:
 
@@ -793,8 +793,8 @@ proc putObject*(c: S3Client, key, content: string, contentType = "",
 
 ```nim
 import std/[json, options, times, os]
-import nimbase
-import nimbase/tools/[bcrypt, dbindex, fexpr, html2text, inflector, mime,
+import coronet
+import coronet/tools/[bcrypt, dbindex, fexpr, html2text, inflector, mime,
                      multipart, picker, randomregex, search, thumbs, zip]
 
 # security + JWT

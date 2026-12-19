@@ -1,6 +1,6 @@
 # Health
 
-Source: `src/nimbase/apis/health.nim`, `src/nimbase/apis/helpers.nim`, `src/nimbase/apis/middlewares.nim`
+Source: `src/coronet/apis/health.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/apis/middlewares.nim`
 
 `GET /api/health` and `HEAD /api/health` report API liveness. The endpoint
 requires no authentication; authenticated superusers receive additional
@@ -117,4 +117,4 @@ const health = await pb.health.check();
 - [Configuration and the data directory](../getting-started/configuration.md)
 - [Backups](backups.md)
 - [Deployment](../getting-started/deployment.md)
-- [NimBase wiki](../Home.md)
+- [Coronet wiki](../Home.md)

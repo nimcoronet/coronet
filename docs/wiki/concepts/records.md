@@ -1,5 +1,5 @@
 # Records
-Source: `src/nimbase/core/records.nim`, `src/nimbase/core/expand.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/core/request.nim`, `src/nimbase/tools/picker.nim`
+Source: `src/coronet/core/records.nim`, `src/coronet/core/expand.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/core/request.nim`, `src/coronet/tools/picker.nim`
 
 A record is one row of a collection's record table (or one row returned by a view collection). `Record.data` is a canonical JSON object holding every field of the collection; `Record.original` is a snapshot of the last loaded/saved data; `Record.expand` holds expanded relation records. This page covers the record model, setters/modifiers, validation, save/delete lifecycle, file handling, serialization, expansion, finders and the REST record endpoints.
 
@@ -227,10 +227,10 @@ proc countRecords*(app: App, c: Collection, whereSql = "", params: Params = @[])
 
 ```nim
 import std/[json, options, os]
-import nimbase/core/[types, app, collections, collections_db, records, fields]
+import coronet/core/[types, app, collections, collections_db, records, fields]
 
 proc main() =
-  let dir = "tmp/nimbase_records_example"
+  let dir = "tmp/coronet_records_example"
   removeDir(dir)
   let pbApp = newApp(AppConfig(dataDir: dir))
   pbApp.bootstrap()

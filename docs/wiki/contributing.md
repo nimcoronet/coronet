@@ -1,6 +1,6 @@
 # Contributing
 
-Source: `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/CORE-SPEC.md`, `docs/API-SPEC.md`, `docs/UI-SPEC.md`, `docs/S3-SPEC.md`, `docs/DSL-SPEC.md`, `nimbase.nimble`, `config.nims`, `tests/run_all.sh`, `tests/config.nims`, `tests/e2e/run.mjs`, `ui/package.json`, `ui/vite.config.js`
+Source: `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/CORE-SPEC.md`, `docs/API-SPEC.md`, `docs/UI-SPEC.md`, `docs/S3-SPEC.md`, `docs/DSL-SPEC.md`, `coronet.nimble`, `config.nims`, `tests/run_all.sh`, `tests/config.nims`, `tests/e2e/run.mjs`, `ui/package.json`, `ui/vite.config.js`
 
 This page describes the repository layout, how specifications and decisions are maintained, how
 unit and end-to-end tests work, and the coding conventions used across Nim, the admin UI and tests.
@@ -9,23 +9,23 @@ unit and end-to-end tests work, and the coding conventions used across Nim, the 
 
 | Path | Contents |
 |---|---|
-| `src/nimbase_main.nim` | The `nimbase` executable: `newApp()` + `app.runCli()`. |
-| `src/nimbase.nim` | Public library module; re-exports the core, API, CLI and tool modules. |
-| `src/nimbase/cli.nim` | Command-line parsing (`serve`, `superuser`, `migrate`, `version`, `help`). |
-| `src/nimbase/dsl.nim` | Optional typed-collections DSL (`import nimbase/dsl`); nothing in `core/` or `apis/` imports it. |
-| `src/nimbase/core/` | App bootstrap/lifecycle, collections, fields, records, resolver (rules/filters), tokens, settings, logs, migrations, mails, filesystem, request helpers, table sync, shared types. |
-| `src/nimbase/apis/` | HTTP layer: server/dispatch, middlewares, base route registration and installer, admin UI, records CRUD, record auth, collections, files, realtime, batch, settings, logs, crons, backups, health. |
-| `src/nimbase/db/` | SQLite C bindings/amalgamation compilation (`sqlite3_ffi.nim`), `DbConn`/transactions (`sqlite.nim`), SELECT builder (`query.nim`). |
-| `src/nimbase/tools/` | Leaf modules: security/crypto, bcrypt, hook, router, multipart, mime, datetime, cron, picker, inflector, fexpr, search, mailer, mailer templates, zip, thumbs, s3, dbindex, html2text, randomregex. |
+| `src/coronet_main.nim` | The `coronet` executable: `newApp()` + `app.runCli()`. |
+| `src/coronet.nim` | Public library module; re-exports the core, API, CLI and tool modules. |
+| `src/coronet/cli.nim` | Command-line parsing (`serve`, `superuser`, `migrate`, `version`, `help`). |
+| `src/coronet/dsl.nim` | Optional typed-collections DSL (`import coronet/dsl`); nothing in `core/` or `apis/` imports it. |
+| `src/coronet/core/` | App bootstrap/lifecycle, collections, fields, records, resolver (rules/filters), tokens, settings, logs, migrations, mails, filesystem, request helpers, table sync, shared types. |
+| `src/coronet/apis/` | HTTP layer: server/dispatch, middlewares, base route registration and installer, admin UI, records CRUD, record auth, collections, files, realtime, batch, settings, logs, crons, backups, health. |
+| `src/coronet/db/` | SQLite C bindings/amalgamation compilation (`sqlite3_ffi.nim`), `DbConn`/transactions (`sqlite.nim`), SELECT builder (`query.nim`). |
+| `src/coronet/tools/` | Leaf modules: security/crypto, bcrypt, hook, router, multipart, mime, datetime, cron, picker, inflector, fexpr, search, mailer, mailer templates, zip, thumbs, s3, dbindex, html2text, randomregex. |
 | `ui/` | Admin dashboard: Vite 8 + React 19 (plain JSX), React Router 7 HashRouter, Bootstrap 5.3, `pocketbase` JS SDK. Build output is `ui/dist/`. |
 | `docs/` | Architecture, module specs, decisions/gaps, PocketBase behaviour notes (`docs/pocketbase-ref/`), proposals and queued requests, and this wiki under `docs/wiki/`. |
 | `tests/` | `std/unittest` suites `tests/test_<module>.nim`, runner `tests/run_all.sh`, `tests/fakes3.nim`, DSL compile-error fixtures in `tests/dsl_errors/`, `tests/dsl_migration_probe.nim`, and the differential SDK harness in `tests/e2e/`. |
 | `vendor/sqlite/` | Vendored SQLite 3.55 amalgamation (`sqlite3.c`, `sqlite3.h`) compiled into the binary. |
 | `examples/custom/` | Complete library example: typed-collection DSL declaration, custom route, record hook, cron job. Build with `nim c -r examples/custom/main.nim serve`. |
 | `config.nims` | Project compiler config: `--mm:orc`, `-d:ssl`, `--path:"$projectDir/src"`, unused-symbol hint off. |
-| `nimbase.nimble` | Package metadata, dependencies (`nimcrypto`, `regex`) and tasks `test`, `ui`, `release`. |
+| `coronet.nimble` | Package metadata, dependencies (`nimcrypto`, `regex`) and tasks `test`, `ui`, `release`. |
 
-Generated/untracked artifacts: the root `.gitignore` covers `tmp/`, `data/`, `/nimbase` and
+Generated/untracked artifacts: the root `.gitignore` covers `tmp/`, `data/`, `/coronet` and
 `*.exe`; `ui/.gitignore` covers `ui/node_modules/` and `ui/dist/` (plus logs and editor files).
 Tests use `tmp/` for binaries and data directories.
 
@@ -123,7 +123,7 @@ Practical workflow:
 - UI development: `cd ui && npm install`, then `npm run dev` (Vite on port 5173, proxy `/api` to
   `http://127.0.0.1:8090`) or `VITE_BACKEND_URL=http://127.0.0.1:8091 npm run dev` for another
   backend. `npm run lint` runs `oxlint`; `npm run build` must succeed with no errors and writes
-  `ui/dist/`, which is embedded into the binary at the next NimBase compile.
+  `ui/dist/`, which is embedded into the binary at the next Coronet compile.
 
 ## Tests
 
@@ -160,7 +160,7 @@ Practical workflow:
 ### End-to-end tests (JS SDK differential harness)
 
 `tests/e2e/` contains Node.js scenarios that run against a live reference PocketBase binary and a
-live NimBase binary, normalize/sort both JSON results, and report identical/different/error results.
+live Coronet binary, normalize/sort both JSON results, and report identical/different/error results.
 
 Prerequisites:
 
@@ -168,14 +168,14 @@ Prerequisites:
   `pocketbase ^0.26.0` in `tests/e2e/package.json`).
 - Reference PocketBase binary at `tmp/pocketbase-ref` (built from PocketBase v0.43.1 source,
   uncommitted; `run.mjs` fails with `Missing reference binary` if absent).
-- NimBase binary at `tmp/nimbase-dev` by default, or set `E2E_NB_BIN=/path/to/binary`.
+- Coronet binary at `tmp/coronet-dev` by default, or set `E2E_NB_BIN=/path/to/binary`.
 - The harness creates fresh data directories and runs `superuser upsert admin@example.com
   1234567890` for both servers before starting them.
 
 Run from the repository root:
 
 ```sh
-node tests/e2e/run.mjs                 # reference vs NimBase
+node tests/e2e/run.mjs                 # reference vs Coronet
 node tests/e2e/run.mjs --self          # reference vs a second reference process
 node tests/e2e/run.mjs --only=records  # only scenarios whose name/file contains "records"
 ```
@@ -195,7 +195,7 @@ How it works:
   difference is reported as `DIFF` rather than a harness error. Returned values are JSON-normalized
   and deeply sorted before comparison.
 - Servers run on ports `E2E_PORT_BASE` (default `8191`) for the reference and
-  `E2E_PORT_BASE + 1` (`8192`) for NimBase. In `--self` mode the second reference uses
+  `E2E_PORT_BASE + 1` (`8192`) for Coronet. In `--self` mode the second reference uses
   `E2E_PORT_BASE + 2` (`8193`). Server logs are written to `tmp/e2e_ref.log` and `tmp/e2e_nb.log` (or
   `tmp/e2e_ref2.log` in self mode). Data directories are `tmp/e2e_ref`, `tmp/e2e_nb` (or
   `tmp/e2e_ref2`); setting `E2E_SLOT=<name>` appends `_<name>` to the data directories,

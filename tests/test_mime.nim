@@ -1,6 +1,6 @@
 import std/unittest
 
-import nimbase/tools/mime
+import coronet/tools/mime
 
 suite "mime":
   test "mimeFromExt table":

@@ -1,8 +1,8 @@
 # Logs
 
-Source: `src/nimbase/core/logs.nim`, `src/nimbase/apis/logs.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/core/app.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/apis/base.nim`, `docs/DECISIONS.md`
+Source: `src/coronet/core/logs.nim`, `src/coronet/apis/logs.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/core/app.nim`, `src/coronet/core/settings.nim`, `src/coronet/apis/base.nim`, `docs/DECISIONS.md`
 
-NimBase stores application and HTTP request logs in the `_logs` table of `auxiliary.db` (separate from `data.db`). Request logging is handled by the global `activityLogger` middleware; buffered entries are flushed to SQLite in batches. `GET/DELETE /api/logs`, `GET /api/logs/stats`, and `GET /api/logs/{id}` expose logs to superusers.
+Coronet stores application and HTTP request logs in the `_logs` table of `auxiliary.db` (separate from `data.db`). Request logging is handled by the global `activityLogger` middleware; buffered entries are flushed to SQLite in batches. `GET/DELETE /api/logs`, `GET /api/logs/stats`, and `GET /api/logs/{id}` expose logs to superusers.
 
 ## Storage and schema
 
@@ -38,7 +38,7 @@ Log levels (`core/logs.nim`):
 - Entries are appended to `app.pendingLogs` in memory (data copied, with an internal `__created` timestamp added).
 - When `pendingLogs.len >= 200` (`LogsBatchSize`), `flushLogs` runs immediately.
 
-`flushLogs(app)` writes all pending entries in one transaction to `_logs`, generating a 15-character lowercase alphanumeric id per row and moving `data.__created` into the `created` column (deleting `__created` from the stored data JSON). Before insertion it applies PocketBase's truncation rules: `message` is cut to the first 8000 bytes, and `data` is limited to `settings.logs.maxDataSize` bytes (default 16384 when the setting is 0). If the serialized data exceeds the limit, it keeps as many complete top-level JSON members as fit in the limit, adds `"__pb_truncated__": true`, and stores that marker object. Errors are written to stderr (`[nimbase] failed to write logs: ...`) and the entries are already cleared from the buffer.
+`flushLogs(app)` writes all pending entries in one transaction to `_logs`, generating a 15-character lowercase alphanumeric id per row and moving `data.__created` into the `created` column (deleting `__created` from the stored data JSON). Before insertion it applies PocketBase's truncation rules: `message` is cut to the first 8000 bytes, and `data` is limited to `settings.logs.maxDataSize` bytes (default 16384 when the setting is 0). If the serialized data exceeds the limit, it keeps as many complete top-level JSON members as fit in the limit, adds `"__pb_truncated__": true`, and stores that marker object. Errors are written to stderr (`[coronet] failed to write logs: ...`) and the entries are already cleared from the buffer.
 
 Flush triggers:
 
@@ -80,7 +80,7 @@ The global middleware chain (`apis/base.nim`) binds `activityLogger` with priori
 | `referer` | `Referer` header, truncated to 2000 chars + `"..."` |
 | `userAgent` | `User-Agent` header, truncated to 2000 chars + `"..."` |
 | `error` | Present when request had an error: error message; if `isOKState`, `" (often benign, see #8361)"` is appended |
-| `details` | Only when the error is an `ApiError`: copy of `ApiError.data`, or `null` when data is nil/empty object. **Accepted divergence:** PocketBase stores wrapped Go error text; NimBase stores the ApiError data or null (`docs/DECISIONS.md`). |
+| `details` | Only when the error is an `ApiError`: copy of `ApiError.data`, or `null` when data is nil/empty object. **Accepted divergence:** PocketBase stores wrapped Go error text; Coronet stores the ApiError data or null (`docs/DECISIONS.md`). |
 | `status` | Numeric HTTP status |
 | `execTime` | Milliseconds as float (elapsed since `started`) |
 | `meta` | Value stored by handlers at `e.store["pbLogMeta"]` when present |

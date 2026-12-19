@@ -1,9 +1,9 @@
 {
-  "name": "nimbase-e2e",
+  "name": "coronet-e2e",
   "private": true,
   "type": "module",
   "version": "0.1.0",
-  "description": "Differential end-to-end tests for NimBase against reference PocketBase",
+  "description": "Differential end-to-end tests for Coronet against reference PocketBase",
   "dependencies": {
     "pocketbase": "^0.26.0"
   }

@@ -1,9 +1,9 @@
 import std/[unittest, os, json, strutils, options, tables, sequtils]
-import nimbase/core/[types, app, collections, collections_db, records,
+import coronet/core/[types, app, collections, collections_db, records,
                     request, tokens, filesystem]
-import nimbase/db/sqlite
-import nimbase/tools/zip
-import nimbase/apis/[server, middlewares, backups]
+import coronet/db/sqlite
+import coronet/tools/zip
+import coronet/apis/[server, middlewares, backups]
 import fakes3
 
 proc newTestApp(dir = "tmp/test_api_backups"): App =
@@ -57,7 +57,7 @@ proc multipartBody(boundary: string,
     result.add "\r\n"
   result.add "--" & boundary & "--\r\n"
 
-const MpHeader = "multipart/form-data; boundary=nimbaseboundary"
+const MpHeader = "multipart/form-data; boundary=coronetboundary"
 
 proc backupKeys(app: App): seq[string] =
   let res = request(app, "GET", "/api/backups", newAuthToken(app,
@@ -196,7 +196,7 @@ suite "backups API":
     check b["data"]["file"]["message"].str == "Cannot be blank."
 
     # not a zip
-    let badMp = multipartBody("nimbaseboundary", @[],
+    let badMp = multipartBody("coronetboundary", @[],
       @[("file", "notzip.zip", "text/plain", "hello world")])
     res = request(app, "POST", "/api/backups/upload", suToken, badMp,
       @[("Content-Type", MpHeader)])
@@ -211,7 +211,7 @@ suite "backups API":
     writeZip(tmpZip, @[("data.db", "uploaded fake db")])
     let zipContent = readFile(tmpZip)
     removeFile(tmpZip)
-    let goodMp = multipartBody("nimbaseboundary", @[],
+    let goodMp = multipartBody("coronetboundary", @[],
       @[("file", "uploaded.zip", "application/zip", zipContent)])
     res = request(app, "POST", "/api/backups/upload", suToken, goodMp,
       @[("Content-Type", MpHeader)])
@@ -460,7 +460,7 @@ suite "backups API with S3":
     writeZip(tmpZip, @[("data.db", "uploaded fake db")])
     let zipContent = readFile(tmpZip)
     removeFile(tmpZip)
-    let goodMp = multipartBody("nimbaseboundary", @[],
+    let goodMp = multipartBody("coronetboundary", @[],
       @[("file", "uploaded_s3.zip", "application/zip", zipContent)])
     res = request(app, "POST", "/api/backups/upload", suToken, goodMp,
       @[("Content-Type", MpHeader)])

@@ -1,7 +1,7 @@
 # Typed collections (DSL)
-Source: `src/nimbase/dsl.nim`, `src/nimbase/tools/inflector.nim`, `src/nimbase/core/collections_db.nim`, `src/nimbase/core/records.nim`
+Source: `src/coronet/dsl.nim`, `src/coronet/tools/inflector.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/records.nim`
 
-`nimbase/dsl` is an optional module for library users. It lets you declare a collection
+`coronet/dsl` is an optional module for library users. It lets you declare a collection
 once in a `collection` block and, at compile time, generates a typed object, typed
 record conversion/CRUD helpers, and a migration that creates or extends the collection.
 Everything generated goes through the normal collection and record layer: the same
@@ -9,10 +9,10 @@ validation, normalization, hooks, file storage and API rules apply. Nothing in
 `core/` or `apis/` imports the DSL.
 
 ```nim
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 ```
 
-`nimbase/dsl` re-exports `std/options`, `std/json`, `datetime`, `multipart`, `types`,
+`coronet/dsl` re-exports `std/options`, `std/json`, `datetime`, `multipart`, `types`,
 `records` and `migrations`, plus its own public types/procs/macros listed below.
 
 ## Syntax
@@ -226,7 +226,7 @@ The `collection` macro reports errors with the collection/field/line context:
   `verified`, `password`, `tokenKey`) in an auth collection.
 - Body lines other than field declarations or the supported collection options.
 
-Compile with `-d:nimbaseDslDebug` to print the generated code for every declaration at
+Compile with `-d:coronetDslDebug` to print the generated code for every declaration at
 compile time.
 
 ## Typed hooks
@@ -238,7 +238,7 @@ chain as untyped handlers and follow the same priority rules.
 
 ```nim
 import std/strutils
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 collection posts, base:
   title: text(required = true)
@@ -312,7 +312,7 @@ Other accessors on every typed event:
 5. After-success and after-error hooks are read-only: the record is already saved, so changing
    the typed value and calling `next()` raises `ValueError`. After-success hooks of a save run
    deferred after the transaction commits; their errors are logged
-   (`[nimbase] transaction completion callback failed: ...`) and the save stands.
+   (`[coronet] transaction completion callback failed: ...`) and the save stands.
 6. Handler ids and priorities work as on untyped hooks: binding again with the same `id`
    replaces the handler, and `app.onRecordCreate.unbind(id)` removes a typed `onPostCreate`
    handler.
@@ -345,7 +345,7 @@ argument (`collection things, base, Item:`) or set `hooks = false`.
 
 ```nim
 import std/[json, options, strutils]
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 collection posts, base:
   title:     text(required = true, max = 200)

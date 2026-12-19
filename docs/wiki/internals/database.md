@@ -1,8 +1,8 @@
 # Database layer
 
-Source: `src/nimbase/db/sqlite.nim`, `src/nimbase/db/sqlite3_ffi.nim`, `src/nimbase/db/query.nim`, `src/nimbase/core/tablesync.nim`, `src/nimbase/core/migrations.nim`, `src/nimbase/core/collections_db.nim`, `src/nimbase/core/records.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/tools/dbindex.nim`, `src/nimbase/tools/search.nim`, `vendor/sqlite/`
+Source: `src/coronet/db/sqlite.nim`, `src/coronet/db/sqlite3_ffi.nim`, `src/coronet/db/query.nim`, `src/coronet/core/tablesync.nim`, `src/coronet/core/migrations.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/records.nim`, `src/coronet/core/settings.nim`, `src/coronet/core/logs.nim`, `src/coronet/tools/dbindex.nim`, `src/coronet/tools/search.nim`, `vendor/sqlite/`
 
-NimBase uses SQLite compiled directly into the binary from the vendored amalgamation in `vendor/sqlite/` (version 3.55.0). The wrapper in `db/sqlite.nim` is synchronous, uses typed values and named/positional parameters, caches prepared statements, and supports nested savepoint transactions and completion callbacks. Schema state lives in two database files: `data.db` and `auxiliary.db` (logs).
+Coronet uses SQLite compiled directly into the binary from the vendored amalgamation in `vendor/sqlite/` (version 3.55.0). The wrapper in `db/sqlite.nim` is synchronous, uses typed values and named/positional parameters, caches prepared statements, and supports nested savepoint transactions and completion callbacks. Schema state lives in two database files: `data.db` and `auxiliary.db` (logs).
 
 ## SQLite build and connection settings
 
@@ -101,9 +101,9 @@ BLOB values in columns whose declared SQLite type is `JSON` are returned as `dvT
 
 - Outside any transaction the callback runs immediately with `true`.
 - Inside a transaction it is queued in the current depth's frame and runs in registration order when the outermost transaction completes (with `true` on commit, `false` on rollback), or immediately with `false` if its savepoint rolls back.
-- Callbacks are invoked with exceptions caught and logged to stderr (`[nimbase] transaction completion callback failed: ...`), so one failing callback does not stop the others.
+- Callbacks are invoked with exceptions caught and logged to stderr (`[coronet] transaction completion callback failed: ...`), so one failing callback does not stop the others.
 
-NimBase uses `onTxComplete` for record after-success/after-error hooks and post-commit file cleanup (see [Records](../concepts/records.md) and [Hook system](hook-system.md)). This is what makes record hooks inside `POST /api/batch` or user-level `app.db.transaction` calls run only when the outermost transaction finishes. The batch API runs all sub-requests in one `transaction` and converts sub-request state into one commit/rollback.
+Coronet uses `onTxComplete` for record after-success/after-error hooks and post-commit file cleanup (see [Records](../concepts/records.md) and [Hook system](hook-system.md)). This is what makes record hooks inside `POST /api/batch` or user-level `app.db.transaction` calls run only when the outermost transaction finishes. The batch API runs all sub-requests in one `transaction` and converts sub-request state into one commit/rollback.
 
 ## Query builder (`db/query.nim`)
 

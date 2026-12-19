@@ -1,6 +1,6 @@
 import std/unittest
 import regex
-import nimbase/tools/randomregex
+import coronet/tools/randomregex
 
 suite "randomregex":
   test "literal patterns":

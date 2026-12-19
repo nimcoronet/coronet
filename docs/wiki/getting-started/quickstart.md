@@ -1,8 +1,8 @@
 # Quickstart
 
-Source: `src/nimbase/cli.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/records_auth.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/apis/collections.nim`, `src/nimbase/apis/health.nim`, `src/nimbase/apis/admin_ui.nim`
+Source: `src/coronet/cli.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/records_auth.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/collections.nim`, `src/coronet/apis/health.nim`, `src/coronet/apis/admin_ui.nim`
 
-This page takes a fresh checkout to a running NimBase server with a superuser, a collection,
+This page takes a fresh checkout to a running Coronet server with a superuser, a collection,
 records, and API calls from `curl` and the official `pocketbase` JavaScript SDK.
 
 ## 1. Build and start
@@ -15,22 +15,22 @@ nimble release
 Then create a superuser and start the server:
 
 ```sh
-./nimbase superuser upsert admin@example.com 'a-strong-password'
-./nimbase serve
+./coronet superuser upsert admin@example.com 'a-strong-password'
+./coronet serve
 ```
 
 `superuser upsert` bootstraps the data directory if needed and saves the superuser. The default
 data directory is `data/` and the default listen address is `127.0.0.1:8090`. `serve` prints:
 
 ```
-NimBase server started at http://127.0.0.1:8090
+Coronet server started at http://127.0.0.1:8090
 ├─ REST API:  http://127.0.0.1:8090/api/
 └─ Dashboard: http://127.0.0.1:8090/_/
 ```
 
 The superuser password must satisfy the `_superusers` collection's password validation (minimum 8
 characters; the installer UI recommends at least 10). Use a different data directory or port with
-`./nimbase serve --dir=/path/to/data --http=127.0.0.1:8090`; remember that flag values are attached
+`./coronet serve --dir=/path/to/data --http=127.0.0.1:8090`; remember that flag values are attached
 with `=` or `:` (see [Command line](cli.md)).
 
 ### First-run installer instead of the CLI
@@ -165,15 +165,15 @@ Real-time subscriptions use `pb.collection('posts').subscribe('*', (e) => ...)`;
 The same binary is a Nim library. A complete minimal program:
 
 ```nim
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "data"))
 app.runCli()
 ```
 
-This behaves like `src/nimbase_main.nim`. You can add custom routes, hooks or cron jobs before
+This behaves like `src/coronet_main.nim`. You can add custom routes, hooks or cron jobs before
 `app.runCli()`, or start the server directly with `app.serve(defaultServeConfig())`; see
-[Embedding NimBase](../library/embedding.md). The repository also contains a larger example with a
+[Embedding Coronet](../library/embedding.md). The repository also contains a larger example with a
 typed-collection DSL declaration in `examples/custom/main.nim`.
 
 ## Next steps
@@ -194,4 +194,4 @@ typed-collection DSL declaration in `examples/custom/main.nim`.
 - [HTTP API overview](../api/overview.md)
 - [Collections](../concepts/collections.md)
 - [Records](../concepts/records.md)
-- [Embedding NimBase](../library/embedding.md)
+- [Embedding Coronet](../library/embedding.md)

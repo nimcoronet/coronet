@@ -1,13 +1,13 @@
 import std/[unittest, os, strutils]
 import std/json
-import nimbase/core/[types, app, settings]
-import nimbase/apis/[server, llms]
+import coronet/core/[types, app, settings]
+import coronet/apis/[server, llms]
 
 suite "llm.txt":
   let doc = llmDocument()
 
   test "document structure":
-    check doc.startsWith("# NimBase\n")
+    check doc.startsWith("# Coronet\n")
     check "\n## Contents\n" in doc
     check "\n## Specifications and design records\n" in doc
     # every page heading is followed by its Path line, and the file exists

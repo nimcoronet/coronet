@@ -1,8 +1,8 @@
 # Deployment
 
-Source: `src/nimbase/apis/base.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/apis/admin_ui.nim`, `src/nimbase/apis/backups.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/core/app.nim`, `src/nimbase/cli.nim`
+Source: `src/coronet/apis/base.nim`, `src/coronet/apis/server.nim`, `src/coronet/apis/admin_ui.nim`, `src/coronet/apis/backups.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/core/app.nim`, `src/coronet/cli.nim`
 
-NimBase is deployed as a single binary that embeds SQLite and (unless built without it) the admin
+Coronet is deployed as a single binary that embeds SQLite and (unless built without it) the admin
 dashboard. Uploaded files/backups are local by default and can be switched to S3 through settings.
 This page covers HTTPS termination behind a reverse proxy, a systemd unit, backups/restore and the
 upgrade procedure.
@@ -14,7 +14,7 @@ upgrade procedure.
   [Configuration](configuration.md#public-directory)).
 - The HTTP listener is **plain HTTP only**. There are no TLS, HTTPS, certificate or ACME/autocert
   options; the `.autocert_cache` name appears only as a directory excluded from backups. Do not
-  expose the NimBase port directly to the internet with plain HTTP; terminate TLS in a reverse
+  expose the Coronet port directly to the internet with plain HTTP; terminate TLS in a reverse
   proxy (or a TLS tunnel) in front of it.
 - All responses receive the security headers `X-XSS-Protection: 1; mode=block`,
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` and
@@ -31,7 +31,7 @@ upgrade procedure.
 
 ## Reverse proxy and TLS
 
-Run NimBase bound to loopback (`--http=127.0.0.1:8090`, the default) and proxy to it. Example
+Run Coronet bound to loopback (`--http=127.0.0.1:8090`, the default) and proxy to it. Example
 nginx server with a Let's Encrypt certificate (obtain it with `certbot --nginx -d example.com` or
 your ACME client):
 
@@ -49,8 +49,8 @@ server {
     ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
 
-    # Socket-level NimBase cap is 256 MiB. Lower this if you want a tighter
-    # upload limit, or set 0 to let NimBase enforce its own limits.
+    # Socket-level Coronet cap is 256 MiB. Lower this if you want a tighter
+    # upload limit, or set 0 to let Coronet enforce its own limits.
     client_max_body_size 256m;
 
     location / {
@@ -75,7 +75,7 @@ No WebSocket upgrade headers are required: realtime uses Server-Sent Events (see
 
 ### Trusted proxy headers and public URLs
 
-NimBase does not automatically trust proxy headers. `e.realIp()` uses
+Coronet does not automatically trust proxy headers. `e.realIp()` uses
 `settings.trustedProxy.headers` (default `[]`) in order; for each configured header it takes the
 last value, splits by comma, and picks the rightmost valid IP (or the leftmost if
 `settings.trustedProxy.useLeftmostIP` is true), falling back to the socket peer IP. Real IP is used
@@ -106,34 +106,34 @@ until `trustedProxy` is set, otherwise the whitelist will see the proxy's IP for
 
 ## systemd example
 
-Build or copy the release binary (`nimble release` produces `./nimbase`) to `/opt/nimbase/nimbase`
+Build or copy the release binary (`nimble release` produces `./coronet`) to `/opt/coronet/coronet`
 and create a service user and data directory:
 
 ```sh
-sudo useradd --system --home /var/lib/nimbase --shell /usr/sbin/nologin nimbase
-sudo install -d -o nimbase -g nimbase /var/lib/nimbase
-sudo install -d /opt/nimbase
-sudo install -m 0755 nimbase /opt/nimbase/nimbase
+sudo useradd --system --home /var/lib/coronet --shell /usr/sbin/nologin coronet
+sudo install -d -o coronet -g coronet /var/lib/coronet
+sudo install -d /opt/coronet
+sudo install -m 0755 coronet /opt/coronet/coronet
 ```
 
-`/etc/systemd/system/nimbase.service`:
+`/etc/systemd/system/coronet.service`:
 
 ```ini
 [Unit]
-Description=NimBase backend
+Description=Coronet backend
 After=network.target
 
 [Service]
 Type=simple
-User=nimbase
-Group=nimbase
-WorkingDirectory=/opt/nimbase
-EnvironmentFile=/etc/nimbase/env
-ExecStart=/opt/nimbase/nimbase serve \
+User=coronet
+Group=coronet
+WorkingDirectory=/opt/coronet
+EnvironmentFile=/etc/coronet/env
+ExecStart=/opt/coronet/coronet serve \
   --http=127.0.0.1:8090 \
-  --dir=/var/lib/nimbase \
-  --publicDir=/opt/nimbase/public \
-  --encryptionEnv=NIMBASE_KEY
+  --dir=/var/lib/coronet \
+  --publicDir=/opt/coronet/public \
+  --encryptionEnv=CORONET_KEY
 Restart=on-failure
 RestartSec=2
 
@@ -143,29 +143,29 @@ WantedBy=multi-user.target
 
 If you do not use settings encryption, remove `--encryptionEnv=...` and `EnvironmentFile` (or leave
 the file with an empty value; an empty key disables encryption on save). With encryption, create
-`/etc/nimbase/env` containing the 32-byte key variable and protect it:
+`/etc/coronet/env` containing the 32-byte key variable and protect it:
 
 ```sh
-# /etc/nimbase/env
-NIMBASE_KEY=<32-character key>
+# /etc/coronet/env
+CORONET_KEY=<32-character key>
 ```
 
 ```sh
-sudo chmod 600 /etc/nimbase/env
+sudo chmod 600 /etc/coronet/env
 sudo systemctl daemon-reload
-sudo systemctl enable --now nimbase
-sudo journalctl -u nimbase -f
+sudo systemctl enable --now coronet
+sudo journalctl -u coronet -f
 ```
 
 Notes for the unit:
 
-- `/opt/nimbase/public` is optional. If it does not exist, NimBase disables the static file handler
+- `/opt/coronet/public` is optional. If it does not exist, Coronet disables the static file handler
   and answers unmatched `GET` paths with `404` instead of failing to start. Adjust or remove
   `--publicDir`.
 - Without `--dev`, the startup banner and errors go to stderr/journal, while request/application
   logs are written to `auxiliary.db` (`/api/logs` in the dashboard). Adding `--dev` also mirrors
   accepted log entries and unhandled exception stack traces to stderr/journald.
-- NimBase does not install a SIGTERM/SIGINT handler that calls `App.terminate()`/`close()`. Stopping
+- Coronet does not install a SIGTERM/SIGINT handler that calls `App.terminate()`/`close()`. Stopping
   the unit kills the process; SQLite WAL mode makes the databases recoverable, and buffered logs are
   flushed by a 2-second timer (and every 200 entries). The backup-restore flow explicitly closes the
   databases and re-executes the binary (below).
@@ -177,7 +177,7 @@ Notes for the unit:
 
   It returns `{"message":"API is healthy.","code":200,"data":{}}` (superusers get extra diagnostic
   fields). See [Health](../api/health.md).
-- Use a single service process per data directory. Do not run two NimBase processes against the
+- Use a single service process per data directory. Do not run two Coronet processes against the
   same SQLite/local storage directory.
 - `nimble test`, Node and the UI toolchain are not needed on the production host; the embedded UI is
   part of the binary.
@@ -215,7 +215,7 @@ Important operational details:
   defined(posix)`, calls `execv` on the current executable with the same command-line arguments, so
   the process restarts in place (same PID); non-POSIX builds exit with code 1 and must be restarted
   by the service manager. If the restore fails after the `204` response, the error is only written
-  to stderr (`[nimbase] failed to restore backup "<key>": <message>`). In library embeddings,
+  to stderr (`[coronet] failed to restore backup "<key>": <message>`). In library embeddings,
   `restoreBackup` sets `app.store["__restartRequested"] = true` and calls `app.terminate(isRestart =
   true)`; the host is responsible for restarting/rebootstrapping the app.
 - Downloading a backup (`GET /api/backups/{key}?token=...`) requires a superuser **file token**, not
@@ -234,19 +234,19 @@ Typical procedure:
 1. Take a backup first (dashboard or `POST /api/backups`) and copy it off the host.
 2. Build the new binary (`nimble release`; consider `npm ci && npm run build` in `ui/` and rebuild
    so the embedded dashboard matches the server) or obtain the release binary.
-3. Stop the service (`sudo systemctl stop nimbase`).
-4. Replace the binary at `/opt/nimbase/nimbase` (keep permissions executable).
-5. Start the service (`sudo systemctl start nimbase`) and verify:
+3. Stop the service (`sudo systemctl stop coronet`).
+4. Replace the binary at `/opt/coronet/coronet` (keep permissions executable).
+5. Start the service (`sudo systemctl start coronet`) and verify:
    `curl -fsS http://127.0.0.1:8090/api/health` and log in at `/_/`.
 
-On every bootstrap (including `serve` and the CLI commands), NimBase opens `data.db` and
+On every bootstrap (including `serve` and the CLI commands), Coronet opens `data.db` and
 `auxiliary.db`, creates the system schema if the database is fresh (`runSystemMigrations` marks
 `1640988000_init.go` in `_migrations`), loads settings and collections, and applies any pending
-registered user migrations (`runMigrations`, recorded in `_migrations`). `nimbase migrate history`
-shows applied migrations in `data.db`; `nimbase migrate down [N]` calls the `down` procs of the last
+registered user migrations (`runMigrations`, recorded in `_migrations`). `coronet migrate history`
+shows applied migrations in `data.db`; `coronet migrate down [N]` calls the `down` procs of the last
 `N` applied registered user migrations (see [Command line](cli.md#migrate)). Because every command
 bootstraps first, a reverted migration that is still registered and pending is re-applied by the
-next bootstrap; the stock `nimbase` binary registers no user migrations of its own.
+next bootstrap; the stock `coronet` binary registers no user migrations of its own.
 
 The only config that must survive an upgrade is the data directory and (if used) the encryption
 environment variable/key and any flags used in the service unit. Settings (SMTP, S3, app URL, etc.)

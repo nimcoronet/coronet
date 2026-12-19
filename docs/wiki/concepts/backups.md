@@ -1,8 +1,8 @@
 # Backups
 
-Source: `src/nimbase/apis/backups.nim`, `src/nimbase/tools/zip.nim`, `src/nimbase/tools/inflate.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/core/app.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/cli.nim`, `src/nimbase/apis/health.nim`, `docs/DECISIONS.md`
+Source: `src/coronet/apis/backups.nim`, `src/coronet/tools/zip.nim`, `src/coronet/tools/inflate.nim`, `src/coronet/core/filesystem.nim`, `src/coronet/core/app.nim`, `src/coronet/apis/base.nim`, `src/coronet/cli.nim`, `src/coronet/apis/health.nim`, `docs/DECISIONS.md`
 
-NimBase can create zip backups of the data directory, list/upload/download/delete backups, and restore a backup by swapping the data directory and requesting a restart. Backups are stored either under `<dataDir>/backups` or in S3 when `settings.backups.s3.enabled` is true. All management routes require a superuser except the download route, which uses a superuser **file token** in `?token=`.
+Coronet can create zip backups of the data directory, list/upload/download/delete backups, and restore a backup by swapping the data directory and requesting a restart. Backups are stored either under `<dataDir>/backups` or in S3 when `settings.backups.s3.enabled` is true. All management routes require a superuser except the download route, which uses a superuser **file token** in `?token=`.
 
 `settings.backups.cron` schedules PocketBase's `__pbAutoBackup__` system cron job and `settings.backups.cronMaxKeep` limits how many automatic backups are retained (see [Automatic backups](#automatic-backups)). Backups can also be triggered manually through the API or library (`createBackup`).
 
@@ -115,7 +115,7 @@ PocketBase's `__pbAutoBackup__` system cron job is registered when `app.bootstra
 
 - Active marker present -> `400 "Try again later - another backup/restore process has already been started."` (trailing period in this handler).
 - Empty key or key does not exist in the backups filesystem -> `400 "Missing or invalid backup file."`.
-- On success the handler writes `204` **before** starting the restore, then runs the restore synchronously. Any restore failure is only written to stderr (`[nimbase] failed to restore backup "<key>": <message>`); the client still received `204` and the app remains usable with the old data if the swap did not happen.
+- On success the handler writes `204` **before** starting the restore, then runs the restore synchronously. Any restore failure is only written to stderr (`[coronet] failed to restore backup "<key>": <message>`); the client still received `204` and the app remains usable with the old data if the swap did not happen.
 - Restore process (`restoreBackup`):
   1. Sets/clears `@activeBackup` around the work.
   2. Downloads the backup file into `<dataDir>/.pb_temp_to_delete/pb_restore_zip_<8 chars>`.

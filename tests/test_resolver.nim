@@ -1,8 +1,8 @@
 import std/[unittest, json, tables, options, strutils, algorithm, math]
 import regex
-import nimbase/core/[types, fields, resolver]
-import nimbase/db/[sqlite, query]
-import nimbase/tools/[search, inflector]
+import coronet/core/[types, fields, resolver]
+import coronet/db/[sqlite, query]
+import coronet/tools/[search, inflector]
 
 # ---------------------------------------------------------------------------
 # Test fixtures (equivalent collections built by hand, mirroring PB test data)

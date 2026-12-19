@@ -1,65 +1,65 @@
-# Embedding NimBase
-Source: `src/nimbase.nim`, `src/nimbase_main.nim`, `nimbase.nimble`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/cli.nim`
+# Embedding Coronet
+Source: `src/coronet.nim`, `src/coronet_main.nim`, `coronet.nimble`, `src/coronet/apis/base.nim`, `src/coronet/apis/server.nim`, `src/coronet/cli.nim`
 
-NimBase is both the `nimbase` standalone server and a Nim library. `import nimbase`
+Coronet is both the `coronet` standalone server and a Nim library. `import coronet`
 gives you the same `App`, collections, records, hooks, router, cron, mailer and
-middleware implementations that the server binary uses. The optional `import nimbase/dsl`
+middleware implementations that the server binary uses. The optional `import coronet/dsl`
 adds typed collections on top.
 
 ## Requirements and imports
 
-`nimbase.nimble` declares Nim `>= 2.2.0`, `nimcrypto >= 0.7.0` and `regex >= 0.26.0`,
-with `srcDir = "src"` and a `nimbase` binary built from `src/nimbase_main.nim`.
+`coronet.nimble` declares Nim `>= 2.2.0`, `nimcrypto >= 0.7.0` and `regex >= 0.26.0`,
+with `srcDir = "src"` and a `coronet` binary built from `src/coronet_main.nim`.
 The repository's `config.nims` sets `--mm:orc`, `-d:ssl` and `--path:src`; TLS
 (SMTP STARTTLS / implicit TLS) requires compiling with `-d:ssl`. SQLite is compiled
 in from `vendor/sqlite/sqlite3.c`, so no system SQLite library is needed.
 
 Inside the repository, compile a library program with `--path:src` (or build from
-`src` as a package root). `src/nimbase.nim` imports and re-exports:
+`src` as a package root). `src/coronet.nim` imports and re-exports:
 
 | Module | What it provides |
 |---|---|
-| `nimbase/core/types` | Core types and constants, `ApiError`, `ValidationError`, error helpers, field/record/request/event types |
-| `nimbase/core/app` | `newApp`, `bootstrap`, `serve`, `terminate`, `close`, filesystem constructors |
-| `nimbase/core/fields` | All 14 field types, serialization, validation, field registry |
-| `nimbase/core/collections`, `collections_db` | Collection model, validation, saving, deleting, importing |
-| `nimbase/core/records` | Record model, save/delete hooks, finders |
-| `nimbase/core/resolver` | Record field resolver and API-rule helpers |
-| `nimbase/core/tokens` | Auth, verification, password reset, email change and file JWT tokens |
-| `nimbase/core/settings` | Settings defaults, validation, redaction, persistence |
-| `nimbase/core/logs` | Application logger (`_logs` in `auxiliary.db`) |
-| `nimbase/core/migrations` | Migration registry, system and user migrations |
-| `nimbase/core/request` | `RequestEvent` response writers, body parsing, query/path/header accessors |
-| `nimbase/core/mails` | Record email helpers, template rendering, mailer hooks |
-| `nimbase/core/filesystem` | Local and S3 filesystem storage |
-| `nimbase/apis/base` | Route registration, `serve`, `ServeConfig`, installer URL |
-| `nimbase/apis/server` | HTTP dispatch, exception mapping, `testRequest`, `listenAndServe` |
-| `nimbase/apis/middlewares` | Built-in CORS, auth, rate-limit, body-limit and logging middlewares |
-| `nimbase/apis/helpers` | `inherit`, `requireCollection`, IP helpers |
-| `nimbase/cli` | `runCli`, `NimbaseVersion` |
-| `nimbase/tools/security` | Random strings, hashing, base64url, AES-256-GCM, JWT |
-| `nimbase/tools/datetime` | `PbDateTime` parsing/formatting/arithmetic |
-| `nimbase/tools/cron` | Cron parser and scheduler |
-| `nimbase/tools/hook` | Generic hooks and tagged hooks (via `types`) |
-| `nimbase/tools/router` | Generic router, groups and middleware chain (via `types`) |
-| `nimbase/tools/mailer` | Low-level MIME builder, `sendmail`, SMTP client (via `mails`) |
+| `coronet/core/types` | Core types and constants, `ApiError`, `ValidationError`, error helpers, field/record/request/event types |
+| `coronet/core/app` | `newApp`, `bootstrap`, `serve`, `terminate`, `close`, filesystem constructors |
+| `coronet/core/fields` | All 14 field types, serialization, validation, field registry |
+| `coronet/core/collections`, `collections_db` | Collection model, validation, saving, deleting, importing |
+| `coronet/core/records` | Record model, save/delete hooks, finders |
+| `coronet/core/resolver` | Record field resolver and API-rule helpers |
+| `coronet/core/tokens` | Auth, verification, password reset, email change and file JWT tokens |
+| `coronet/core/settings` | Settings defaults, validation, redaction, persistence |
+| `coronet/core/logs` | Application logger (`_logs` in `auxiliary.db`) |
+| `coronet/core/migrations` | Migration registry, system and user migrations |
+| `coronet/core/request` | `RequestEvent` response writers, body parsing, query/path/header accessors |
+| `coronet/core/mails` | Record email helpers, template rendering, mailer hooks |
+| `coronet/core/filesystem` | Local and S3 filesystem storage |
+| `coronet/apis/base` | Route registration, `serve`, `ServeConfig`, installer URL |
+| `coronet/apis/server` | HTTP dispatch, exception mapping, `testRequest`, `listenAndServe` |
+| `coronet/apis/middlewares` | Built-in CORS, auth, rate-limit, body-limit and logging middlewares |
+| `coronet/apis/helpers` | `inherit`, `requireCollection`, IP helpers |
+| `coronet/cli` | `runCli`, `CoronetVersion` |
+| `coronet/tools/security` | Random strings, hashing, base64url, AES-256-GCM, JWT |
+| `coronet/tools/datetime` | `PbDateTime` parsing/formatting/arithmetic |
+| `coronet/tools/cron` | Cron parser and scheduler |
+| `coronet/tools/hook` | Generic hooks and tagged hooks (via `types`) |
+| `coronet/tools/router` | Generic router, groups and middleware chain (via `types`) |
+| `coronet/tools/mailer` | Low-level MIME builder, `sendmail`, SMTP client (via `mails`) |
 
 `types` also re-exports `std/json`, `std/options`, `std/tables`, `std/httpcore`,
-`nimbase/db/sqlite`, `nimbase/tools/hook`, `nimbase/tools/router`,
-`nimbase/tools/cron` and `nimbase/tools/multipart`, so those types and procs are
-available after `import nimbase`.
+`coronet/db/sqlite`, `coronet/tools/hook`, `coronet/tools/router`,
+`coronet/tools/cron` and `coronet/tools/multipart`, so those types and procs are
+available after `import coronet`.
 
-Not re-exported by `import nimbase`; import them explicitly when needed:
+Not re-exported by `import coronet`; import them explicitly when needed:
 
-- `nimbase/core/expand` (`expandRecords`, `expandRecord`, `recordJson`, `MaxExpandDepth`)
-- `nimbase/core/tablesync` (`dryRunView`, `inferViewFields`, `createRecordTable`, ...)
-- `nimbase/tools/[bcrypt, dbindex, fexpr, html2text, inflector, mime, picker,
+- `coronet/core/expand` (`expandRecords`, `expandRecord`, `recordJson`, `MaxExpandDepth`)
+- `coronet/core/tablesync` (`dryRunView`, `inferViewFields`, `createRecordTable`, ...)
+- `coronet/tools/[bcrypt, dbindex, fexpr, html2text, inflector, mime, picker,
   randomregex, search, thumbs, zip, s3]`
-- individual API modules such as `nimbase/apis/files`, `nimbase/apis/llms` or
-  `nimbase/apis/records_crud` if you need their `bind*` procs directly
-  (`nimbase/apis/base` already registers all standard routes for you).
+- individual API modules such as `coronet/apis/files`, `coronet/apis/llms` or
+  `coronet/apis/records_crud` if you need their `bind*` procs directly
+  (`coronet/apis/base` already registers all standard routes for you).
 
-`import nimbase/dsl` is separate and additive; see [Typed collections (DSL)](dsl.md).
+`import coronet/dsl` is separate and additive; see [Typed collections (DSL)](dsl.md).
 
 ## Basic embedding flow
 
@@ -76,7 +76,7 @@ A complete program:
 
 ```nim
 import std/[json, strutils]
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-data"))
 
@@ -165,7 +165,7 @@ bootstrap, then runs the command. Positional command defaults to `serve`.
 | `--dev` | Sets `app.config.isDev = true` |
 | `--encryptionEnv=N` | Sets `app.config.encryptionEnv` |
 | `-h`, `--help` | Prints usage and quits with status 0 |
-| `-v`, `--version` | Prints `NimBase v0.1.0` (from `NimbaseVersion`) and quits with status 0 |
+| `-v`, `--version` | Prints `Coronet v0.1.0` (from `CoronetVersion`) and quits with status 0 |
 | unknown flag | Prints `Error: unknown flag --<name>` to stderr and quits with status 1 |
 
 Commands:
@@ -176,7 +176,7 @@ Commands:
 | `superuser upsert\|create\|update EMAIL PASS` | Bootstraps, creates/updates the auth record in `_superusers` via `newRecord`/`setPassword`/`saveRecord`; `create` fails if it exists, `update` fails if it does not |
 | `superuser delete EMAIL` | Bootstraps, deletes the matching `_superusers` record; fails if missing |
 | `migrate [up\|down [N]\|history]` | Bootstraps (which applies pending migrations), then runs `runMigrations` (`up`), `revertMigrations(app, N)` (`down`, default 1), or prints the `_migrations.file` rows ordered by `applied, file` (`history`) |
-| `version` | Prints `NimBase v0.1.0` |
+| `version` | Prints `Coronet v0.1.0` |
 | `help` | Prints usage |
 
 An unknown superuser action, including `otp`, exits with `unknown superuser action ...`
@@ -188,7 +188,7 @@ For tests or custom servers:
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-lifecycle", isDev: false))
 app.onBootstrap.bindFn(proc (e: BootstrapEvent) =
@@ -205,7 +205,7 @@ echo "storage path: ", app.dataPath("storage")
 app.terminate()
 ```
 
-- `testRequest` (`src/nimbase/apis/server.nim`) builds a `Request`, dispatches it
+- `testRequest` (`src/coronet/apis/server.nim`) builds a `Request`, dispatches it
   synchronously without sockets and returns the `Response`; stream responses are not
   executed. `newRequest` builds a standalone `Request` for the same purpose.
 - `dispatch(app, e)` routes a `RequestEvent` and converts exceptions to the PocketBase
@@ -220,15 +220,15 @@ app.terminate()
 ## Admin UI embedding
 
 The admin UI is embedded at compile time from `ui/dist`
-(`src/nimbase/apis/admin_ui.nim`). Compile with:
+(`src/coronet/apis/admin_ui.nim`). Compile with:
 
-- `-d:nimbaseUiDir=/absolute/path` to embed a different build directory, or
-- `-d:nimbaseNoUi` to skip embedding (the `/_/` page then shows a notice telling you
+- `-d:coronetUiDir=/absolute/path` to embed a different build directory, or
+- `-d:coronetNoUi` to skip embedding (the `/_/` page then shows a notice telling you
   to build the UI).
 
 ## Documentation embedding
 
-`/llm.txt`, `/llms.txt` and `/llms-full.txt` serve docs compiled from `docs/` (`src/nimbase/apis/llms.nim`), controlled by `settings.llms.enabled` (default true). `-d:nimbaseDocsDir=/abs/path` embeds another folder; `-d:nimbaseNoDocs` embeds nothing (short notice); rebuild after editing docs. See [Installation and building](../getting-started/installation.md#documentation-embedding).
+`/llm.txt`, `/llms.txt` and `/llms-full.txt` serve docs compiled from `docs/` (`src/coronet/apis/llms.nim`), controlled by `settings.llms.enabled` (default true). `-d:coronetDocsDir=/abs/path` embeds another folder; `-d:coronetNoDocs` embeds nothing (short notice); rebuild after editing docs. See [Installation and building](../getting-started/installation.md#documentation-embedding).
 
 ## Limits and divergences
 

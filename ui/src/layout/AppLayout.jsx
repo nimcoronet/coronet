@@ -56,7 +56,7 @@ export default function AppLayout() {
             className="navbar-brand d-flex align-items-center gap-2 fw-semibold mb-0 me-3"
           >
             <i className="bi bi-database-fill text-primary fs-5" aria-hidden="true" />
-            <span>NimBase</span>
+            <span>Coronet</span>
           </Link>
 
           <ul className="navbar-nav flex-row gap-1 me-auto align-items-center">

@@ -1,7 +1,7 @@
 # Routing and middlewares
-Source: `src/nimbase/tools/router.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/llms.nim`, `src/nimbase/core/request.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/helpers.nim`, `src/nimbase/core/types.nim`
+Source: `src/coronet/tools/router.nim`, `src/coronet/apis/server.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/llms.nim`, `src/coronet/core/request.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/core/types.nim`
 
-NimBase's HTTP layer is a synchronous request pipeline on top of one
+Coronet's HTTP layer is a synchronous request pipeline on top of one
 `std/asyncdispatch` event loop. `app.router` is a generic `Router[RequestEvent]`:
 groups and routes hold middlewares, and a request is matched to one route, then its
 flattened middleware chain plus action are run with the same `e.next()` continuation
@@ -81,7 +81,7 @@ type
   route's excluded list; innermost-group middleware if excluded by that group or
   the route; route middleware if excluded by the route. Empty ids cannot be
   excluded. The result is stable-sorted by ascending `priority`. See
-  `flattenMiddlewares` in `src/nimbase/tools/router.nim`.
+  `flattenMiddlewares` in `src/coronet/tools/router.nim`.
 
 ## Request dispatch and errors
 
@@ -116,7 +116,7 @@ Derived events add the fields listed in [Hooks reference](hooks.md).
 `headers`, `body`, `remoteIp`, `realIp` (initialized to `remoteIp`), `pathParams`,
 `host`, `scheme`.
 
-### Response writers (`nimbase/core/request`)
+### Response writers (`coronet/core/request`)
 
 | Proc | Behaviour |
 |---|---|
@@ -129,7 +129,7 @@ Derived events add the fields listed in [Hooks reference](hooks.md).
 | `redirect*(e, status: int, url: string)` | Sets status, `Location: url`, empty body, `written = true` |
 | `stream*(e, status: int, contentType: string, fn: StreamProc)` | Sets status, optional `Content-Type`, `response.stream = fn`, `written = true`. The server writes status + headers (adding `Connection: close` if absent), awaits `fn(sock)`, and closes the socket. `StreamProc = proc (sock: AsyncSocket): Future[void] {.closure, gcsafe.}` |
 
-The `?fields=` picker (`nimbase/tools/picker.nim`) supports comma-separated dot paths,
+The `?fields=` picker (`coronet/tools/picker.nim`) supports comma-separated dot paths,
 `*` wildcards, and `field:excerpt(max, withEllipsis?)` (strips HTML tags such as
 `script`, `style`, `svg`, `img`, `form`, truncates to `max` runes, appends `"..."` when
 truthy). `e.json()` catches picker errors and raises `badRequestError()` (default 400
@@ -251,7 +251,7 @@ priority-0 anonymous middleware.
 
 ```nim
 import std/[json, options, strutils]
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-routing"))
 
@@ -317,7 +317,7 @@ returns the response. Stream callbacks are set on `response.stream` but not awai
 
 ## See also
 
-- [Embedding NimBase](embedding.md)
+- [Embedding Coronet](embedding.md)
 - [App lifecycle](app-lifecycle.md)
 - [Hooks reference](hooks.md)
 - [Request pipeline (internals)](../internals/request-pipeline.md)

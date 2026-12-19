@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Differential end-to-end harness for NimBase vs the reference PocketBase.
+ * Differential end-to-end harness for Coronet vs the reference PocketBase.
  *
  * Usage:
- *   node tests/e2e/run.mjs          # reference (8191) vs NimBase (8192)
+ *   node tests/e2e/run.mjs          # reference (8191) vs Coronet (8192)
  *   node tests/e2e/run.mjs --self   # reference (8191) vs reference (8193)
  */
 
@@ -28,11 +28,11 @@ const SUPERUSER_PASSWORD = '1234567890';
 
 const REF_BIN = path.join(ROOT, 'tmp/pocketbase-ref');
 // E2E_SLOT=<name> isolates concurrent runs (own ports, data dirs, report);
-// E2E_NB_BIN overrides the NimBase binary under test.
+// E2E_NB_BIN overrides the Coronet binary under test.
 const SLOT = process.env.E2E_SLOT || '';
 const SLOT_SUFFIX = SLOT ? '_' + SLOT : '';
 const PORT_BASE = Number(process.env.E2E_PORT_BASE || 8191);
-const NB_BIN = process.env.E2E_NB_BIN ? path.resolve(process.env.E2E_NB_BIN) : path.join(ROOT, 'tmp/nimbase-dev');
+const NB_BIN = process.env.E2E_NB_BIN ? path.resolve(process.env.E2E_NB_BIN) : path.join(ROOT, 'tmp/coronet-dev');
 const REF_DIR = path.join(ROOT, 'tmp/e2e_ref' + SLOT_SUFFIX);
 const NB_DIR = path.join(ROOT, 'tmp/e2e_nb' + SLOT_SUFFIX);
 const REF2_DIR = path.join(ROOT, 'tmp/e2e_ref2' + SLOT_SUFFIX);
@@ -260,7 +260,7 @@ function makeNormalizer() {
     if (Array.isArray(value)) return value.map((item) => walk(item, key));
     if (value && typeof value === 'object') {
       const out = {};
-      // `llms` is a NimBase-only settings key (the /llm.txt switch); PocketBase
+      // `llms` is a Coronet-only settings key (the /llm.txt switch); PocketBase
       // has no counterpart, so it is left out of settings comparisons.
       const isSettings = 'smtp' in value && 'meta' in value && 'batch' in value;
       for (const k of Object.keys(value)) {
@@ -485,8 +485,8 @@ function prepareDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
-function runUpsert(bin, dir, isNimBase) {
-  const args = isNimBase
+function runUpsert(bin, dir, isCoronet) {
+  const args = isCoronet
     ? ['superuser', 'upsert', SUPERUSER_EMAIL, SUPERUSER_PASSWORD, `--dir=${dir}`]
     : ['superuser', 'upsert', SUPERUSER_EMAIL, SUPERUSER_PASSWORD, '--dir', dir];
   const res = spawnSync(bin, args, { cwd: ROOT, encoding: 'utf8' });
@@ -497,10 +497,10 @@ function runUpsert(bin, dir, isNimBase) {
   }
 }
 
-function startServer(label, bin, isNimBase, port, dir, migrationsDir) {
+function startServer(label, bin, isCoronet, port, dir, migrationsDir) {
   const logPath = path.join(ROOT, `tmp/e2e_${label}.log`);
   const logFd = fs.openSync(logPath, 'w');
-  const args = isNimBase
+  const args = isCoronet
     ? ['serve', `--http=127.0.0.1:${port}`, `--dir=${dir}`]
     : [
         'serve',
@@ -692,7 +692,7 @@ async function main() {
   const refServerSpec = {
     label: 'ref',
     bin: REF_BIN,
-    isNimBase: false,
+    isCoronet: false,
     port: PORT_BASE,
     dir: REF_DIR,
     migrationsDir: REF_MIGRATIONS_DIR,
@@ -701,7 +701,7 @@ async function main() {
     ? {
         label: 'ref2',
         bin: REF_BIN,
-        isNimBase: false,
+        isCoronet: false,
         port: PORT_BASE + 2,
         dir: REF2_DIR,
         migrationsDir: REF2_MIGRATIONS_DIR,
@@ -709,7 +709,7 @@ async function main() {
     : {
         label: 'nb',
         bin: NB_BIN,
-        isNimBase: true,
+        isCoronet: true,
         port: PORT_BASE + 1,
         dir: NB_DIR,
         migrationsDir: null,
@@ -722,16 +722,16 @@ async function main() {
   }
 
   if (!fs.existsSync(REF_BIN)) throw new Error(`Missing reference binary: ${REF_BIN}`);
-  if (!SELF && !fs.existsSync(NB_BIN)) throw new Error(`Missing NimBase binary: ${NB_BIN}`);
+  if (!SELF && !fs.existsSync(NB_BIN)) throw new Error(`Missing Coronet binary: ${NB_BIN}`);
 
-  runUpsert(refServerSpec.bin, refServerSpec.dir, refServerSpec.isNimBase);
-  runUpsert(secondSpec.bin, secondSpec.dir, secondSpec.isNimBase);
+  runUpsert(refServerSpec.bin, refServerSpec.dir, refServerSpec.isCoronet);
+  runUpsert(secondSpec.bin, secondSpec.dir, secondSpec.isCoronet);
 
   const servers = [
     startServer(
       refServerSpec.label,
       refServerSpec.bin,
-      refServerSpec.isNimBase,
+      refServerSpec.isCoronet,
       refServerSpec.port,
       refServerSpec.dir,
       refServerSpec.migrationsDir,
@@ -739,7 +739,7 @@ async function main() {
     startServer(
       secondSpec.label,
       secondSpec.bin,
-      secondSpec.isNimBase,
+      secondSpec.isCoronet,
       secondSpec.port,
       secondSpec.dir,
       secondSpec.migrationsDir,
@@ -772,8 +772,8 @@ async function main() {
   const reportLines = [];
 
   const serverNames = [servers[0].label, servers[1].label];
-  reportLines.push(`NimBase differential e2e report`);
-  reportLines.push(`mode: ${SELF ? 'self (ref vs ref)' : 'differential (ref vs nimbase)'}`);
+  reportLines.push(`Coronet differential e2e report`);
+  reportLines.push(`mode: ${SELF ? 'self (ref vs ref)' : 'differential (ref vs coronet)'}`);
   reportLines.push(
     `servers: ${servers[0].label}=${servers[0].url} (${REF_BIN}), ${servers[1].label}=${servers[1].url} (${secondSpec.bin})`,
   );

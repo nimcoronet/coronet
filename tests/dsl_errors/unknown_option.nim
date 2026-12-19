@@ -1,4 +1,4 @@
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 collection bad_unknown_option, base:
   title: text(nope = "x")

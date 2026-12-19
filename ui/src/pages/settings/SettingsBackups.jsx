@@ -167,7 +167,7 @@ export default function SettingsBackups() {
   return (
     <SettingsPage
       title="Backups"
-      description="Backup and restore your NimBase data."
+      description="Backup and restore your Coronet data."
       actions={
         <>
           <button

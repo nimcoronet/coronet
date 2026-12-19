@@ -1,6 +1,6 @@
 # Files
 
-Source: `src/nimbase/apis/files.nim`, `src/nimbase/core/tokens.nim`, `src/nimbase/core/types.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/tools/thumbs.nim`, `src/nimbase/tools/mime.nim`, `src/nimbase/apis/middlewares.nim`
+Source: `src/coronet/apis/files.nim`, `src/coronet/core/tokens.nim`, `src/coronet/core/types.nim`, `src/coronet/core/filesystem.nim`, `src/coronet/tools/thumbs.nim`, `src/coronet/tools/mime.nim`, `src/coronet/apis/middlewares.nim`
 
 The Files API issues short-lived file access tokens and serves files stored in
 record file fields. Files live under the local storage directory
@@ -15,7 +15,7 @@ Global route behaviour that applies to this page:
   `Authorization` header is rejected by the global `rejectUnknownToken`
   middleware with `401` `{"data":{},"message":"Missing or invalid authentication.","status":401}`.
 - The global 32 MiB body limit, rate limiter (when enabled) and security
-  headers apply. NimBase does **not** implement PocketBase's
+  headers apply. Coronet does **not** implement PocketBase's
   `collectionPathRateLimit` tag for files; only the global rate-limit rules
   apply.
 - A `POST` sent with neither `Content-Length` nor a body (for example a bare
@@ -147,7 +147,7 @@ For a public file field, `?token=` and `viewRule` are ignored.
      `{"error":…,"original":…,"thumb":…}`) and serves the original file with
      `200` and the original filename.
    - For non-image content types no generation is attempted; the original is
-     served with `200`. NimBase has no `ThumbError` field on the download
+     served with `200`. Coronet has no `ThumbError` field on the download
      event.
 8. Trigger `onFileDownloadRequest` (see Hooks).
 9. Default handler removes the `X-Frame-Options` header from the response and:
@@ -304,4 +304,4 @@ const protectedUrl = pb.files.getURL(protectedRecord, protectedRecord.doc, {
 - [API rules](../concepts/api-rules.md)
 - [File storage / S3](../concepts/s3-storage.md)
 - [Hooks reference](../library/hooks.md)
-- [NimBase wiki](../Home.md)
+- [Coronet wiki](../Home.md)

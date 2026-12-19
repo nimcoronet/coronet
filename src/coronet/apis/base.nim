@@ -127,14 +127,14 @@ proc serve*(app: App, cfg = defaultServeConfig()) =
           stdout.flushFile()
           discard execv(exe.cstring, argv)
           deallocCStringArray(argv)
-          stderr.writeLine("[nimbase] restart failed: ", osErrorMsg(osLastError()))
+          stderr.writeLine("[coronet] restart failed: ", osErrorMsg(osLastError()))
         quit(1)
       asyncCheck reexec())
   let ev = ServeEvent(app: app, router: app.router, address: cfg.httpAddr)
   app.onServe.trigger(ev, proc (e: ServeEvent) =
     let base = "http://" & (if cfg.httpAddr.startsWith(":"): "127.0.0.1" & cfg.httpAddr else: cfg.httpAddr)
     if showStartBanner(app, cfg):
-      echo "NimBase server started at ", base
+      echo "Coronet server started at ", base
       echo "├─ REST API:  ", base, "/api/"
       echo "└─ Dashboard: ", base, "/_/"
     if not app.hasSuperuser():

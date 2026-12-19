@@ -1,4 +1,4 @@
-## Serves the NimBase documentation as one Markdown document for LLMs at
+## Serves the Coronet documentation as one Markdown document for LLMs at
 ## `/llm.txt` (also `/llms.txt` and `/llms-full.txt`, the names used by the
 ## llms.txt convention).
 ##
@@ -15,15 +15,19 @@
 ## (Settings > Application > "LLM documentation" in the admin UI; on by
 ## default); it then answers 404 like any unknown path.
 ##
-## Rebuild after changing the docs. `-d:nimbaseDocsDir=/abs/path` embeds
-## another docs folder; `-d:nimbaseNoDocs` embeds nothing (the route then
-## answers with a short note).
+## Rebuild after changing the docs. `-d:coronetDocsDir=/abs/path` embeds
+## another docs folder; `-d:coronetNoDocs` embeds nothing (the route then
+## answers with a short note). The old `-d:nimbaseDocsDir` / `-d:nimbaseNoDocs`
+## names are still accepted (deprecated).
 
 import std/[os, strutils, json, tables, algorithm]
 import ../core/[types, request]
 
-const nimbaseDocsDir {.strdefine.} =
-  currentSourcePath().parentDir / ".." / ".." / ".." / "docs"
+const
+  nimbaseDocsDir {.strdefine.} = ""   ## deprecated alias of coronetDocsDir
+  coronetDocsDir {.strdefine.} =
+    if nimbaseDocsDir.len > 0: nimbaseDocsDir
+    else: currentSourcePath().parentDir / ".." / ".." / ".." / "docs"
 
 const SpecFiles = ["ARCHITECTURE.md", "CORE-SPEC.md", "API-SPEC.md", "UI-SPEC.md",
                    "S3-SPEC.md", "DSL-SPEC.md", "DECISIONS.md"]
@@ -136,7 +140,7 @@ proc parseHome(text: string): seq[(string, seq[DocPage])] =
 proc collectDocs(dir: string): seq[(string, string)] {.compileTime.} =
   ## The raw Markdown files, embedded at compile time (cheap: no processing
   ## in the compile-time VM, so the docs can grow without hitting its limits).
-  when defined(nimbaseNoDocs):
+  when defined(coronetNoDocs) or defined(nimbaseNoDocs):
     discard
   else:
     if not dirExists(dir): return
@@ -148,7 +152,7 @@ proc collectDocs(dir: string): seq[(string, string)] {.compileTime.} =
     for f in SpecFiles:
       if fileExists(dir / f): result.add (f, staticRead(dir / f))
 
-const embeddedDocs = collectDocs(nimbaseDocsDir)
+const embeddedDocs = collectDocs(coronetDocsDir)
 
 proc buildLlmText(docs: openArray[(string, string)]): string =
   ## Builds the nested document from the embedded files (runs once, at runtime).
@@ -195,11 +199,11 @@ proc buildLlmText(docs: openArray[(string, string)]): string =
         if p.title.len == 0: p.title = pageTitle(text, p.path)
       texts.add t
 
-    result = "# NimBase\n\n"
-    result.add "> NimBase is a single-binary backend in Nim, compatible with PocketBase's REST and " &
+    result = "# Coronet\n\n"
+    result.add "> Coronet is a single-binary backend in Nim, compatible with PocketBase's REST and " &
       "realtime API (the official PocketBase JS SDK works against it), that runs as a standalone " &
       "server or embedded as a Nim library. This document is its complete documentation, served " &
-      "by every NimBase server at /llm.txt and built from the repository's docs/ folder when the " &
+      "by every Coronet server at /llm.txt and built from the repository's docs/ folder when the " &
       "binary was compiled.\n\n"
     result.add "Structure: `## section` > `### page` > the page's own headings. Each page " &
       "starts with a `Path:` line naming its file; links between pages use those paths.\n\n"
@@ -217,8 +221,8 @@ proc buildLlmText(docs: openArray[(string, string)]): string =
 var llmTextCache: string      # built on first use (single-threaded server)
 var llmTextBuilt = false
 
-const missingDocs = "# NimBase\n\nThe documentation was not embedded in this build " &
-  "(compiled with -d:nimbaseNoDocs or without the docs/ folder). See the NimBase repository's " &
+const missingDocs = "# Coronet\n\nThe documentation was not embedded in this build " &
+  "(compiled with -d:coronetNoDocs or without the docs/ folder). See the Coronet repository's " &
   "docs/ folder.\n"
 
 proc llmDocument*(): string =

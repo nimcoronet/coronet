@@ -1,9 +1,9 @@
 # Fields (all 14 types)
-Source: `src/nimbase/core/fields.nim`, `src/nimbase/core/types.nim`, `src/nimbase/core/records.nim`
+Source: `src/coronet/core/fields.nim`, `src/coronet/core/types.nim`, `src/coronet/core/records.nim`
 
 Fields describe the schema of a collection: their options are validated when a collection is saved, their values are normalized into `Record.data` as canonical JSON, each type supplies its SQLite column definition and validation rules, and some types participate in record setters and request-block modifiers.
 
-NimBase registers 14 field types: `text`, `number`, `bool`, `email`, `url`, `editor`, `date`, `autodate`, `select`, `json`, `file`, `relation`, `password`, `geoPoint`.
+Coronet registers 14 field types: `text`, `number`, `bool`, `email`, `url`, `editor`, `date`, `autodate`, `select`, `json`, `file`, `relation`, `password`, `geoPoint`.
 
 ## Common field structure
 
@@ -211,7 +211,7 @@ SQL column: `TEXT DEFAULT '' NOT NULL`.
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `maxSize` | int | `0` | Maximum content size in bytes; `0` means `5242880` (5 MiB). |
-| `convertURLs` | bool | `false` | Stored and serialized only; NimBase performs no URL conversion. |
+| `convertURLs` | bool | `false` | Stored and serialized only; Coronet performs no URL conversion. |
 | `required` | bool | `false` | Rejects empty strings. |
 
 **Stored/JSON value:** JSON string (HTML content), via `jsonToString`.

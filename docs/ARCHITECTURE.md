@@ -1,17 +1,17 @@
-# NimBase architecture
+# Coronet architecture
 
-NimBase is a re-implementation of [PocketBase](https://pocketbase.io) in Nim 2.x.
+Coronet is a re-implementation of [PocketBase](https://pocketbase.io) in Nim 2.x.
 
 **Goals**
 
 1. **REST/realtime API compatibility with PocketBase** (v0.23+ API) so the official
-   `pocketbase` JS/Dart SDKs work unchanged against a NimBase server. The PocketBase
+   `pocketbase` JS/Dart SDKs work unchanged against a Coronet server. The PocketBase
    behaviour reference lives in `docs/pocketbase-ref/*.md` (derived from the Go source in
    `tmp/pocketbase`, which is not committed).
 2. **Single self-contained binary**: SQLite is vendored and compiled in
    (`vendor/sqlite`), the admin UI (`ui/`, Vite + React + Bootstrap 5) is embedded at
    compile time and served at `/_/`.
-3. **Usable as a library**: `import nimbase` gives an `App` with hooks, custom routes,
+3. **Usable as a library**: `import coronet` gives an `App` with hooks, custom routes,
    collection/record APIs and a `start()` proc, like `pocketbase.New()` in Go.
 4. Data in a data directory (default `./data`, never committed): `data.db`,
    `auxiliary.db` (logs), `storage/` (uploaded files), `backups/`.
@@ -37,8 +37,8 @@ NimBase is a re-implementation of [PocketBase](https://pocketbase.io) in Nim 2.x
 ## Source layout
 
 ```
-src/nimbase.nim                 public library module: re-exports the API
-src/nimbase/
+src/coronet.nim                 public library module: re-exports the API
+src/coronet/
   db/sqlite3_ffi.nim            raw SQLite C bindings + amalgamation compile (DONE)
   db/sqlite.nim                 DbConn, DbValue, Row, exec/query, named params, tx (savepoints), stmt cache
   tools/security.nim            random, sha256, hmac, base64url, AES-256-GCM, JWT HS256
@@ -59,7 +59,7 @@ src/nimbase/
   core/...                      models, persistence, validation, table sync, migrations, settings
   apis/...                      HTTP route handlers, one file per area, + server.nim
   cli.nim                       command line (serve, superuser, migrate)
-src/nimbase_main.nim -> bin nimbase (thin: `let app = newApp(); app.runCli()`)
+src/coronet_main.nim -> bin coronet (thin: `let app = newApp(); app.runCli()`)
 ui/                             Vite + React + Bootstrap 5 admin UI, uses the `pocketbase` npm SDK
 tests/                          std/unittest tests: tests/test_<module>.nim; tests/run_all.sh runs them all
 tests/e2e/                      node scripts using the official pocketbase JS SDK against a live server
@@ -71,7 +71,7 @@ vendor/sqlite/                  sqlite3.c / sqlite3.h amalgamation (3.55.0)
 * Nim 2.4, `--mm:orc`, 2-space indent, exported symbols with `*`, `std/` prefix on imports.
 * Compile/test from the repo root: `nim c -r --hints:off tests/test_<x>.nim`
   (`tests/config.nims` sets the path to `src/` and the output dir `tmp/testbin/`).
-* No new nimble dependencies except those listed in `nimbase.nimble`
+* No new nimble dependencies except those listed in `coronet.nimble`
   (`nimcrypto`, `regex`). The stdlib `std/re` is NOT allowed (needs libpcre).
 * Every module has a `tests/test_<module>.nim` exercising the public API.
 * Errors: raise `ValueError`/`DbError`/`ApiError` (never return error codes silently).

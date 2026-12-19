@@ -1,6 +1,6 @@
 import std/[unittest, os, json, options, strutils, osproc]
-import nimbase, nimbase/dsl
-import nimbase/apis/[server, middlewares, records_crud, records_auth]
+import coronet, coronet/dsl
+import coronet/apis/[server, middlewares, records_crud, records_auth]
 
 # ---------------------------------------------------------------------------
 # Collections used by the hook tests

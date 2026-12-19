@@ -1,7 +1,7 @@
 import std/[unittest, os, json, strutils]
-import nimbase/core/[types, app, collections, collections_db, records, tokens,
+import coronet/core/[types, app, collections, collections_db, records, tokens,
                     filesystem]
-import nimbase/apis/[server, settings as settingsApi]
+import coronet/apis/[server, settings as settingsApi]
 import fakes3
 
 proc authMiddleware(app: App): proc (e: RequestEvent) {.closure.} =

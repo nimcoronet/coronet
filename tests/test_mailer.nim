@@ -1,6 +1,6 @@
 import std/[base64, net, os, sequtils, strutils, times, typedthreads, unittest]
 
-import nimbase/tools/[html2text, mailer]
+import coronet/tools/[html2text, mailer]
 
 # ---------------------------------------------------------------------------
 # parsing helpers for MIME structure assertions
@@ -191,7 +191,7 @@ proc fakeSmtpServer(mode: int) {.thread.} =
     var address = ""
     server.acceptAddr(client, address)
     if mode != smSilent:
-      client.send("220 fake.local ESMTP NimBase-test\r\n")
+      client.send("220 fake.local ESMTP Coronet-test\r\n")
     var stall = false # smStallAfterEhlo turns this on after its EHLO reply
     while true:
       let (line, alive) = srvRecv(client)
@@ -312,7 +312,7 @@ proc fixedTestMessage(): Message =
   ## Message with a fixed Date/Message-ID so generated output is byte-stable
   ## (boundaries are still random; use `normBoundaries` to compare).
   Message(
-    fromAddr: MailAddress(name: "NimBase", address: "noreply@nimbase.test"),
+    fromAddr: MailAddress(name: "Coronet", address: "noreply@coronet.test"),
     to: @[MailAddress(name: "To One", address: "to1@example.com"),
           MailAddress(address: "to2@example.com")],
     cc: @[MailAddress(address: "cc@example.com")],
@@ -322,7 +322,7 @@ proc fixedTestMessage(): Message =
     # a line starting with "." exercises the SMTP dot-stuffing
     text: ".first line starts with a dot\r\nsecond line",
     headers: @{"Date": "Thu, 18 Dec 2026 10:20:30 +0000",
-               "Message-ID": "<fixed-id@nimbase.test>"},
+               "Message-ID": "<fixed-id@coronet.test>"},
   )
 
 proc plainConfig(): SmtpConfig =
@@ -470,9 +470,9 @@ suite "mailer buildMime":
 
   test "custom headers are appended":
     let m = Message(fromAddr: MailAddress(address: "a@b.c"), subject: "s",
-                    text: "x", headers: @{"X-Mailer": "nimbase", "Reply-To": "r@b.c"})
+                    text: "x", headers: @{"X-Mailer": "coronet", "Reply-To": "r@b.c"})
     let mime = buildMime(m)
-    check headerValue(mime, "X-Mailer") == "nimbase"
+    check headerValue(mime, "X-Mailer") == "coronet"
     check headerValue(mime, "Reply-To") == "r@b.c"
 
   test "invalid custom header names raise ValueError":
@@ -565,9 +565,9 @@ suite "mailer buildMime":
 suite "mailer sendmail":
   test "pipes the message to sendmail -t -i":
     let m = fixedTestMessage()
-    let suffix = "nimbase_test_sendmail_" & $getCurrentProcessId() & ".txt"
+    let suffix = "coronet_test_sendmail_" & $getCurrentProcessId() & ".txt"
     let outFile = getTempDir() / suffix
-    let script = getTempDir() / ("nimbase_test_sendmail_" &
+    let script = getTempDir() / ("coronet_test_sendmail_" &
       $getCurrentProcessId() & ".sh")
     defer:
       if fileExists(script): removeFile(script)
@@ -586,7 +586,7 @@ suite "mailer sendmail":
 
   test "missing sendmail executable raises IOError":
     expect IOError:
-      sendmail(fixedTestMessage(), "/nonexistent/nimbase-sendmail-path")
+      sendmail(fixedTestMessage(), "/nonexistent/coronet-sendmail-path")
 
 # ===========================================================================
 # sendSmtp end-to-end against the fake server
@@ -612,7 +612,7 @@ suite "mailer sendSmtp":
     let mailIdx = idxStartingWith(cmds, "MAIL FROM:")
     let dataIdx = idxStartingWith(cmds, "DATA", exact = true)
     check mailIdx > authIdx and dataIdx > mailIdx
-    check cmds[mailIdx] == "MAIL FROM:<noreply@nimbase.test>"
+    check cmds[mailIdx] == "MAIL FROM:<noreply@coronet.test>"
     let rcpts = cmds.filterIt(it.startsWith("RCPT TO:"))
     check rcpts == @["RCPT TO:<to1@example.com>", "RCPT TO:<to2@example.com>",
                     "RCPT TO:<cc@example.com>", "RCPT TO:<bcc@example.com>"]
@@ -643,11 +643,11 @@ suite "mailer sendSmtp":
   test "AUTH LOGIN flow with custom EHLO name":
     var cfg = plainConfig()
     cfg.authMethod = "LOGIN"
-    cfg.localName = "ehlo.nimbase.test"
+    cfg.localName = "ehlo.coronet.test"
     let m = fixedTestMessage()
     let (cmds, data, errMsg) = runScenario(smNormal, cfg, m)
     check errMsg == ""
-    check cmds[0] == "EHLO ehlo.nimbase.test"
+    check cmds[0] == "EHLO ehlo.coronet.test"
     let loginIdx = idxStartingWith(cmds, "AUTH LOGIN", exact = true)
     check loginIdx > 0
     check decode(cmds[loginIdx + 1]) == "testuser"

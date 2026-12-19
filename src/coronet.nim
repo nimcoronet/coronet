@@ -1,7 +1,7 @@
-## NimBase — a PocketBase compatible backend usable as a Nim library.
+## Coronet — a PocketBase compatible backend usable as a Nim library.
 ##
 ## .. code-block:: nim
-##   import nimbase
+##   import coronet
 ##
 ##   let app = newApp(AppConfig(dataDir: "data"))
 ##
@@ -16,11 +16,11 @@
 ##
 ##   app.runCli()   # or: app.serve(defaultServeConfig())
 
-import nimbase/core/[types, app, fields, collections, collections_db, records, resolver,
+import coronet/core/[types, app, fields, collections, collections_db, records, resolver,
                      tokens, settings, logs, migrations, request, mails, filesystem]
-import nimbase/apis/[base, server, middlewares, helpers]
-import nimbase/cli
-import nimbase/tools/[security, datetime, cron, hook, router, mailer]
+import coronet/apis/[base, server, middlewares, helpers]
+import coronet/cli
+import coronet/tools/[security, datetime, cron, hook, router, mailer]
 
 export types, app, fields, collections, collections_db, records, resolver, tokens,
        settings, logs, migrations, request, mails, filesystem

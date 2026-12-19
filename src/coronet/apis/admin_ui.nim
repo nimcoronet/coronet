@@ -1,15 +1,20 @@
 ## Serves the admin UI (ui/dist) at /_/. The files are embedded into the binary at
-## compile time (rebuild after `npm run build`). Define `-d:nimbaseUiDir=/abs/path`
-## to embed another build, or `-d:nimbaseNoUi` to skip embedding.
+## compile time (rebuild after `npm run build`). Define `-d:coronetUiDir=/abs/path`
+## to embed another build, or `-d:coronetNoUi` to skip embedding. The old
+## `-d:nimbaseUiDir` / `-d:nimbaseNoUi` names are still accepted (deprecated).
 
 import std/[os, strutils, tables, json]
 import ../core/[types, request]
 import ../tools/mime
 
-const nimbaseUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
+const
+  nimbaseUiDir {.strdefine.} = ""   ## deprecated alias of coronetUiDir
+  coronetUiDir {.strdefine.} =
+    if nimbaseUiDir.len > 0: nimbaseUiDir
+    else: currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
 
 proc collectUiFiles(dir: string): seq[(string, string)] {.compileTime.} =
-  when defined(nimbaseNoUi):
+  when defined(coronetNoUi) or defined(nimbaseNoUi):
     discard
   else:
     if not dirExists(dir): return
@@ -17,16 +22,16 @@ proc collectUiFiles(dir: string): seq[(string, string)] {.compileTime.} =
       let rel = path.replace('\\', '/')
       result.add((rel, staticRead(dir / path)))
 
-const embeddedUiFiles = collectUiFiles(nimbaseUiDir)
+const embeddedUiFiles = collectUiFiles(coronetUiDir)
 
 proc uiFilesTable(): Table[string, string] =
   for (k, v) in embeddedUiFiles: result[k] = v
 
 let uiFiles = uiFilesTable()
 
-const missingUiPage = """<!DOCTYPE html><html><head><title>NimBase</title></head>
+const missingUiPage = """<!DOCTYPE html><html><head><title>Coronet</title></head>
 <body style="font-family:sans-serif;padding:2rem">
-<h1>NimBase</h1><p>The admin UI was not embedded in this build.
+<h1>Coronet</h1><p>The admin UI was not embedded in this build.
 Run <code>cd ui &amp;&amp; npm install &amp;&amp; npm run build</code> and recompile.</p></body></html>"""
 
 proc hasEmbeddedUi*(): bool = uiFiles.len > 0

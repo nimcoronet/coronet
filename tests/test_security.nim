@@ -1,5 +1,5 @@
 import std/[json, strutils, times, unittest]
-import nimbase/tools/security as sec
+import coronet/tools/security as sec
 
 suite "security: random":
   test "randomString uses crypto alphabet and requested length":

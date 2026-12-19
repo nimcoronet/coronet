@@ -1,6 +1,6 @@
 ## Minimal ZIP archive writer/reader.
 ##
-## NimBase needs zip support only for its backups (create + extract). The
+## Coronet needs zip support only for its backups (create + extract). The
 ## stdlib has no zip module and adding a dependency is not allowed, so this
 ## implements the zip format directly:
 ##

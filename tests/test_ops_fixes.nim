@@ -1,9 +1,9 @@
 import std/[unittest, os, json, strutils, options, tables, times, asyncdispatch]
-import nimbase/core/[types, app, collections, collections_db, records, tokens,
+import coronet/core/[types, app, collections, collections_db, records, tokens,
                     logs, request, fields, filesystem, settings]
-import nimbase/db/sqlite
-import nimbase/tools/[zip, cron]
-import nimbase/apis/[server, middlewares, logs as logsApi, files as filesApi]
+import coronet/db/sqlite
+import coronet/tools/[zip, cron]
+import coronet/apis/[server, middlewares, logs as logsApi, files as filesApi]
 
 proc authMiddleware(app: App): proc (e: RequestEvent) {.closure.} =
   result = proc (e: RequestEvent) =

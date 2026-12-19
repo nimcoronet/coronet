@@ -1,6 +1,6 @@
 import std/[unittest, strutils]
-import nimbase/db/sqlite
-import nimbase/db/query
+import coronet/db/sqlite
+import coronet/db/query
 
 suite "query builder":
   test "newSelect and basic build":

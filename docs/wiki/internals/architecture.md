@@ -1,8 +1,8 @@
 # Architecture
 
-Source: `src/nimbase_main.nim`, `src/nimbase.nim`, `src/nimbase/core/app.nim`, `src/nimbase/core/types.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/apis/admin_ui.nim`, `src/nimbase/apis/llms.nim`, `src/nimbase/cli.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/core/logs.nim`, `src/nimbase/core/migrations.nim`, `src/nimbase/db/sqlite3_ffi.nim`
+Source: `src/coronet_main.nim`, `src/coronet.nim`, `src/coronet/core/app.nim`, `src/coronet/core/types.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/server.nim`, `src/coronet/apis/admin_ui.nim`, `src/coronet/apis/llms.nim`, `src/coronet/cli.nim`, `src/coronet/core/mails.nim`, `src/coronet/core/logs.nim`, `src/coronet/core/migrations.nim`, `src/coronet/db/sqlite3_ffi.nim`
 
-NimBase is a PocketBase-compatible backend written in Nim 2.4. It targets the PocketBase v0.23+ REST/realtime API (reference source snapshot v0.43.1) so the official `pocketbase` JS SDK works unchanged. It compiles to a single self-contained binary (vendored SQLite 3.55.0, embedded admin UI) and can also be imported as a Nim library.
+Coronet is a PocketBase-compatible backend written in Nim 2.4. It targets the PocketBase v0.23+ REST/realtime API (reference source snapshot v0.43.1) so the official `pocketbase` JS SDK works unchanged. It compiles to a single self-contained binary (vendored SQLite 3.55.0, embedded admin UI) and can also be imported as a Nim library.
 
 ## Runtime model
 
@@ -19,9 +19,9 @@ NimBase is a PocketBase-compatible backend written in Nim 2.4. It targets the Po
 ## Source layout
 
 ```
-src/nimbase_main.nim            thin binary entry: newApp() + runCli()
-src/nimbase.nim                 public library module (re-exports core, apis, cli, tools)
-src/nimbase/
+src/coronet_main.nim            thin binary entry: newApp() + runCli()
+src/coronet.nim                 public library module (re-exports core, apis, cli, tools)
+src/coronet/
   db/
     sqlite3_ffi.nim             raw SQLite C bindings, compile flags for vendored sqlite3.c
     sqlite.nim                  DbConn, DbValue, Row, exec/query, named/positional params,
@@ -76,9 +76,9 @@ vendor/sqlite/, vendor/stb/     vendored SQLite amalgamation and stb libraries
 docs/                           specs, PocketBase notes, wiki
 ```
 
-Package dependencies are limited to the Nim compiler (`>= 2.2.0`), `nimcrypto` and `regex` (`nimbase.nimble`). Internal modules are imported by category path (for example `import nimbase/core/[app, records]` or `import nimbase/apis/server`).
+Package dependencies are limited to the Nim compiler (`>= 2.2.0`), `nimcrypto` and `regex` (`coronet.nimble`). Internal modules are imported by category path (for example `import coronet/core/[app, records]` or `import coronet/apis/server`).
 
-The public `nimbase` module exports `core/[types, app, fields, collections, collections_db, records, resolver, tokens, settings, logs, migrations, request, mails, filesystem]`, `apis/[base, server, middlewares, helpers]`, `cli`, and `tools/[security, datetime, cron, hook, router, mailer]`. The optional typed-collections DSL lives in `nimbase/dsl` and must be imported explicitly.
+The public `coronet` module exports `core/[types, app, fields, collections, collections_db, records, resolver, tokens, settings, logs, migrations, request, mails, filesystem]`, `apis/[base, server, middlewares, helpers]`, `cli`, and `tools/[security, datetime, cron, hook, router, mailer]`. The optional typed-collections DSL lives in `coronet/dsl` and must be imported explicitly.
 
 ## App lifecycle
 
@@ -86,7 +86,7 @@ The public `nimbase` module exports `core/[types, app, fields, collections, coll
 
 - Validates/falls back an empty `dataDir` to `"data"`; normalizes `queryTimeoutMs <= 0` to `DefaultQueryTimeoutMs = 30000` ms.
 - Creates `Router[RequestEvent]`, `Cron`, and `defaultSettings()` in memory, and initializes every hook empty (see [Hook system](hook-system.md)).
-- Binds two priority-`1_000_000` `onSettingsReload` handlers (each calls `e.next()` first): `FilesystemRefreshHookId` rebuilds `app.filesystem` via `newFilesystem(app)` when `app.db` is open; `__nimbaseAutoBackupCron__` calls `loadAutoBackupJob(app)` to register/replace/remove `__pbAutoBackup__` from `settings.backups.cron`.
+- Binds two priority-`1_000_000` `onSettingsReload` handlers (each calls `e.next()` first): `FilesystemRefreshHookId` rebuilds `app.filesystem` via `newFilesystem(app)` when `app.db` is open; `__coronetAutoBackupCron__` calls `loadAutoBackupJob(app)` to register/replace/remove `__pbAutoBackup__` from `settings.backups.cron`.
 
 `bootstrap()` is idempotent (`bootstrapped` flag). It triggers `onBootstrap` with a final callback that performs, in order:
 
@@ -119,7 +119,7 @@ Because `onBootstrap` handlers wrap the final callback, a handler that does not 
 
 1. Calls `app.bootstrap()`.
 2. Calls `registerApiRoutes(app, cfg)`. This marks `app.store["__routesRegistered"] = true` so it is idempotent per app; binds the installer cleanup hook (deletes the temporary installer superuser after any other `_superusers` record is created); binds global middlewares and all `/api` groups plus `/_/` and the static `/{path...}` route.
-3. Binds an `onTerminate` handler that, when `e.isRestart` is true, schedules an async 500 ms delay (to let an in-flight response finish) and on POSIX calls `execv(getAppFilename(), original argv)`; if `execv` fails it writes `[nimbase] restart failed: ...` and exits 1. Non-POSIX exits 1. This implements the re-exec after backup restore.
+3. Binds an `onTerminate` handler that, when `e.isRestart` is true, schedules an async 500 ms delay (to let an in-flight response finish) and on POSIX calls `execv(getAppFilename(), original argv)`; if `execv` fails it writes `[coronet] restart failed: ...` and exits 1. Non-POSIX exits 1. This implements the re-exec after backup restore.
 4. Triggers `onServe` with a `ServeEvent(app, router, address)`. The default final callback:
    - Prints the startup banner unless `cfg.showStartBanner` is false or `app.config.hideStartBanner` is true: server base URL, REST API URL, Dashboard URL.
    - If `not app.hasSuperuser()`, creates/reuses the temporary installer superuser (`email = "__pbinstaller@example.com"`, random 30-character password), creates a 30-minute static auth token (`newStaticAuthToken`), and prints `http://<base>/_/#/pbinstall/<token>`.
@@ -161,11 +161,11 @@ Unknown flags fail with `Error: unknown flag --<name>` and exit 1. The first pos
 - `serve` — runs `serve(app, cfg)`.
 - `superuser upsert|create|update EMAIL PASSWORD` — bootstraps, finds the superuser by email (case-insensitive), creates or updates it, sets the password and calls `saveRecord`; `create` fails if the email exists, `update` fails if it does not; validation errors exit 1 with `failed to save superuser: <errors>`.
 - `superuser delete EMAIL` — deletes an existing superuser via `deleteRecord`.
-- `migrate [up|down [N]|history]` — bootstraps (which applies pending migrations automatically); `up` runs and prints applied migrations, `down` reverts `N` (default 1) migrations that have a down proc, `history` prints `_migrations.file` ordered by `applied, file`. There is a usage line `nimbase superuser otp EMAIL` in the header comment, but `superuserCmd` does not implement an `otp` action.
-- `version` — prints `NimBase v0.1.0`.
+- `migrate [up|down [N]|history]` — bootstraps (which applies pending migrations automatically); `up` runs and prints applied migrations, `down` reverts `N` (default 1) migrations that have a down proc, `history` prints `_migrations.file` ordered by `applied, file`. There is a usage line `coronet superuser otp EMAIL` in the header comment, but `superuserCmd` does not implement an `otp` action.
+- `version` — prints `Coronet v0.1.0`.
 - `help` — prints usage.
 
-`NimbaseVersion = "0.1.0"` matches `nimbase.nimble`.
+`CoronetVersion = "0.1.0"` matches `coronet.nimble`.
 
 ## HTTP server and embedded admin UI
 
@@ -182,11 +182,11 @@ Unknown flags fail with `Error: unknown flag --<name>` and exit 1. The first pos
 
 ## Library usage and static conventions
 
-A library program imports `nimbase`, constructs an `App` with `newApp(AppConfig(...))`, registers custom routes/hooks/crons, and calls `runCli()` or `serve()`. A compilable example is in `examples/custom/main.nim`:
+A library program imports `coronet`, constructs an `App` with `newApp(AppConfig(...))`, registers custom routes/hooks/crons, and calls `runCli()` or `serve()`. A compilable example is in `examples/custom/main.nim`:
 
 ```nim
 import std/[json, strutils]
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 collection posts, base:
   title:     text(required = true, max = 200)
@@ -223,6 +223,6 @@ Conventions used throughout the codebase: Nim 2.4 with `--mm:orc`, 2-space inden
 - [Testing](testing.md)
 - [Compatibility with PocketBase](compatibility.md)
 - [App lifecycle](../library/app-lifecycle.md)
-- [Embedding NimBase](../library/embedding.md)
+- [Embedding Coronet](../library/embedding.md)
 - [Command line](../getting-started/cli.md)
 - [Configuration and the data directory](../getting-started/configuration.md)

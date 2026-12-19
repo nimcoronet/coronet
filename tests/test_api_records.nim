@@ -1,7 +1,7 @@
 import std/[unittest, os, json, strutils, options]
-import nimbase/core/[types, app, collections, collections_db, records,
+import coronet/core/[types, app, collections, collections_db, records,
                     request, tokens, fields]
-import nimbase/apis/[server, middlewares, records_crud]
+import coronet/apis/[server, middlewares, records_crud]
 
 proc newTestApp(): App =
   let dir = "tmp/test_api_records"
@@ -712,7 +712,7 @@ suite "records CRUD API":
       dbValue(carol.id)).getInt == 0
 
   test "multipart uploads and file modifiers":
-    let boundary = "----nimbaseTestBoundary"
+    let boundary = "----coronetTestBoundary"
     let mpct = "multipart/form-data; boundary=" & boundary
     var body = multipartBody(boundary,
       @[("title", "My Album")],
@@ -739,7 +739,7 @@ suite "records CRUD API":
     check photos1.startsWith("one_")
 
     # separate photos create then prepend
-    let boundary2 = "----nimbaseTestBoundary2"
+    let boundary2 = "----coronetTestBoundary2"
     let mpct2 = "multipart/form-data; boundary=" & boundary2
     body = multipartBody(boundary2, @[("title", "Second")],
       @[("photos", "second.jpg", "image/jpeg", "JPGDATA")])
@@ -750,7 +750,7 @@ suite "records CRUD API":
     let firstPhoto = bodyJson(res)["photos"][0].getStr
     check firstPhoto.startsWith("second_")
     # replace via JSON text name preserves existing
-    let boundary3 = "----nimbaseTestBoundary3"
+    let boundary3 = "----coronetTestBoundary3"
     let mpct3 = "multipart/form-data; boundary=" & boundary3
     body = multipartBody(boundary3,
       @[("title", "Second"), ("photos", firstPhoto)],
@@ -769,7 +769,7 @@ suite "records CRUD API":
     posts = app.findCollection("posts")
     posts.createRule = some("@request.body.testPayload = 123")
     saveCollection(app, posts)
-    let boundary4 = "----nimbaseTestBoundary4"
+    let boundary4 = "----coronetTestBoundary4"
     body = multipartBody(boundary4,
       @[("@jsonPayload", """{"title":"MpRule","testPayload":123}""")], @[])
     res = request(app, "POST", "/api/collections/posts/records", "", body,

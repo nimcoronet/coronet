@@ -1,7 +1,7 @@
 import std/[unittest, json, os]
-import nimbase/core/[types, app, records, collections_db]
-import nimbase/db/sqlite
-import nimbase/tools/[cron, datetime]
+import coronet/core/[types, app, records, collections_db]
+import coronet/db/sqlite
+import coronet/tools/[cron, datetime]
 
 suite "expired MFA/OTP cleanup crons":
   let dir = "tmp/test_auth_cleanup"

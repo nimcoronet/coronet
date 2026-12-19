@@ -47,7 +47,7 @@ Summary shows "Enabled"/"Disabled"; error badge when `errors.batch` exists.
 
 ### LLM documentation (`/llm.txt`) (collapsible)
 
-NimBase-only section `LLM documentation (/llm.txt)` (robot icon), summary "Enabled"/"Disabled", error badge on `errors.llms`.
+Coronet-only section `LLM documentation (/llm.txt)` (robot icon), summary "Enabled"/"Disabled", error badge on `errors.llms`.
 
 - Toggle **Serve the documentation at /llm.txt** (`llms.enabled`, id `llms-enabled`); normalized `s.llms?.enabled !== false` (default on; only explicit `false` disables). Help says the full built-in docs are readable at `/llm.txt` (also `/llms.txt`, `/llms-full.txt`), contain no app data, and answer 404 when disabled.
 - `llms` is a tracked Application form key; toggling marks dirty and saves `{"llms":{"enabled": <bool>}}` via `PATCH /api/settings`.
@@ -227,7 +227,7 @@ Execution:
 - Empty/whitespace query cancels any pending `sql_console` request and returns; blocked while already executing.
 - Confirmation (danger, title "Confirm SQL query", Yes "Execute", No "Cancel") is shown when either (a) it is the first executed query in this page mount and `settings.meta.hideControls` is true, or (b) `isDangerousSqlQuery(query)` is true. Dangerous detection uppercases the query, replaces whitespace and `;` with spaces, appends a trailing space, and checks for the substrings `ALTER `, `REPLACE `, `INSERT `, `CREATE `, `UPDATE `, `DELETE `, `DROP `, `DETACH `, `PRAGMA `.
 - Adds the query to history (deduplicated against normalized queries ignoring whitespace, semicolons and case; max 10) and sends `pb.send('/api/sql', { method: 'POST', body: { query }, requestKey: 'sql_console' })`.
-- Error displays a red alert with the response message/message, except HTTP 404 is replaced with "The SQL console endpoint is not available on this server (404)." Note: the NimBase server does not register `POST /api/sql`, so this is the response on a stock NimBase server (see [Compatibility](../internals/compatibility.md)).
+- Error displays a red alert with the response message/message, except HTTP 404 is replaced with "The SQL console endpoint is not available on this server (404)." Note: the Coronet server does not register `POST /api/sql`, so this is the response on a stock Coronet server (see [Compatibility](../internals/compatibility.md)).
 - Successful result renders `SqlResultTable`:
   - No columns: green card "Query executed successfully!" with "Affected rows: N" when `affectedRows` is truthy, and footer `Time: <execTime>ms`.
   - Columns: table with sortable headers (client-side sort by column index, lexicographic string comparison, nulls first in ascending; `SortHeader` toggle), cells truncate at 2000 characters with `...`, null shown as italic `NULL`. Up to 250 rows are shown initially with **Load remaining (N)** button. Footer shows `Time: <execTime>ms`, `Rows: <total>` and `(Export as CSV)` link that downloads `export_<UTC timestamp>.csv` (quoted CSV of all sorted rows; timestamp from ISO string with `-:.` removed).

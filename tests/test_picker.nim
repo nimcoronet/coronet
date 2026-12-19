@@ -1,5 +1,5 @@
 import std/[json, unittest]
-import nimbase/tools/picker
+import coronet/tools/picker
 
 suite "picker":
   test "empty and missing fields":

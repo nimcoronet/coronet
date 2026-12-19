@@ -1,4 +1,4 @@
-# NimBase HTTP API layer — Phase 3 module contracts
+# Coronet HTTP API layer — Phase 3 module contracts
 
 Goal: byte-for-byte behavioural compatibility with the PocketBase REST API as described
 in `docs/pocketbase-ref/01,02,03,05` (routes, params, JSON shapes, status codes, error
@@ -6,10 +6,10 @@ messages). Reference server for comparison: `tmp/pocketbase-ref serve --http 127
 
 Infrastructure already present (read before writing handlers):
 
-* `src/nimbase/apis/server.nim` — `dispatch`, `testRequest(app, method, url, body, headers)`
+* `src/coronet/apis/server.nim` — `dispatch`, `testRequest(app, method, url, body, headers)`
   (in-process requests; use it in tests), `listenAndServe`, error conversion:
   `ApiError` → `{"data":{},"message":"...","status":N}`; `ValidationError` → 400.
-* `src/nimbase/core/request.nim` — `e.json(status, node)`, `e.str`, `e.noContent`,
+* `src/coronet/core/request.nim` — `e.json(status, node)`, `e.str`, `e.noContent`,
   `e.redirect`, `e.stream`, `e.pathParam`, `e.queryParam`, `e.header`, `e.body` (parsed
   JSON/multipart/urlencoded JObject), `e.files`, `e.filesFor(field)`, `e.requestInfo`,
   `e.bearerToken`, `e.isSuperuserAuth`.

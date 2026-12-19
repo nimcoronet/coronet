@@ -1,5 +1,5 @@
 # API rules
-Source: `src/nimbase/core/resolver.nim`, `src/nimbase/core/collections.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/apis/records_auth.nim`, `src/nimbase/core/records.nim`
+Source: `src/coronet/core/resolver.nim`, `src/coronet/core/collections.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/records_auth.nim`, `src/coronet/core/records.nim`
 
 API rules are filter expressions stored on collections that decide whether a request may list/view/create/update/delete a record, whether an auth record may authenticate, and whether a manager/MFA rule applies. Rules use the same expression language as the `filter` query parameter (see [Filter syntax](filter-syntax.md)), evaluated with access to the current record's fields, related fields, `@request.*`, and `@collection.*`.
 
@@ -88,7 +88,7 @@ Collection rule/option errors surface through the collections API as `400` with 
 - Hidden fields are excluded from public record JSON for everyone except when `showHidden` or `customVisibility` is used (superusers in API responses get hidden non-secret fields via `customVisibility`).
 - Non-superusers cannot filter/sort by hidden fields on the record list endpoint (400 generic). Rules themselves are resolved with hidden fields allowed.
 - Auth records never serialize `password` or `tokenKey` (even if custom visibility is set). Password fields serialize only `plainPassword` (empty after load/save), never the bcrypt hash.
-- **Password fields (NimBase divergence):** non-superusers can't use any `password` field in `filter` or `sort`, even a non-hidden one, and also not through a relation (`lock.pin`): the request answers `400`. PocketBase allows it, which can leak a bcrypt hash one character at a time (`pin~'$2a$10$a%'`). Rules themselves may still reference password fields (for example `pin != ''`), and superusers are unaffected (`docs/DECISIONS.md`).
+- **Password fields (Coronet divergence):** non-superusers can't use any `password` field in `filter` or `sort`, even a non-hidden one, and also not through a relation (`lock.pin`): the request answers `400`. PocketBase allows it, which can leak a bcrypt hash one character at a time (`pin~'$2a$10$a%'`). Rules themselves may still reference password fields (for example `pin != ''`), and superusers are unaffected (`docs/DECISIONS.md`).
 
 ### Email visibility
 
@@ -167,10 +167,10 @@ Nim library example evaluating a rule for a record:
 
 ```nim
 import std/[json, options, tables]
-import nimbase/core/[types, app, collections, collections_db, records, resolver]
+import coronet/core/[types, app, collections, collections_db, records, resolver]
 
 proc main() =
-  let pbApp = newApp(AppConfig(dataDir: "tmp/nimbase_rules_example"))
+  let pbApp = newApp(AppConfig(dataDir: "tmp/coronet_rules_example"))
   pbApp.bootstrap()
   defer: pbApp.close()
 

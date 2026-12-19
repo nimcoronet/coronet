@@ -1,4 +1,4 @@
-# NimBase
+# Coronet
 
 A backend in a single file, written in Nim and compatible with [PocketBase](https://pocketbase.io)'s
 REST and realtime API: the official `pocketbase` JS SDK works with it unchanged.
@@ -18,10 +18,10 @@ Requirements: Nim 2.4+, and Node 20+ to build the dashboard.
 
 ```sh
 nimble install -d          # nimcrypto, regex
-nimble release             # builds ui/dist, then ./nimbase (UI included)
+nimble release             # builds ui/dist, then ./coronet (UI included)
 
-./nimbase superuser upsert admin@example.com 'a-strong-password'
-./nimbase serve            # http://127.0.0.1:8090/_/  and  /api/
+./coronet superuser upsert admin@example.com 'a-strong-password'
+./coronet serve            # http://127.0.0.1:8090/_/  and  /api/
 ```
 
 Data lives in `./data` (`data.db`, `auxiliary.db`, `storage/`, `backups/`). Change it with `--dir`.
@@ -29,12 +29,12 @@ Data lives in `./data` (`data.db`, `auxiliary.db`, `storage/`, `backups/`). Chan
 ### CLI
 
 ```
-nimbase serve [--http=127.0.0.1:8090] [--dir=data] [--origins=*] [--publicDir=public]
+coronet serve [--http=127.0.0.1:8090] [--dir=data] [--origins=*] [--publicDir=public]
               [--indexFallback] [--dev] [--encryptionEnv=VAR]
-nimbase superuser upsert|create|update EMAIL PASSWORD
-nimbase superuser delete EMAIL
-nimbase migrate up | down [N] | history
-nimbase version
+coronet superuser upsert|create|update EMAIL PASSWORD
+coronet superuser delete EMAIL
+coronet migrate up | down [N] | history
+coronet version
 ```
 
 With no superuser yet, `serve` prints a one-time installer URL for creating the first one in the browser.
@@ -52,12 +52,12 @@ pb.collection('posts').subscribe('*', (e) => console.log(e.action, e.record))
 
 ## Using it as a Nim library
 
-Put NimBase's `src` on the path (or `requires "nimbase"` once installed), import `nimbase`,
+Put Coronet's `src` on the path (or `requires "coronet"` once installed), import `coronet`,
 and add your own code before calling `runCli` (or `serve`):
 
 ```nim
 import std/[json, strutils]
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "data"))
 
@@ -76,7 +76,7 @@ app.onRecordCreate.tagged("posts").bindFn(proc (e: RecordEvent) =
 # Cron job
 app.cron.add("hello", "*/5 * * * *", proc () = echo "five minutes passed")
 
-app.runCli()   # same commands as the nimbase binary
+app.runCli()   # same commands as the coronet binary
 ```
 
 The full program is in [`examples/custom`](examples/custom/main.nim)
@@ -90,11 +90,11 @@ transaction commits.
 
 ## Typed collections (DSL)
 
-The optional `nimbase/dsl` module lets library code declare collections in Nim and gets typed
+The optional `coronet/dsl` module lets library code declare collections in Nim and gets typed
 records and helpers, with the same validation, hooks and normalization as untyped records:
 
 ```nim
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 collection posts, base:
   title:     text(required = true, max = 200)
@@ -125,7 +125,7 @@ The declaration generates:
 Autodate fields are read-only; passwords are write-only (empty means unchanged); file fields
 hold stored file names and `save(..., uploads = {"cover": @[UploadedFile(...)]})` uploads new
 files. Validation failures raise the normal `ValidationError`. Untyped `Record` access keeps
-working for DSL collections too. Compile with `-d:nimbaseDslDebug` to print the generated code
+working for DSL collections too. Compile with `-d:coronetDslDebug` to print the generated code
 for every declaration.
 
 Each declaration registers a user migration `0000000000_dsl_<NNN>_<name>_<hash>` that calls
@@ -145,7 +145,7 @@ document at `/llm.txt` (also `/llms.txt` and `/llms-full.txt`), so coding agents
 API from the running instance. It is built into the binary at compile time and contains no app
 data. Turn it off or on at runtime in the admin UI under Settings > Application > "LLM
 documentation" (the `llms.enabled` setting, on by default); when off, the paths answer 404.
-Build with `-d:nimbaseNoDocs` to leave the docs out of the binary entirely.
+Build with `-d:coronetNoDocs` to leave the docs out of the binary entirely.
 
 ## Development
 
@@ -159,7 +159,7 @@ Docs:
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): runtime model, layout and conventions
 - [`docs/CORE-SPEC.md`](docs/CORE-SPEC.md), [`docs/API-SPEC.md`](docs/API-SPEC.md), [`docs/UI-SPEC.md`](docs/UI-SPEC.md): module contracts
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): design decisions and known gaps
-- [`docs/pocketbase-ref/`](docs/pocketbase-ref): notes on PocketBase's behaviour that NimBase follows
+- [`docs/pocketbase-ref/`](docs/pocketbase-ref): notes on PocketBase's behaviour that Coronet follows
 
 ## Not implemented yet
 

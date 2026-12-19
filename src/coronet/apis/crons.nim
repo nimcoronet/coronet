@@ -82,7 +82,7 @@ proc bindCronsApi*(app: App, api: RouterGroup[RequestEvent]) =
   ## Registers the `/api/crons` routes on the `/api` group.
   let group = api.group("/crons")
   group.bindMw(Middleware[RequestEvent](
-    id: "nimbaseRequireSuperuserAuthCrons",
+    id: "coronetRequireSuperuserAuthCrons",
     priority: 0,
     fn: requireSuperuser))
   group.get("", cronsList)

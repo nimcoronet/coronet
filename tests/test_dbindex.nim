@@ -1,5 +1,5 @@
 import std/unittest
-import nimbase/tools/dbindex
+import coronet/tools/dbindex
 
 suite "dbindex":
   test "parse invalid":

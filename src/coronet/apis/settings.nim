@@ -290,7 +290,7 @@ proc bindSettingsApi*(app: App, api: RouterGroup[RequestEvent]) =
   ## Registers the `/api/settings` routes on the `/api` group.
   let group = api.group("/settings")
   group.bindMw(Middleware[RequestEvent](
-    id: "nimbaseRequireSuperuserAuthSettings",
+    id: "coronetRequireSuperuserAuthSettings",
     priority: 0,
     fn: requireSuperuser))
   group.get("", settingsList)

@@ -292,7 +292,7 @@ proc sendSerializedMail(payload: string) =
     else:
       sendmail(tm)
   except CatchableError as e:
-    stderr.writeLine("[nimbase] mailer error: " & e.msg)
+    stderr.writeLine("[coronet] mailer error: " & e.msg)
 
 var
   mailChannel: Channel[string]

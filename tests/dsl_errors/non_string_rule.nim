@@ -1,4 +1,4 @@
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 collection bad_non_string_rule, base:
   title: text

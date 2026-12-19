@@ -1,26 +1,26 @@
 # Command line
 
-Source: `src/nimbase/cli.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/core/migrations.nim`, `src/nimbase/core/app.nim`
+Source: `src/coronet/cli.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/server.nim`, `src/coronet/core/migrations.nim`, `src/coronet/core/app.nim`
 
-The `nimbase` binary is a thin wrapper around the library: `src/nimbase_main.nim` creates
+The `coronet` binary is a thin wrapper around the library: `src/coronet_main.nim` creates
 `newApp()` and calls `app.runCli()`. Library programs can call the same `runCli*(app, cmdline)` proc
-with a different default `AppConfig`. The version constant is `NimbaseVersion* = "0.1.0"`.
+with a different default `AppConfig`. The version constant is `CoronetVersion* = "0.1.0"`.
 
 ## Usage
 
-`nimbase help`, `nimbase --help` and `nimbase -h` print this text (exit code 0):
+`coronet help`, `coronet --help` and `coronet -h` print this text (exit code 0):
 
 ```
-NimBase v0.1.0 - PocketBase compatible backend in a single binary
+Coronet v0.1.0 - PocketBase compatible backend in a single binary
 
 Usage:
-  nimbase serve [flags]                  start the web server (default command)
-  nimbase superuser upsert EMAIL PASS    create or update a superuser
-  nimbase superuser create EMAIL PASS    create a superuser
-  nimbase superuser update EMAIL PASS    change a superuser password
-  nimbase superuser delete EMAIL         delete a superuser
-  nimbase migrate [up|down N|history]    run/revert registered migrations
-  nimbase version                        print the version
+  coronet serve [flags]                  start the web server (default command)
+  coronet superuser upsert EMAIL PASS    create or update a superuser
+  coronet superuser create EMAIL PASS    create a superuser
+  coronet superuser update EMAIL PASS    change a superuser password
+  coronet superuser delete EMAIL         delete a superuser
+  coronet migrate [up|down N|history]    run/revert registered migrations
+  coronet version                        print the version
 
 Flags:
   --dir=PATH         data directory (default "data")
@@ -32,7 +32,7 @@ Flags:
   --encryptionEnv=N  env var holding a 32 chars key used to encrypt the settings
 ```
 
-The comment at the top of `src/nimbase/cli.nim` also lists `nimbase superuser otp EMAIL`, but there
+The comment at the top of `src/coronet/cli.nim` also lists `coronet superuser otp EMAIL`, but there
 is no `otp` action in the implementation: it answers `Error: unknown superuser action otp` (see
 [Superuser](#superuser)).
 
@@ -42,11 +42,11 @@ is no `otp` action in the implementation: it answers `Error: unknown superuser a
   the command; if there is none, the command is `serve`. Remaining positional arguments are passed
   to that command.
 - Long options accept a value attached with `=` or `:`:
-  `--dir=/var/lib/nimbase` or `--dir:/var/lib/nimbase`. A space-separated value is **not** parsed
-  as the flag's value: `--dir /var/lib/nimbase` sets `--dir` to the empty string and treats
-  `/var/lib/nimbase` as an extra positional argument (ignored by `serve`). Always attach values.
+  `--dir=/var/lib/coronet` or `--dir:/var/lib/coronet`. A space-separated value is **not** parsed
+  as the flag's value: `--dir /var/lib/coronet` sets `--dir` to the empty string and treats
+  `/var/lib/coronet` as an extra positional argument (ignored by `serve`). Always attach values.
 - `-h`, `--h`, `--help` and `-v`, `--v`, `--version` are accepted as flags and handled during
-  parsing: they print the usage or `NimBase v0.1.0` and `quit(0)` immediately, even if a command
+  parsing: they print the usage or `Coronet v0.1.0` and `quit(0)` immediately, even if a command
   follows them.
 - `fail(msg)` writes `Error: <msg>` to stderr and exits with code 1. Unknown long/short options
   produce `Error: unknown flag --<key>` (for example `-d` is reported as `--d`); unknown commands
@@ -65,13 +65,13 @@ is no `otp` action in the implementation: it answers `Error: unknown superuser a
 | `--dev` | bool | `false` | Sets `AppConfig.isDev = true`. Accepted log entries are also printed to stderr as `[DEBUG|INFO|WARN|ERROR] message data`, unhandled request-handler exceptions print a stack trace to stderr, and OTP requests create a new OTP instead of reusing a recent one. Settings `logs.minLevel`/`logs.maxDays` still filter what is logged. HTTP 500 responses always hide internal error messages. |
 | `--encryptionEnv=VAR` | string | `""` | Sets `AppConfig.encryptionEnv` to the **name** of the environment variable holding the 32-byte settings encryption key. See [Configuration](configuration.md#settings-encryption). |
 | `--h`, `--help`, `-h` | flag | — | Print usage and exit 0. |
-| `--v`, `--version`, `-v` | flag | — | Print `NimBase v0.1.0` and exit 0. |
+| `--v`, `--version`, `-v` | flag | — | Print `Coronet v0.1.0` and exit 0. |
 
 ## Commands
 
 ### `serve`
 
-`nimbase serve [flags]` is the default command when no command is given. It calls
+`coronet serve [flags]` is the default command when no command is given. It calls
 `app.bootstrap()`, registers all API and UI routes (idempotent per app), installs the restart
 handler, triggers `app.onServe` (routes added by hooks, start cron scheduler, start a 2-second log
 flush loop, start the HTTP server) and runs forever.
@@ -80,7 +80,7 @@ Startup output (from `ServeConfig.showStartBanner`, true for the CLI; a library 
 `ServeConfig.showStartBanner = false` or `AppConfig.hideStartBanner = true`):
 
 ```
-NimBase server started at http://127.0.0.1:8090
+Coronet server started at http://127.0.0.1:8090
 ├─ REST API:  http://127.0.0.1:8090/api/
 └─ Dashboard: http://127.0.0.1:8090/_/
 ```
@@ -115,7 +115,7 @@ Other `serve` behavior:
   `app.serve(...)` gets the same handler. A library app that drives its own server (or calls
   `restoreBackup` directly) only gets `app.store["__restartRequested"] = true` and
   `terminate(isRestart = true)` and must restart itself.
-- NimBase does **not** install a SIGINT/SIGTERM handler calling `App.terminate`/`close`. Stopping the
+- Coronet does **not** install a SIGINT/SIGTERM handler calling `App.terminate`/`close`. Stopping the
   process relies on SQLite WAL recovery; buffered logs are flushed every 2 seconds and whenever the
   buffer reaches 200 entries.
 - Extra positional arguments after `serve` are ignored (but see the flag-parsing warning above).
@@ -123,10 +123,10 @@ Other `serve` behavior:
 ### `superuser`
 
 ```
-nimbase superuser upsert EMAIL PASSWORD [--dir=PATH]
-nimbase superuser create EMAIL PASSWORD [--dir=PATH]
-nimbase superuser update EMAIL PASSWORD [--dir=PATH]
-nimbase superuser delete EMAIL [--dir=PATH]
+coronet superuser upsert EMAIL PASSWORD [--dir=PATH]
+coronet superuser create EMAIL PASSWORD [--dir=PATH]
+coronet superuser update EMAIL PASSWORD [--dir=PATH]
+coronet superuser delete EMAIL [--dir=PATH]
 ```
 
 Every action calls `app.bootstrap()` first, which creates/initializes the data directory and
@@ -140,17 +140,17 @@ databases if necessary. It looks up the `_superusers` collection and finds the r
 | `delete EMAIL` | Deletes the superuser record. Prints `Successfully deleted superuser "EMAIL"!`. Because the API compatibility hooks are not registered for CLI commands, this can delete the last remaining superuser (the API's "can't delete the only existing superuser" guard does not apply). | `superuser not found`. |
 
 Unknown actions (including `otp`) produce `Error: unknown superuser action <action>`. If
-`args.len < 2` (for example `nimbase superuser` or `nimbase superuser upsert`), it prints
+`args.len < 2` (for example `coronet superuser` or `coronet superuser upsert`), it prints
 `Error: missing arguments` followed by the usage and exits 1.
 
 ### `migrate`
 
 ```
-nimbase migrate [up|down [N]|history] [--dir=PATH]
+coronet migrate [up|down [N]|history] [--dir=PATH]
 ```
 
 The default action is `up`. `migrateCmd` calls `app.bootstrap()` first; bootstrap already applies
-all pending registered user migrations via `runMigrations(app)`. The `nimbase` binary itself
+all pending registered user migrations via `runMigrations(app)`. The `coronet` binary itself
 registers no user migrations (only the built-in system migrations run during bootstrap).
 
 | Action | Behavior |
@@ -167,9 +167,9 @@ still registered is re-applied by the next bootstrap/serve.
 
 ### `version` and `help`
 
-- `nimbase version` prints `NimBase v0.1.0`. `--version`, `--v` and `-v` print the same and exit
+- `coronet version` prints `Coronet v0.1.0`. `--version`, `--v` and `-v` print the same and exit
   immediately during argument parsing.
-- `nimbase help` prints the usage. `--help`, `--h` and `-h` print the usage and exit during argument
+- `coronet help` prints the usage. `--help`, `--h` and `-h` print the usage and exit during argument
   parsing.
 
 ## Exit codes

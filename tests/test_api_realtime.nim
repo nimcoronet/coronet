@@ -1,8 +1,8 @@
 import std/[unittest, os, json, strutils, tables, sequtils, asyncdispatch,
             asyncnet, net, uri]
-import nimbase/core/[types, app, collections, collections_db, records, tokens,
+import coronet/core/[types, app, collections, collections_db, records, tokens,
                       fields]
-import nimbase/apis/[server, realtime, middlewares]
+import coronet/apis/[server, realtime, middlewares]
 
 proc newTestApp(): App =
   let dir = "tmp/test_api_realtime"

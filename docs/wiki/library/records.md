@@ -1,10 +1,10 @@
 # Working with records
-Source: `src/nimbase/core/records.nim`, `src/nimbase/core/resolver.nim`, `src/nimbase/core/expand.nim`, `src/nimbase/core/types.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/core/fields.nim`
+Source: `src/coronet/core/records.nim`, `src/coronet/core/resolver.nim`, `src/coronet/core/expand.nim`, `src/coronet/core/types.nim`, `src/coronet/core/filesystem.nim`, `src/coronet/core/fields.nim`
 
 Library code works with records through the `Record` type and the procs in
-`nimbase/core/records` (re-exported by `import nimbase`). The same save, delete,
+`coronet/core/records` (re-exported by `import coronet`). The same save, delete,
 validation and hook paths are used by the REST API. Relation expansion lives in
-`nimbase/core/expand`, which is not re-exported by `import nimbase`.
+`coronet/core/expand`, which is not re-exported by `import coronet`.
 
 ## Record model
 
@@ -136,7 +136,7 @@ PocketBase public export:
 - `expand` is added when `r.expand` is a non-empty object and not hidden by
   `customVisibility["expand"] = false`.
 
-`recordJson(r)` in `nimbase/core/expand` is the API-facing variant: it uses
+`recordJson(r)` in `coronet/core/expand` is the API-facing variant: it uses
 `recordToJson`, always removes auth `password`/`tokenKey`, and keeps an initialized
 (possibly empty) `expand` map.
 
@@ -289,7 +289,7 @@ proc canAccessRecord*(app: App, r: Record, requestInfo: RequestInfo,
 
 ## Relation expansion
 
-Import explicitly: `import nimbase/core/expand`.
+Import explicitly: `import coronet/core/expand`.
 
 ```nim
 const MaxExpandDepth* = 6
@@ -324,8 +324,8 @@ proc expandRecord*(app: App, record: Record, expands: seq[string],
 
 ```nim
 import std/[json, options, tables, strutils]
-import nimbase
-import nimbase/core/expand
+import coronet
+import coronet/core/expand
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-records"))
 app.bootstrap()

@@ -122,7 +122,7 @@ proc defaultSettings*(): JsonNode =
       "useLeftmostIP": false
     },
     "llms": {
-      # NimBase extension (not in PocketBase): serve /llm.txt
+      # Coronet extension (not in PocketBase): serve /llm.txt
       "enabled": true
     },
     "batch": {

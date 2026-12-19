@@ -1,8 +1,8 @@
 # Realtime
 
-Source: `src/nimbase/apis/realtime.nim`, `src/nimbase/core/types.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/records_auth.nim`
+Source: `src/coronet/apis/realtime.nim`, `src/coronet/core/types.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/records_auth.nim`
 
-NimBase implements the PocketBase realtime API: clients open a Server-Sent Events (SSE) stream at `GET /api/realtime`, receive a `PB_CONNECT` event carrying their client id, then register subscriptions with `POST /api/realtime`. Record create/update/delete events are broadcast to matching subscriptions after successful commits. OAuth2 redirect notifications also use an `@oauth2` realtime subscription (see [Authentication](authentication.md)).
+Coronet implements the PocketBase realtime API: clients open a Server-Sent Events (SSE) stream at `GET /api/realtime`, receive a `PB_CONNECT` event carrying their client id, then register subscriptions with `POST /api/realtime`. Record create/update/delete events are broadcast to matching subscriptions after successful commits. OAuth2 redirect notifications also use an `@oauth2` realtime subscription (see [Authentication](authentication.md)).
 
 ## Endpoints
 
@@ -90,7 +90,7 @@ Any other topic never matches record broadcasts (it remains stored and can be us
 
 The subscription options are exposed to `@request.*` in rule/filter evaluation as the request query/headers (with `httpMethod = "GET"`, `context = "realtime"`, empty body, `auth = client.auth`).
 
-For each matching subscription during a broadcast, NimBase applies:
+For each matching subscription during a broadcast, Coronet applies:
 
 | Option | Behavior |
 |---|---|
@@ -101,7 +101,7 @@ For each matching subscription during a broadcast, NimBase applies:
 
 ## Broadcasting
 
-`bindRealtimeApi` registers record/collection hooks (once per app, guarded by `app.store["__nimbaseRealtimeEventsBound"]`):
+`bindRealtimeApi` registers record/collection hooks (once per app, guarded by `app.store["__coronetRealtimeEventsBound"]`):
 
 | Hook | Priority | Action |
 |---|---|---|

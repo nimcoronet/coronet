@@ -1,6 +1,6 @@
 import std/[unittest, os, json, strutils]
-import nimbase/core/[types, app, collections, collections_db, records, mails]
-import nimbase/tools/[security]
+import coronet/core/[types, app, collections, collections_db, records, mails]
+import coronet/tools/[security]
 
 proc newTestApp(): App =
   let dir = "tmp/test_mails"

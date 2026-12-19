@@ -1,4 +1,4 @@
-# Typed collections DSL spec (`nimbase/dsl`)
+# Typed collections DSL spec (`coronet/dsl`)
 
 An optional module for library users. It declares a collection once in Nim and gets, at compile time:
 - a typed object,
@@ -15,7 +15,7 @@ It is purely additive:
 ## Syntax
 
 ```nim
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 collection posts, base:                       # collection name, type (base | auth)
   title:     text(required = true, max = 200)
@@ -221,7 +221,7 @@ The macro rejects, with a message naming the collection, field and line:
     `tokenKey`) in an auth collection;
   - a non-literal option value.
 
-`-d:nimbaseDslDebug` prints the code generated for every declaration at compile time.
+`-d:coronetDslDebug` prints the code generated for every declaration at compile time.
 
 ## Limits
 

@@ -1,7 +1,7 @@
 import std/[unittest, strutils]
-import nimbase/tools/thumbs
+import coronet/tools/thumbs
 
-# The stb implementation is linked via nimbase/tools/thumbs; declare the
+# The stb implementation is linked via coronet/tools/thumbs; declare the
 # writer/loader entry points needed to build fixtures and inspect results.
 type
   WriteFunc = proc (context: pointer, data: pointer, size: cint) {.cdecl.}

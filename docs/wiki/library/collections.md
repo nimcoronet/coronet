@@ -1,5 +1,5 @@
 # Working with collections
-Source: `src/nimbase/core/collections.nim`, `src/nimbase/core/collections_db.nim`, `src/nimbase/core/fields.nim`, `src/nimbase/core/tablesync.nim`, `src/nimbase/core/migrations.nim`, `src/nimbase/core/types.nim`
+Source: `src/coronet/core/collections.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/fields.nim`, `src/coronet/core/tablesync.nim`, `src/coronet/core/migrations.nim`, `src/coronet/core/types.nim`
 
 A `Collection` defines a SQLite table (base/auth) or view (view), its fields, API
 rules and indexes. Library code builds or patches a `Collection`, then persists it
@@ -21,7 +21,7 @@ type Collection* = ref object
   authOptions*: JsonNode         # auth collections (JObject, defaults filled)
 ```
 
-Constants in `nimbase/core/types`:
+Constants in `coronet/core/types`:
 
 - Collection types: `CollectionTypeBase = "base"`, `CollectionTypeAuth = "auth"`,
   `CollectionTypeView = "view"`.
@@ -133,7 +133,7 @@ proc optJson*(opt: Option[string]): JsonNode
 rules from nullable columns, options JSON with auth defaults normalized).
 `collectionToDbParams` returns named SQL parameters for all `_collections` columns.
 
-Auth option accessors in `nimbase/core/collections`:
+Auth option accessors in `coronet/core/collections`:
 
 | Proc | Returns |
 |---|---|
@@ -416,8 +416,8 @@ Collections are reloaded from DB on any error.
 
 ## Table/view synchronization
 
-`nimbase/core/tablesync.nim` is not re-exported by `import nimbase`; import
-`nimbase/core/tablesync` directly for:
+`coronet/core/tablesync.nim` is not re-exported by `import coronet`; import
+`coronet/core/tablesync` directly for:
 
 ```nim
 proc createRecordTable*(app: App, c: Collection)
@@ -475,7 +475,7 @@ collections reject rule/name/type/system changes and deletion (`ValueError`).
 
 ```nim
 import std/[json, options, strutils]
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-collections"))
 app.bootstrap()

@@ -1,8 +1,8 @@
 import std/[unittest, strutils, tables, json, times]
 import regex
-import nimbase/db/sqlite
-import nimbase/db/query
-import nimbase/tools/[fexpr, search]
+import coronet/db/sqlite
+import coronet/db/query
+import coronet/tools/[fexpr, search]
 
 proc escapeRegex(s: string): string =
   for c in s:

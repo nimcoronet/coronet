@@ -1,8 +1,8 @@
 # Record auth API
 
-Source: `src/nimbase/apis/records_auth.nim`, `src/nimbase/apis/helpers.nim`, `src/nimbase/core/tokens.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/core/records.nim`, `src/nimbase/core/collections.nim`
+Source: `src/coronet/apis/records_auth.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/core/tokens.nim`, `src/coronet/core/mails.nim`, `src/coronet/core/records.nim`, `src/coronet/core/collections.nim`
 
-NimBase implements PocketBase's record authentication endpoints for `auth`-type collections: password, OTP, OAuth2, MFA, refresh, impersonation, verification, password reset and email change. Shared error handling, request parsing, field picker, expand and rate-limit mechanics are described in [HTTP API overview](overview.md). Collection auth options are edited through the [Collections API](collections.md).
+Coronet implements PocketBase's record authentication endpoints for `auth`-type collections: password, OTP, OAuth2, MFA, refresh, impersonation, verification, password reset and email change. Shared error handling, request parsing, field picker, expand and rate-limit mechanics are described in [HTTP API overview](overview.md). Collection auth options are edited through the [Collections API](collections.md).
 
 ## Route table
 
@@ -74,7 +74,7 @@ Built-in system collection `_superusers`:
 
 ## Tokens and Authorization header
 
-NimBase issues HS256 JWTs with claims `exp`, `type`, `id`, `collectionId`, plus type-specific claims. Signing key = `<record.tokenKey><collection token secret>`; token duration comes from the collection token config (unless a static token overrides duration). Token types:
+Coronet issues HS256 JWTs with claims `exp`, `type`, `id`, `collectionId`, plus type-specific claims. Signing key = `<record.tokenKey><collection token secret>`; token duration comes from the collection token config (unless a static token overrides duration). Token types:
 
 | Type | Claims | Config duration default |
 |---|---|---|
@@ -234,7 +234,7 @@ Flow:
 
 1. Resolve auth collection; require `passwordAuth.enabled`.
 2. Validate body; set request-info context `"password"`.
-3. Lookup: if `identityField` given, look up that field (requires its single-column unique index; uses `COLLATE NOCASE` only when the index column has `nocase` collation). Otherwise iterate `passwordAuth.identityFields`, putting `email` first if there are multiple fields and the first is not `email`; skip `email` lookups when the identity is not a valid email format; stop at the first found record. SQL matching is case-sensitive unless the field's unique index collates `nocase`; the default NimBase `email` unique index has no `nocase` collation, so uppercase email identity fails login while email recovery endpoints use `COLLATE NOCASE`.
+3. Lookup: if `identityField` given, look up that field (requires its single-column unique index; uses `COLLATE NOCASE` only when the index column has `nocase` collation). Otherwise iterate `passwordAuth.identityFields`, putting `email` first if there are multiple fields and the first is not `email`; skip `email` lookups when the identity is not a valid email format; stop at the first found record. SQL matching is case-sensitive unless the field's unique index collates `nocase`; the default Coronet `email` unique index has no `nocase` collation, so uppercase email identity fails login while email recovery endpoints use `COLLATE NOCASE`.
 4. Determine MFA applicability via `mfa.rule`; update `_authOrigins` and send alert as described above.
 5. Event `onRecordAuthWithPasswordRequest` is triggered with `data:{identity,password,identityField}` and `record` (may be `nil`). The default finalizer re-reads `password` from `ev.data`, validates the record password (for nil record it performs a dummy bcrypt verification using a random collection record to reduce timing leaks), and on failure raises `400 "Failed to authenticate."`; on success calls the auth response pipeline with `authMethod:"password"`, `meta:nil`.
 
@@ -349,7 +349,7 @@ Errors/flows:
   - If the record is unverified and the OTP's `sentTo` is non-empty and equals the record's email: sets `verified = true`; if MFA is disabled, sets a random 30-char password and refreshes `tokenKey` (invalidating existing tokens); saves the record (save errors are logged and do not abort auth).
   - Calls the auth response pipeline with `authMethod:"otp"`, `meta:nil` (MFA check applies if enabled; auth origin/alert applies).
 
-Success response uses the standard auth shape `{record, token}` (captured from an in-process NimBase request; token real):
+Success response uses the standard auth shape `{record, token}` (captured from an in-process Coronet request; token real):
 
 ```json
 {
@@ -387,7 +387,7 @@ Flow and response:
 
 - Invalid body/format → `400 "An error occurred while loading the submitted data."`; validation error → `400 "An error occurred while validating the submitted data."` with `data.email`.
 - Unknown email → `204` (no email).
-- Uses an in-memory resend-suppression key `@limitPasswordResetEmail_<collectionId><recordId>` in `app.store`. While the key exists, repeat requests return `204` without sending another email. The key expires after 2 minutes (matching PocketBase's `time.AfterFunc(2*time.Minute, Remove)`; NimBase also checks the stored expiry lazily) and is removed immediately by a successful `confirm-password-reset`.
+- Uses an in-memory resend-suppression key `@limitPasswordResetEmail_<collectionId><recordId>` in `app.store`. While the key exists, repeat requests return `204` without sending another email. The key expires after 2 minutes (matching PocketBase's `time.AfterFunc(2*time.Minute, Remove)`; Coronet also checks the stored expiry lazily) and is removed immediately by a successful `confirm-password-reset`.
 - Triggers `onRecordRequestPasswordResetRequest` with `data:{}` and `record`. Default finalizer calls `sendRecordPasswordReset` (creates a `passwordReset` token with `email` claim, renders `resetPasswordTemplate`, fires `onMailerRecordPasswordResetSend`; error for the installer superuser email is logged), stores the suppression key on success, and returns `204`.
 - Superuser installer email (`__pbinstaller@example.com`): mailer build raises `cannot reset the password for the installer superuser`; the handler logs it, does not set the suppression key, and still returns `204`.
 
@@ -607,12 +607,12 @@ Flow:
 5. Record matching: existing `_externalAuths` row by `(collection.id, provider, providerId)` → its `recordRef` record (`404` if missing); else fallback auth record; else existing record by email (case-insensitive).
 6. Trigger `onRecordAuthWithOAuth2Request` with event data:
    `{provider, providerName, code, codeVerifier, redirectURL, createData, oauth2User:{...}, isNewRecord:<bool>}` and `record` (nil for sign-up). Default finalizer:
-   - **New record** (`ev.record == nil`): superusers are not allowed to sign up (raises; converted to `400 "Failed to authenticate."` with `data:{}`). Builds payload from `createData`, fills `email` from OAuth user if absent, and fills mapped fields if configured and not already present: `mappedFields.id`, `mappedFields.name`, `mappedFields.username` (only if available/unique-valid), `mappedFields.avatarURL` (skipped when the mapped field is a file field; NimBase does not download avatars). Sets random 30-char password if none provided; loads values into a new record and saves. If the created record's email equals the OAuth user's email and it is unverified, marks it `verified = true` and saves again.
+   - **New record** (`ev.record == nil`): superusers are not allowed to sign up (raises; converted to `400 "Failed to authenticate."` with `data:{}`). Builds payload from `createData`, fills `email` from OAuth user if absent, and fills mapped fields if configured and not already present: `mappedFields.id`, `mappedFields.name`, `mappedFields.username` (only if available/unique-valid), `mappedFields.avatarURL` (skipped when the mapped field is a file field; Coronet does not download avatars). Sets random 30-char password if none provided; loads values into a new record and saves. If the created record's email equals the OAuth user's email and it is unverified, marks it `verified = true` and saves again.
    - **Existing record**: if the record is not the already-logged-in auth record and the record is unverified, sets a random password and refreshes `tokenKey`. If the record is unverified (regardless of logged-in state), deletes all existing `_externalAuths` for the record (the just-found external auth row is not reused). If record email is empty and user email is non-empty, sets email. If unverified and (email empty or email equals user email), sets `verified = true`. Saves if any change.
    - Saves/finds `_externalAuths` record `{collectionRef, recordRef, provider, providerId}` when no existing row was found. Save failures become `400 "Failed to authenticate."` with `data:{}` (validation errors are preserved).
    - Calls the auth response pipeline with `authMethod:"oauth2"` and meta object built from the OAuth user: keys `expiry`, `rawUser`, `id`, `name`, `username`, `avatarURL`, `accessToken`, `refreshToken`, `email`, `avatarUrl` (duplicate alias), plus `isNew` boolean. Because `authMethod` is non-empty, MFA and auth alert tracking apply.
 
-Captured response with a mocked provider (real in-process NimBase dispatch):
+Captured response with a mocked provider (real in-process Coronet dispatch):
 
 ```json
 {

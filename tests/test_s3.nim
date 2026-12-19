@@ -1,4 +1,4 @@
-## Tests for `nimbase/tools/s3` — a port of every Go test in PocketBase's
+## Tests for `coronet/tools/s3` — a port of every Go test in PocketBase's
 ## `tools/filesystem/internal/s3blob/s3` package:
 ##
 ## - `s3_test.go` (TestS3URL, TestS3SignAndSend with the golden Authorization
@@ -24,7 +24,7 @@ import std/[algorithm, sequtils, strutils, times, unittest]
 
 import regex
 
-import nimbase/tools/s3
+import coronet/tools/s3
 import fakes3
 
 # ---------------------------------------------------------------------------

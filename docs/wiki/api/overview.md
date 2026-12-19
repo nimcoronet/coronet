@@ -1,8 +1,8 @@
 # HTTP API overview
 
-Source: `src/nimbase/apis/base.nim`, `src/nimbase/apis/server.nim`, `src/nimbase/apis/middlewares.nim`, `src/nimbase/apis/helpers.nim`, `src/nimbase/core/request.nim`, `src/nimbase/tools/search.nim`, `src/nimbase/tools/picker.nim`
+Source: `src/coronet/apis/base.nim`, `src/coronet/apis/server.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/core/request.nim`, `src/coronet/tools/search.nim`, `src/coronet/tools/picker.nim`
 
-NimBase exposes a PocketBase-compatible REST API under `/api/` on the address passed to `serve --http` (default `127.0.0.1:8090`). This page describes the shared rules that apply to every endpoint: the middleware pipeline, error envelope, request parsing, pagination, sorting, filtering, field picking, relation expansion, rate limits, body limits, CORS and response headers.
+Coronet exposes a PocketBase-compatible REST API under `/api/` on the address passed to `serve --http` (default `127.0.0.1:8090`). This page describes the shared rules that apply to every endpoint: the middleware pipeline, error envelope, request parsing, pagination, sorting, filtering, field picking, relation expansion, rate limits, body limits, CORS and response headers.
 
 ## Base URL and authentication
 
@@ -36,7 +36,7 @@ Other notes:
 - Unmatched paths still pass through the global middlewares and then return `404` (or `405` if the path exists for another method). A catch-all `GET /{path...}` route is always registered; when no `publicDir` is configured it returns `404 {"data":{},"message":"File not found.","status":404}`.
 - `HEAD` requests are routed to `GET` handlers by the router, and the server sends headers with `Content-Length` but omits the body.
 - Every unwritten response defaults to status `204` with an empty body.
-- NimBase has no JavaScript hooks VM (`DECISIONS.md`): all hooks are Nim callbacks registered on the `App` object (see [Hooks reference](../library/hooks.md)). The hook names and order fired by each endpoint are documented on the endpoint pages.
+- Coronet has no JavaScript hooks VM (`DECISIONS.md`): all hooks are Nim callbacks registered on the `App` object (see [Hooks reference](../library/hooks.md)). The hook names and order fired by each endpoint are documented on the endpoint pages.
 - Known server-level edge: `std/asynchttpserver` answers `411 Content-Length required.` to a POST with neither `Content-Length` nor chunked encoding before any handler runs. Browsers, Node `fetch` and the PocketBase JS SDK send `Content-Length: 0`, so only tools like bare `curl -X POST` without a body are affected; add `-d ''` or `-H 'Content-Length: 0'` in curl.
 
 ## Error format
@@ -71,7 +71,7 @@ Error constructors/default messages used by handlers:
 
 | Status | Default / common messages | Notes |
 |---|---|---|
-| `400` | `Something went wrong while processing your request.` | Default bad request and generic internal error message in NimBase. |
+| `400` | `Something went wrong while processing your request.` | Default bad request and generic internal error message in Coronet. |
 | `400` | `An error occurred while validating the submitted data.` | Uncaught `ValidationError`; `data` holds field errors. |
 | `400` | `Unsupported collection type.` | Create/update/delete on a view collection's records. |
 | `400` | `Unsupported Content-Type.` | Record create/update body with unsupported Content-Type. |
@@ -92,7 +92,7 @@ Error constructors/default messages used by handlers:
 
 Other handler-specific messages and validation codes are listed on the corresponding endpoint pages ([Records](records.md), [Record auth](auth.md), [Collections](collections.md)).
 
-NimBase-specific exceptions to the error envelope:
+Coronet-specific exceptions to the error envelope:
 
 - MFA-pending responses from auth endpoints are `401` with body `{"mfaId":"<id>"}` (no `data`/`message`/`status` keys).
 - The OAuth2 redirect endpoints (`/api/oauth2-redirect` and `/api/oauth2-redirect/confirm`) return HTML success/confirmation/failure pages with `Content-Type: text/html; charset=utf-8`; failure pages use HTTP `400`.
@@ -116,7 +116,7 @@ Content-Type matching uses the raw header prefix (case-sensitive, as in PocketBa
 
 Notes:
 
-- There is no form value type inference in NimBase: urlencoded/multipart values are strings (repeated keys become JSON arrays of strings). Use `@jsonPayload` in multipart requests to send typed nested objects/arrays.
+- There is no form value type inference in Coronet: urlencoded/multipart values are strings (repeated keys become JSON arrays of strings). Use `@jsonPayload` in multipart requests to send typed nested objects/arrays.
 - Multipart file keys for record file fields support the base field name, `+field` and `field+` (see [Records](records.md#multipart-uploads-and-file-modifiers)).
 - Empty bodies parse to an empty object `{}`.
 - Request size is checked against the limits described below.
@@ -367,11 +367,11 @@ access-control-allow-origin: *
 
 ## Documentation routes
 
-NimBase-only extension (not in PocketBase): `GET /llm.txt`, `GET /llms.txt` and `GET /llms-full.txt` all serve the same Markdown documentation document, built from files embedded at compile time and assembled once on first use (then cached in memory).
+Coronet-only extension (not in PocketBase): `GET /llm.txt`, `GET /llms.txt` and `GET /llms-full.txt` all serve the same Markdown documentation document, built from files embedded at compile time and assembled once on first use (then cached in memory).
 
 - No auth; routes are bound on the root router so global middlewares apply (CORS, activity logging, rate limiting when enabled, security headers, invalid-`Authorization`-token check). `HEAD` routes to `GET`.
-- With `settings.llms.enabled` true (default; missing/non-boolean treated as true): `200 OK`, `Content-Type: text/plain; charset=utf-8`, `Cache-Control: public, max-age=3600`. The document contains wiki pages in `docs/wiki/Home.md` order, then unlisted wiki pages (sorted), then specs (`ARCHITECTURE`, `CORE-SPEC`, `API-SPEC`, `UI-SPEC`, `S3-SPEC`, `DSL-SPEC`, `DECISIONS`) and `proposals/*.md` (sorted); `pocketbase-ref/` and `queued/` are excluded. Pages are nested under headings, get a `Path:` line, and relative links become `docs/...` paths. `-d:nimbaseDocsDir=/abs/path` embeds another docs folder; `-d:nimbaseNoDocs` (or missing docs dir) answers `200` with a short not-embedded notice. Rebuild after editing docs.
-- With `settings.llms.enabled: false`, all three return `404 {"data":{},"message":"File not found.","status":404}` like an unknown path. The NimBase-only `llms` key lives in `GET/PATCH /api/settings`; admin UI toggle: Settings → Application → "LLM documentation (/llm.txt)". See [Settings](../concepts/settings.md#llms), [Settings API](settings.md#llms-nimbase-extension), [Installation and building](../getting-started/installation.md#build-flags).
+- With `settings.llms.enabled` true (default; missing/non-boolean treated as true): `200 OK`, `Content-Type: text/plain; charset=utf-8`, `Cache-Control: public, max-age=3600`. The document contains wiki pages in `docs/wiki/Home.md` order, then unlisted wiki pages (sorted), then specs (`ARCHITECTURE`, `CORE-SPEC`, `API-SPEC`, `UI-SPEC`, `S3-SPEC`, `DSL-SPEC`, `DECISIONS`) and `proposals/*.md` (sorted); `pocketbase-ref/` and `queued/` are excluded. Pages are nested under headings, get a `Path:` line, and relative links become `docs/...` paths. `-d:coronetDocsDir=/abs/path` embeds another docs folder; `-d:coronetNoDocs` (or missing docs dir) answers `200` with a short not-embedded notice. Rebuild after editing docs.
+- With `settings.llms.enabled: false`, all three return `404 {"data":{},"message":"File not found.","status":404}` like an unknown path. The Coronet-only `llms` key lives in `GET/PATCH /api/settings`; admin UI toggle: Settings → Application → "LLM documentation (/llm.txt)". See [Settings](../concepts/settings.md#llms), [Settings API](settings.md#llms-coronet-extension), [Installation and building](../getting-started/installation.md#build-flags).
 
 ```bash
 curl -s http://127.0.0.1:8090/llm.txt | head
@@ -381,7 +381,7 @@ curl -s http://127.0.0.1:8090/llm.txt | head
 
 `realIp(e)` is used for rate limits, `_logs`, auth origins/login alerts, superuser IP whitelist, and OAuth2 redirect confirmation:
 
-- If `settings.trustedProxy.headers` is configured, NimBase reads the last value of each configured header in order, splits comma-separated IPs, and takes the rightmost parseable IP (or leftmost when `settings.trustedProxy.useLeftmostIP` is true), expanded to full IPv6/text form.
+- If `settings.trustedProxy.headers` is configured, Coronet reads the last value of each configured header in order, splits comma-separated IPs, and takes the rightmost parseable IP (or leftmost when `settings.trustedProxy.useLeftmostIP` is true), expanded to full IPv6/text form.
 - Otherwise it falls back to the socket peer IP (`remoteIp`).
 
 ## Minimal example

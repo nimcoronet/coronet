@@ -1,7 +1,7 @@
 import std/[unittest, os, json, strutils, options]
-import nimbase/core/[types, app, collections, collections_db, records,
+import coronet/core/[types, app, collections, collections_db, records,
                     request, tokens, fields, logs]
-import nimbase/apis/[server, middlewares, records_crud, base]
+import coronet/apis/[server, middlewares, records_crud, base]
 
 const TestDir = "tmp/test_request_fixes"
 

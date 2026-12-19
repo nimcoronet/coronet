@@ -22,7 +22,7 @@
 ## here also re-run the router middlewares.
 ##
 ## Transaction timeout: PocketBase aborts the batch from a goroutine after
-## `settings.batch.timeout` seconds. NimBase is single threaded, so the
+## `settings.batch.timeout` seconds. Coronet is single threaded, so the
 ## deadline is enforced around each sub-request (before starting it and
 ## after it completes); a batch that exceeds it is rolled back the same way.
 
@@ -158,7 +158,7 @@ proc processInternalRequest(app: App, base: RequestEvent, meth, rawUrl: string,
   # PocketBase serializes every sub-request body as multipart (regular
   # fields under @jsonPayload + the files as parts); the records handlers
   # require this content type for the file upload flow, so mirror it.
-  subHeaders["Content-Type"] = "multipart/form-data; boundary=nimbasebatch"
+  subHeaders["Content-Type"] = "multipart/form-data; boundary=coronetbatch"
 
   let subReq = newRequest(subMeth, subUrl, "", subHeaders,
                           base.request.remoteIp)

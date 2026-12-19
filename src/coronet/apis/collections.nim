@@ -308,7 +308,7 @@ proc bindCollectionsApi*(app: App, api: RouterGroup[RequestEvent]) =
   ## Registers the `/api/collections` routes on the `/api` group.
   let group = api.group("/collections")
   group.bindMw(Middleware[RequestEvent](
-    id: "nimbaseRequireSuperuserAuthCollections",
+    id: "coronetRequireSuperuserAuthCollections",
     priority: 0,
     fn: requireSuperuser))
   group.get("", collectionsList)

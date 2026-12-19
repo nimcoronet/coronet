@@ -1,7 +1,7 @@
 import std/[unittest, json, os, strutils]
-import nimbase/core/[app, types, records, tokens, collections_db]
-import nimbase/core/request
-import nimbase/apis/[server, middlewares, health]
+import coronet/core/[app, types, records, tokens, collections_db]
+import coronet/core/request
+import coronet/apis/[server, middlewares, health]
 
 const DataDir = "tmp/test_api_health"
 

@@ -7,9 +7,9 @@ The user's request, verbatim:
 
 > Now that the PocketBase port is done, add an optional typed-collections DSL for library users.
 >
-> Goal: a `collection` macro in a new module `src/nimbase/dsl.nim` (core stays macro-free; nothing in core/ or apis/ may depend on it). Example usage:
+> Goal: a `collection` macro in a new module `src/coronet/dsl.nim` (core stays macro-free; nothing in core/ or apis/ may depend on it). Example usage:
 >
->     import nimbase, nimbase/dsl
+>     import coronet, coronet/dsl
 >
 >     collection posts, base:
 >       title:     text(required = true, max = 200)
@@ -30,7 +30,7 @@ The user's request, verbatim:
 >
 > Constraints:
 > - Plan first: write docs/DSL-SPEC.md (syntax, type mapping, generated API, migration rules, limits), log the decision in docs/DECISIONS.md, then implement.
-> - Keep the macro thin and readable; generated code should be inspectable (add a `-d:nimbaseDslDebug` that prints the expanded code).
+> - Keep the macro thin and readable; generated code should be inspectable (add a `-d:coronetDslDebug` that prints the expanded code).
 > - Untyped Record access must keep working, including for collections created in the admin UI.
 > - Tests: tests/test_dsl.nim (round-trips for every field type, validation errors surface as ValidationError, migration is idempotent, typed find/save/delete) and update examples/custom to use it, plus a README section.
 > - Macros are subtle: the core macro should be written or closely reviewed by the lead (Claude), not delegated blindly; minions can do the tests, docs and example.

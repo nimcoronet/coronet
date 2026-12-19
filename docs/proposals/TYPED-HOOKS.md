@@ -69,7 +69,7 @@ Semantics:
 ## Cost and risks
 
 - **Code size:** about 20 small generated procs per collection, roughly the same amount as the
-  current DSL output. They'll be visible with `-d:nimbaseDslDebug`.
+  current DSL output. They'll be visible with `-d:coronetDslDebug`.
 - **Runtime:** one `toPost` per hook invocation, plus an object compare on `next()`. This is
   negligible next to validation and SQL.
 - **Main risk: write-back on `next()`.** It must run before later handlers and before the final

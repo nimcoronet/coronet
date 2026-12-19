@@ -1,7 +1,7 @@
 import std/[unittest, os, json, strutils, options, tables, times]
-import nimbase/core/[types, app, collections, collections_db, records,
+import coronet/core/[types, app, collections, collections_db, records,
                     request, tokens, fields, filesystem]
-import nimbase/apis/[server, middlewares, records_crud, batch]
+import coronet/apis/[server, middlewares, records_crud, batch]
 
 proc newTestApp(): App =
   let dir = "tmp/test_api_batch"
@@ -74,7 +74,7 @@ proc multipartBody(boundary: string,
     result.add "\r\n"
   result.add "--" & boundary & "--\r\n"
 
-const MpHeader = "multipart/form-data; boundary=nimbaseboundary"
+const MpHeader = "multipart/form-data; boundary=coronetboundary"
 
 proc countPosts(app: App): int =
   int(app.db.scalar("SELECT COUNT(*) FROM \"posts\"").getInt)
@@ -352,7 +352,7 @@ suite "batch API":
       {"method": "PATCH", "url": "/api/collections/posts/records/" & withFileId,
        "body": {"files-": oldStored}},
     ]}
-    let mp = multipartBody("nimbaseboundary",
+    let mp = multipartBody("coronetboundary",
       @[("@jsonPayload", payload)],
       @[
         ("requests.0.files", "one.png", "image/png", "FILE1"),

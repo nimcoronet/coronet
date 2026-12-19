@@ -1,5 +1,5 @@
 import std/[unittest, os, json, options, base64, strutils]
-import nimbase/db/sqlite
+import coronet/db/sqlite
 
 proc cleanFiles(path: string) =
   for suffix in ["", "-wal", "-shm"]:

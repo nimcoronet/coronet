@@ -1,4 +1,4 @@
-# NimBase core — Phase 2 module contracts
+# Coronet core — Phase 2 module contracts
 
 All modules import `core/types.nim` (shared types; read it fully first) and follow
 `docs/ARCHITECTURE.md` conventions. PocketBase behaviour to replicate is described in

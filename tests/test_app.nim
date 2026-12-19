@@ -1,5 +1,5 @@
 import std/[unittest, os, json, options, strutils]
-import nimbase/core/[app, collections_db, collections, logs]
+import coronet/core/[app, collections_db, collections, logs]
 
 suite "app bootstrap":
   test "fresh bootstrap creates system collections":

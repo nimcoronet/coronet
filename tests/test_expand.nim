@@ -1,5 +1,5 @@
 import std/[unittest, os, json, strutils, tables]
-import nimbase/core/[types, app, collections, collections_db, records, fields, expand]
+import coronet/core/[types, app, collections, collections_db, records, fields, expand]
 
 proc newTestApp(): App =
   let dir = "tmp/test_expand"

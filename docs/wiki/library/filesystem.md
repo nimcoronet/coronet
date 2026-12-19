@@ -1,7 +1,7 @@
 # Filesystem
-Source: `src/nimbase/core/filesystem.nim`, `src/nimbase/tools/s3.nim`, `src/nimbase/core/app.nim`, `src/nimbase/tools/thumbs.nim`, `src/nimbase/tools/zip.nim`
+Source: `src/coronet/core/filesystem.nim`, `src/coronet/tools/s3.nim`, `src/coronet/core/app.nim`, `src/coronet/tools/thumbs.nim`, `src/coronet/tools/zip.nim`
 
-NimBase stores uploaded record files and backups through an abstract `FileSystem`.
+Coronet stores uploaded record files and backups through an abstract `FileSystem`.
 Two implementations are provided: `LocalFileSystem` (a directory on disk) and
 `S3FileSystem` (any S3-compatible object store using SigV4). Keys are relative paths
 using `/` separators; record files use `<collectionId>/<recordId>/<filename>`.
@@ -104,7 +104,7 @@ proc newBackupsFilesystem*(app: App): FileSystem
 - Note: S3 support is implemented and tested against the in-process fake S3 in the
   test suite, not against a real AWS/MinIO bucket (see `docs/DECISIONS.md`).
 
-## S3 client (`nimbase/tools/s3.nim`)
+## S3 client (`coronet/tools/s3.nim`)
 
 `S3FileSystem` wraps an `S3Client`; you can use the client directly:
 
@@ -164,8 +164,8 @@ proc putObjectWithMetadata*(fs: S3FileSystem, key, content: string,
 
 ```nim
 import std/[json, os, times]
-import nimbase
-import nimbase/tools/s3 as s3tool
+import coronet
+import coronet/tools/s3 as s3tool
 
 let fs = newLocalFileSystem("tmp/wiki_wiki-library-fs")
 fs.upload("hello", "a/b/file.txt")

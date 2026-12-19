@@ -1,4 +1,4 @@
-/* Compiles the stb single-header implementations used by NimBase thumbnails.
+/* Compiles the stb single-header implementations used by Coronet thumbnails.
    Sources: https://github.com/nothings/stb (stb_image v2.34, stb_image_write v1.19)
             https://github.com/nothings/stb_image_resize (stb_image_resize2 v2.51)
    All public domain / MIT (dual licensed), see the end of each header. */

@@ -1192,9 +1192,9 @@ proc jsonToStringLocal(n: JsonNode): string =
   else: ""
 
 proc registerAuthSystemHooks(app: App) =
-  if app.store.hasKey("__nimbaseAuthSystemHooks"):
+  if app.store.hasKey("__coronetAuthSystemHooks"):
     return
-  app.store["__nimbaseAuthSystemHooks"] = newJBool(true)
+  app.store["__coronetAuthSystemHooks"] = newJBool(true)
 
   discard app.onRecordCreateExecute.tagged(CollectionNameSuperusers).bind(
     HookHandler[RecordEvent](
@@ -1245,7 +1245,7 @@ proc registerAuthSystemHooks(app: App) =
 
   discard app.onRecordUpdateExecute.bind(
     HookHandler[RecordEvent](
-      id: "nimbaseAuthRecordCleanup",
+      id: "coronetAuthRecordCleanup",
       priority: 0,
       fn: proc (e: RecordEvent) =
         let rec = e.record
@@ -1287,7 +1287,7 @@ proc registerAuthSystemHooks(app: App) =
 
   discard app.onRecordDeleteExecute.bind(
     HookHandler[RecordEvent](
-      id: "nimbaseAuthRecordCascadeDelete",
+      id: "coronetAuthRecordCascadeDelete",
       priority: 99,
       fn: proc (e: RecordEvent) =
         let rec = e.record
@@ -1658,7 +1658,7 @@ const
 
 proc resendKeyActive*(app: App, key: string): bool =
   ## PocketBase stores the resend key in app.Store() and removes it after
-  ## 2 minutes via time.AfterFunc. NimBase keeps the expiry timestamp in the
+  ## 2 minutes via time.AfterFunc. Coronet keeps the expiry timestamp in the
   ## stored value and drops expired keys lazily on access.
   if app.isNil or not app.store.hasKey(key):
     return false
@@ -2236,10 +2236,13 @@ const
   OAuth2RedirectNamePrefix = "@redirect_name_"
 
 const
-  nimbaseUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
+  nimbaseUiDir {.strdefine.} = ""   ## deprecated alias of coronetUiDir
+  coronetUiDir {.strdefine.} =
+    if nimbaseUiDir.len > 0: nimbaseUiDir
+    else: currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
 
 proc findOAuth2IndexCss(dir: string): string {.compileTime.} =
-  when defined(nimbaseNoUi):
+  when defined(coronetNoUi) or defined(nimbaseNoUi):
     return ""
   else:
     if not dirExists(dir): return ""
@@ -2252,7 +2255,7 @@ proc findOAuth2IndexCss(dir: string): string {.compileTime.} =
     if matches.len != 1: return ""
     return "/_/" & matches[0]
 
-const OAuth2IndexCSS = findOAuth2IndexCss(nimbaseUiDir)
+const OAuth2IndexCSS = findOAuth2IndexCss(coronetUiDir)
 
 type
   OAuth2RedirectData = object

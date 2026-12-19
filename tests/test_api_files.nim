@@ -1,9 +1,9 @@
 import std/[unittest, os, json, strutils, options, asyncdispatch,
             asyncnet, net, base64]
-import nimbase/core/[types, app, collections, collections_db, records, tokens,
+import coronet/core/[types, app, collections, collections_db, records, tokens,
                       fields, filesystem]
-import nimbase/apis/[server, files, middlewares]
-import nimbase/tools/security
+import coronet/apis/[server, files, middlewares]
+import coronet/tools/security
 import fakes3
 
 proc newTestApp(): App =

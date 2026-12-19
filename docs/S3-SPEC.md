@@ -15,7 +15,7 @@ Settings shape (already in `core/settings.nim`, unchanged):
 `{"enabled", "bucket", "region", "endpoint", "accessKey", "secret", "forcePathStyle"}`,
 at `settings.s3` (record files) and `settings.backups.s3` (backups).
 
-## Phase A: S3 client, `src/nimbase/tools/s3.nim` (GLM)
+## Phase A: S3 client, `src/coronet/tools/s3.nim` (GLM)
 
 A port of PocketBase's `s3` package. It is synchronous: `std/httpclient` `HttpClient` with
 `-d:ssl`, a timeout, and no async (storage calls run inside synchronous handlers, the same as SQLite).
@@ -125,7 +125,7 @@ wrong. Path-style only. `tests/test_s3.nim` must also run the real HTTP transpor
    (`Failed to test the S3 filesystem. Raw error: ...`).
 5. Tests: extend `test_filesystem`, `test_api_backups`, `test_api_files` and `test_api_settings`
    with S3 variants against `tests/fakes3.nim`. A manual end-to-end check is also needed:
-   run fakes3 and `nimbase serve`, enable S3 through `PATCH /api/settings`, then upload a record
+   run fakes3 and `coronet serve`, enable S3 through `PATCH /api/settings`, then upload a record
    file, download it, request a thumbnail, back up, list, restore and test the connection.
 
 Out of scope, same as PB: moving existing files when the storage switches between local and S3.

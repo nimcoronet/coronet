@@ -1,6 +1,6 @@
 import std/[unittest, os, json, options, strutils, osproc]
-import nimbase, nimbase/dsl
-import nimbase/apis/base
+import coronet, coronet/dsl
+import coronet/apis/base
 
 ## A collection created by a normal user migration registered before the DSL
 ## declarations. Its name sorts before `0000000000_dsl_...`, so it exists when

@@ -1,8 +1,8 @@
-## Example: NimBase used as a library, with a typed-collections DSL
+## Example: Coronet used as a library, with a typed-collections DSL
 ## declaration, a custom route, a record hook, a cron job and a migration.
 ## Build:  nim c -r examples/custom/main.nim serve
 import std/[json, strutils]
-import nimbase, nimbase/dsl
+import coronet, coronet/dsl
 
 # Declared once in Nim: creates/migrates the collection and generates the
 # typed Post record plus find/save/delete helpers.

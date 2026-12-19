@@ -1,6 +1,6 @@
 import std/unittest
-import nimbase/tools/hook
-import nimbase/tools/router
+import coronet/tools/hook
+import coronet/tools/router
 
 type
   Ev = ref object of HookEvent

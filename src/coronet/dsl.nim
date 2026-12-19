@@ -1,7 +1,7 @@
 ## Typed collections DSL (optional). See docs/DSL-SPEC.md.
 ##
 ## .. code-block:: nim
-##   import nimbase, nimbase/dsl
+##   import coronet, coronet/dsl
 ##
 ##   collection posts, base:
 ##     title:  text(required = true, max = 200)
@@ -15,7 +15,8 @@
 ##
 ## The `collection` macro only parses and validates the declaration and emits
 ## calls to the plain procs below; nothing in core/ or apis/ depends on this
-## module. Compile with `-d:nimbaseDslDebug` to print the generated code.
+## module. Compile with `-d:coronetDslDebug` (or the deprecated `-d:nimbaseDslDebug`)
+## to print the generated code.
 
 import std/[macros, macrocache, json, options, strutils, hashes, tables, sets]
 import core/[types, records, collections, collections_db, fields, resolver, migrations]
@@ -298,8 +299,8 @@ proc syncDslCollection*(app: App, spec: DslCollection) =
 # ===========================================================================
 
 const
-  dslDeclared = CacheTable"nimbase.dsl.declared"   # collection name -> kind
-  dslCounter = CacheCounter"nimbase.dsl.counter"
+  dslDeclared = CacheTable"coronet.dsl.declared"   # collection name -> kind
+  dslCounter = CacheCounter"coronet.dsl.counter"
   SystemCollections = ["users", "_superusers"]
   AuthSystemFields = ["email", "emailVisibility", "verified", "password", "tokenKey"]
   CommonOptions = {"required": "bool", "hidden": "bool", "presentable": "bool",
@@ -734,8 +735,8 @@ proc genCollection(nameNode, kindNode, typeNode, body: NimNode): NimNode =
   result.add quote do:
     registerMigration(`migName`, proc (app: App) = syncDslCollection(app, `specIdent`))
 
-  when defined(nimbaseDslDebug):
-    echo "---- nimbase/dsl: collection ", coll, " ----\n", result.repr
+  when defined(coronetDslDebug) or defined(nimbaseDslDebug):
+    echo "---- coronet/dsl: collection ", coll, " ----\n", result.repr
 
 macro collection*(name, kind, body: untyped): untyped =
   ## Declares a typed collection. See docs/DSL-SPEC.md.

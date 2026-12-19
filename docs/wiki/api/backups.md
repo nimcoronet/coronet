@@ -1,6 +1,6 @@
 # Backups
 
-Source: `src/nimbase/apis/backups.nim`, `src/nimbase/core/app.nim`, `src/nimbase/core/filesystem.nim`, `src/nimbase/tools/zip.nim`, `src/nimbase/tools/inflate.nim`, `src/nimbase/apis/server.nim`
+Source: `src/coronet/apis/backups.nim`, `src/coronet/core/app.nim`, `src/coronet/core/filesystem.nim`, `src/coronet/tools/zip.nim`, `src/coronet/tools/inflate.nim`, `src/coronet/apis/server.nim`
 
 The Backups API lists, creates, uploads, downloads, deletes and restores data
 directory backups. Backups are stored in the local filesystem at
@@ -59,7 +59,7 @@ Global notes:
   older `@auto_pb_backup_*` files to the newest `settings.backups.cronMaxKeep`
   by modification time. Auto names are not accepted by the create endpoint's
   `^[a-z0-9_-]+\.zip$` validation.
-- **Hooks:** NimBase has no backup hooks (no `onBackupCreate` /
+- **Hooks:** Coronet has no backup hooks (no `onBackupCreate` /
   `onBackupRestore`). None of the backup endpoints fire hooks other than the
   activity logger writing request logs.
 
@@ -388,7 +388,7 @@ Superuser required.
 4. Perform `restoreBackup(app, key)` **synchronously inline** after composing
    the response (not backgrounded with a sleep as in PocketBase). On failure
    the error is swallowed for the client and written to stderr:
-   `[nimbase] failed to restore backup "<key>": <msg>`; the client still
+   `[coronet] failed to restore backup "<key>": <msg>`; the client still
    receives `204`.
 5. On success:
    - extract the zip (stored or deflated entries, 1 GiB per-entry bomb guard,
@@ -403,7 +403,7 @@ Superuser required.
    - remove the old data directory (warnings ignored).
 6. The CLI `serve` binds an `onTerminate` handler that, when `isRestart` is
    true, waits 500 ms and re-executes the current binary with the same command
-   line arguments (`execv`, POSIX). A host embedding NimBase as a library must
+   line arguments (`execv`, POSIX). A host embedding Coronet as a library must
    observe `store["__restartRequested"]` / `onTerminate` and perform its own
    restart/re-bootstrap.
 
@@ -457,7 +457,7 @@ If `meta.appName` is empty the name contains a double underscore
   `__pbAutoBackup__` job (see above); unlike PocketBase, auto-backup failure
   alerts are only written to the app log (no system alert email to
   superusers).
-- NimBase writes backup zips uncompressed (stored method 0) but restores both
+- Coronet writes backup zips uncompressed (stored method 0) but restores both
   stored and deflated entries; each entry is capped at 1 GiB uncompressed.
 - Restore is synchronous inline within the request rather than a delayed
   goroutine; the CLI waits 500 ms then `execv`s itself. There is no
@@ -527,4 +527,4 @@ await pb.backups.restore('wiki_backup.zip');
 - [Configuration and the data directory](../getting-started/configuration.md)
 - [Deployment](../getting-started/deployment.md)
 - [S3 storage](../concepts/s3-storage.md)
-- [NimBase wiki](../Home.md)
+- [Coronet wiki](../Home.md)

@@ -1,7 +1,7 @@
 # Migrations
-Source: `src/nimbase/core/migrations.nim`, `src/nimbase/core/app.nim`, `src/nimbase/cli.nim`, `src/nimbase/dsl.nim`, `src/nimbase/core/collections_db.nim`
+Source: `src/coronet/core/migrations.nim`, `src/coronet/core/app.nim`, `src/coronet/cli.nim`, `src/coronet/dsl.nim`, `src/coronet/core/collections_db.nim`
 
-NimBase has two migration layers:
+Coronet has two migration layers:
 
 1. **System migrations** in `_migrations` (one table in `data.db`, one in
    `auxiliary.db`) that create the system tables and collections on a fresh database.
@@ -85,7 +85,7 @@ proc revertMigrations*(app: App, count = 1): seq[string]
 - Migrations recorded in `_migrations` but no longer registered in the running
   program are ignored by `revertMigrations` (it only iterates registered migrations).
 
-CLI `nimbase migrate`:
+CLI `coronet migrate`:
 
 - `migrate up` (default): calls `app.bootstrap()` first (which already applies
   pending migrations), then `runMigrations(app)` and prints `No new migrations to
@@ -107,7 +107,7 @@ run as usual through `saveCollection`/`deleteCollection`.
 
 ```nim
 import std/[json, options]
-import nimbase
+import coronet
 
 registerMigration("20261218000000_create_posts",
   up = proc (app: App) =
@@ -134,7 +134,7 @@ sortable prefix (`YYYYMMDDHHMMSS_...` or a numeric prefix). `_migrations.file` i
 
 ## DSL-generated migrations
 
-`import nimbase/dsl` and each `collection` declaration at module top level emit:
+`import coronet/dsl` and each `collection` declaration at module top level emit:
 
 ```nim
 registerMigration("0000000000_dsl_<NNN>_<collection>_<hash>",

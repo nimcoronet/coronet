@@ -1,5 +1,5 @@
 import std/[strutils, unittest]
-import nimbase/tools/bcrypt
+import coronet/tools/bcrypt
 
 suite "bcrypt":
   test "OpenBSD $2a$ known vectors":

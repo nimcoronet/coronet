@@ -3,5 +3,6 @@ data/
 .env
 ui/node_modules/
 ui/dist/
+/coronet
 /nimbase
 *.exe

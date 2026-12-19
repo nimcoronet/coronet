@@ -1,5 +1,5 @@
 import std/[unittest, json, tables, options, strutils, os]
-import nimbase/core/[types, fields, records, filesystem]
+import coronet/core/[types, fields, records, filesystem]
 
 const StorageRoot = "tmp/test_records_storage"
 

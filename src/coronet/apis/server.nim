@@ -69,7 +69,7 @@ proc handleException*(e: RequestEvent, err: ref Exception) =
     e.writeError(400, "An error occurred while validating the submitted data.", v.errors)
   else:
     if e.app != nil and e.app.config.isDev:
-      stderr.writeLine("[nimbase] unhandled error: ", err.msg, "\n", err.getStackTrace())
+      stderr.writeLine("[coronet] unhandled error: ", err.msg, "\n", err.getStackTrace())
     e.writeError(500, "Something went wrong while processing your request.")
 
 proc sortedRootMiddlewares(app: App): seq[Middleware[RequestEvent]] =
@@ -93,7 +93,7 @@ proc dispatch*(app: App, e: RequestEvent) =
   except CatchableError as err:
     e.handleException(err)
   except Defect as err:
-    stderr.writeLine("[nimbase] defect while handling request: ", err.msg, "\n", err.getStackTrace())
+    stderr.writeLine("[coronet] defect while handling request: ", err.msg, "\n", err.getStackTrace())
     e.handleException(err)
 
 proc newRequest*(httpMethod, url: string, body = "", headers: HttpHeaders = nil,

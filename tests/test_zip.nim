@@ -1,6 +1,6 @@
 import std/[unittest, os, strutils, osproc, sequtils]
-import nimbase/tools/zip
-import nimbase/tools/inflate
+import coronet/tools/zip
+import coronet/tools/inflate
 
 proc clean(path: string) =
   if fileExists(path): removeFile(path)

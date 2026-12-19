@@ -1,6 +1,6 @@
 import std/unittest
 
-import nimbase/tools/multipart
+import coronet/tools/multipart
 
 proc makePart(headers: string, content: string): string =
   headers & "\r\n\r\n" & content

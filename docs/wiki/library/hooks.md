@@ -1,8 +1,8 @@
 # Hooks reference
-Source: `src/nimbase/core/types.nim`, `src/nimbase/core/app.nim`, `src/nimbase/tools/hook.nim`, `src/nimbase/core/records.nim`, `src/nimbase/core/collections_db.nim`, `src/nimbase/core/mails.nim`, `src/nimbase/core/settings.nim`, `src/nimbase/apis/base.nim`, `src/nimbase/apis/records_crud.nim`, `src/nimbase/apis/records_auth.nim`, `src/nimbase/apis/realtime.nim`, `src/nimbase/apis/collections.nim`, `src/nimbase/apis/settings.nim`, `src/nimbase/apis/files.nim`, `src/nimbase/apis/batch.nim`, `src/nimbase/dsl.nim`
+Source: `src/coronet/core/types.nim`, `src/coronet/core/app.nim`, `src/coronet/tools/hook.nim`, `src/coronet/core/records.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/mails.nim`, `src/coronet/core/settings.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/apis/records_auth.nim`, `src/coronet/apis/realtime.nim`, `src/coronet/apis/collections.nim`, `src/coronet/apis/settings.nim`, `src/coronet/apis/files.nim`, `src/coronet/apis/batch.nim`, `src/coronet/dsl.nim`
 
-Every extension point that runs user code in NimBase is a `Hook[T]` on `App` (plus
-the generic hook implementation in `nimbase/tools/hook.nim`, used by the `Hook` API
+Every extension point that runs user code in Coronet is a `Hook[T]` on `App` (plus
+the generic hook implementation in `coronet/tools/hook.nim`, used by the `Hook` API
 itself). Hooks are synchronous closures and follow PocketBase's chain model: each
 handler receives the event and must call `e.next()` to run the next handler and,
 finally, the built-in action for that hook.
@@ -109,7 +109,7 @@ middlewares](routing.md). `Record`'s `requestInfo` is a `RequestInfo` with
 | `onBootstrap` | `BootstrapEvent` | no | In `bootstrap()` before the databases are opened and system/user setup runs | `next()` runs the built-in bootstrap final action (DB open, system migrations, settings, collections, filesystem, system crons, user migrations, `bootstrapped = true`). Without `next()` bootstrap does nothing and leaves `bootstrapped == false` |
 | `onServe` | `ServeEvent` | no | In `serve()` after bootstrap and `registerApiRoutes` | `next()` prints the banner/installer URL, starts cron, the log-flush loop and the async HTTP listener. Without `next()` the listener, cron and flush loop never start (but `serve` still calls `runForever()`) |
 | `onTerminate` | `TerminateEvent` | no | In `terminate(app, isRestart)` (called by backup restore with `isRestart = true`; `serve` also bound a handler for restart) | `next()` runs the remaining handlers and finally `app.close()`. Without `next()` the app is not closed and `serve`'s restart handler is not reached |
-| `onSettingsReload` | `SettingsReloadEvent` | no | In `saveSettings` and `loadSettings`, before `app.settings` is replaced. `newApp` binds an internal handler (id `__nimbaseFilesystemRefresh__`, priority `1_000_000`) | `next()` assigns `app.settings` (saved copy or loaded merged object), then the internal handler rebuilds `app.filesystem` if `db` is non-nil. A handler that stops the chain prevents both the assignment and the filesystem refresh |
+| `onSettingsReload` | `SettingsReloadEvent` | no | In `saveSettings` and `loadSettings`, before `app.settings` is replaced. `newApp` binds an internal handler (id `__coronetFilesystemRefresh__`, priority `1_000_000`) | `next()` assigns `app.settings` (saved copy or loaded merged object), then the internal handler rebuilds `app.filesystem` if `db` is non-nil. A handler that stops the chain prevents both the assignment and the filesystem refresh |
 
 ### Record model hooks
 
@@ -258,25 +258,25 @@ overload).
 
 ## Typed hooks for DSL collections
 
-Collections declared with the `collection` macro of `nimbase/dsl` also get typed binders such as
+Collections declared with the `collection` macro of `coronet/dsl` also get typed binders such as
 `app.onPostCreate(proc (e: PostEvent) = e.post.slug = ...; e.next())`. They are bound on the
 same `onRecord*` hooks listed above (tagged with the collection name), so they share the chain,
 priorities and ids with untyped handlers. `e.next()` writes typed changes back to the record
 before the rest of the chain runs. The full list of binders and their semantics is in
 [Typed collections (DSL): Typed hooks](dsl.md#typed-hooks).
 
-## Built-in hooks registered by NimBase
+## Built-in hooks registered by Coronet
 
-For completeness, these handlers are bound to the same `App` hooks by NimBase:
+For completeness, these handlers are bound to the same `App` hooks by Coronet:
 
 | When bound | Hook | Id / priority | Purpose |
 |---|---|---|---|
-| `newApp` | `onSettingsReload` | `__nimbaseFilesystemRefresh__` / `1_000_000` | Calls `next()`, then rebuilds `app.filesystem` |
+| `newApp` | `onSettingsReload` | `__coronetFilesystemRefresh__` / `1_000_000` | Calls `next()`, then rebuilds `app.filesystem` |
 | `serve` | `onTerminate` | anonymous / priority 0 | Calls `next()`, then re-execs on `isRestart` after 500 ms |
 | `registerApiRoutes` | `onRecordAfterCreateSuccess` (tagged `_superusers`) | anonymous / 0 | Deletes the temporary installer superuser when another superuser is created |
 | `bindRecordAuthApi` | `onRecordCreateExecute`/`onRecordUpdateExecute` (tagged `_superusers`), `onRecordDelete` (tagged `_superusers`) | `pbSuperusersRecordSaveExec` / -99, `pbSuperusersRecordSaveExecUpdate` / -99, `pbSuperusersRecordDelete` / -99 | Keeps superusers verified and prevents deleting the last superuser |
-| `bindRecordAuthApi` | `onRecordUpdateExecute`, `onRecordDeleteExecute` | `nimbaseAuthRecordCleanup` / 0, `nimbaseAuthRecordCascadeDelete` / 99 | Auth cleanup (deletes linked `_otps`, `_mfas`, `_authOrigins`, `_externalAuths` on changes/deletion) |
-| `bindRecordCrudApi` | `onRecordDelete` (tagged `_superusers`), `onRecordCreateExecute`/`onRecordUpdateExecute` (tagged `_superusers`), `onRecordUpdateExecute`, `onRecordUpdate`, `onRecordDeleteExecute`, etc. | `nimbaseRecordsCrudSuperuserDeleteGuard` / -100, `nimbaseRecordsCrudSuperuserSaveExec` / -99, `pbExternalAuthVerifiedUpgrade` / 99, `pbOTPsResetOnTokenKeyChange` / 99, `pbAuthOriginsMfaResetOnPasswordChange` / 99, `pbRecordRefDeleteCleanup` / 99 | Superuser guard/verified + installer cleanup, proxy collection cleanup, auth side effects |
+| `bindRecordAuthApi` | `onRecordUpdateExecute`, `onRecordDeleteExecute` | `coronetAuthRecordCleanup` / 0, `coronetAuthRecordCascadeDelete` / 99 | Auth cleanup (deletes linked `_otps`, `_mfas`, `_authOrigins`, `_externalAuths` on changes/deletion) |
+| `bindRecordCrudApi` | `onRecordDelete` (tagged `_superusers`), `onRecordCreateExecute`/`onRecordUpdateExecute` (tagged `_superusers`), `onRecordUpdateExecute`, `onRecordUpdate`, `onRecordDeleteExecute`, etc. | `coronetRecordsCrudSuperuserDeleteGuard` / -100, `coronetRecordsCrudSuperuserSaveExec` / -99, `pbExternalAuthVerifiedUpgrade` / 99, `pbOTPsResetOnTokenKeyChange` / 99, `pbAuthOriginsMfaResetOnPasswordChange` / 99, `pbRecordRefDeleteCleanup` / 99 | Superuser guard/verified + installer cleanup, proxy collection cleanup, auth side effects |
 | `bindRealtimeApi` | `onCollectionUpdate`, `onCollectionAfterDeleteSuccess`, `onRecordAfterUpdateSuccess`, `onRecordAfterDeleteSuccess`, `onRecordAfterCreateSuccess` | anonymous / -99 (where set) | Resets realtime client auth on collection/record changes and broadcasts record events |
 
 Hooks added by your code with default priority 0 run around these built-ins according
@@ -288,7 +288,7 @@ to the priority/registration ordering rules above.
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-lifecycle"))
 
@@ -308,7 +308,7 @@ app.runCli()
 
 ```nim
 import std/[json, strutils]
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-record"))
 
@@ -334,7 +334,7 @@ app.onRecordAfterCreateSuccess.tagged("posts").bindFn(proc (e: RecordEvent) =
 
 ```nim
 import std/[json, options]
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-collection"))
 
@@ -352,7 +352,7 @@ app.onCollectionAfterCreateSuccess.bindFn(proc (e: CollectionEvent) =
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-mailer"))
 
@@ -378,7 +378,7 @@ sendMail(app, MailMessage(
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-realtime"))
 
@@ -401,7 +401,7 @@ app.runCli()
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-record-request"))
 
@@ -418,7 +418,7 @@ app.onRecordUpdateRequest.tagged("posts").bindFn(proc (e: RecordRequestEvent) =
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-auth"))
 
@@ -431,7 +431,7 @@ app.onRecordAuthRequest.tagged("users").bindFn(proc (e: RecordAuthRequestEvent) 
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-authflow"))
 
@@ -451,7 +451,7 @@ app.onRecordRequestPasswordResetRequest.tagged("users").bindFn(
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-collection-request"))
 
@@ -464,7 +464,7 @@ app.onCollectionCreateRequest.bindFn(proc (e: CollectionRequestEvent) =
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-settings"))
 
@@ -481,7 +481,7 @@ app.onSettingsUpdateRequest.bindFn(proc (e: SettingsRequestEvent) =
 ### File token
 
 ```nim
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-file-token"))
 app.onFileTokenRequest.tagged("users").bindFn(proc (e: FileTokenRequestEvent) =
@@ -493,7 +493,7 @@ app.onFileTokenRequest.tagged("users").bindFn(proc (e: FileTokenRequestEvent) =
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-file"))
 
@@ -506,7 +506,7 @@ app.onFileDownloadRequest.tagged("posts").bindFn(proc (e: FileDownloadRequestEve
 
 ```nim
 import std/json
-import nimbase
+import coronet
 
 let app = newApp(AppConfig(dataDir: "tmp/wiki_wiki-library-hooks-batch"))
 
@@ -517,11 +517,11 @@ app.onBatchRequest.bindFn(proc (e: BatchRequestEvent) =
 
 ## Public API signatures
 
-The following are the exported procs and macros of `import nimbase` and
-`import nimbase/dsl` that a library user calls. Details for each area are on the
+The following are the exported procs and macros of `import coronet` and
+`import coronet/dsl` that a library user calls. Details for each area are on the
 referenced pages.
 
-### Core types and errors (`nimbase/core/types`)
+### Core types and errors (`coronet/core/types`)
 
 ```nim
 proc newApiError*(status: int, message: string, data: JsonNode = nil): ref ApiError
@@ -556,7 +556,7 @@ well-known field names (`FieldNameId`, ...), system collection names
 Password/Realtime/ProtectedFile`). `tags` overloads exist for the tagged event types
 listed above.
 
-### App, filesystem selections, lifecycle (`nimbase/core/app`)
+### App, filesystem selections, lifecycle (`coronet/core/app`)
 
 ```nim
 proc dataPath*(app: App, parts: varargs[string]): string
@@ -570,9 +570,9 @@ proc terminate*(app: App, isRestart = false)
 proc hasSuperuser*(app: App): bool
 ```
 
-Constant: `FilesystemRefreshHookId = "__nimbaseFilesystemRefresh__"`.
+Constant: `FilesystemRefreshHookId = "__coronetFilesystemRefresh__"`.
 
-### Fields (`nimbase/core/fields`)
+### Fields (`coronet/core/fields`)
 
 ```nim
 method typeName*(f: Field): string {.base.}
@@ -602,7 +602,7 @@ proc registerBuiltinFields*()
 Each concrete field type overrides the base methods above. `FieldFactory` is
 `proc (): Field {.closure.}`.
 
-### Collections and collection persistence (`nimbase/core/collections`, `nimbase/core/collections_db`)
+### Collections and collection persistence (`coronet/core/collections`, `coronet/core/collections_db`)
 
 ```nim
 proc generateId*(): string
@@ -642,7 +642,7 @@ proc deleteCollection*(app: App, c: Collection)
 proc importCollections*(app: App, data: JsonNode, deleteMissing: bool)
 ```
 
-### Records (`nimbase/core/records`, `nimbase/core/resolver`, `nimbase/core/expand`)
+### Records (`coronet/core/records`, `coronet/core/resolver`, `coronet/core/expand`)
 
 ```nim
 proc newRecord*(c: Collection): Record
@@ -689,7 +689,7 @@ proc findFirstRecordByFilter*(app: App, c: Collection, filter: string, params: J
 proc canAccessRecord*(app: App, r: Record, requestInfo: RequestInfo, rule: Option[string]): bool
 ```
 
-`nimbase/core/expand` is not re-exported by `nimbase`; import it explicitly:
+`coronet/core/expand` is not re-exported by `coronet`; import it explicitly:
 
 ```nim
 const MaxExpandDepth* = 6
@@ -737,7 +737,7 @@ proc runMigrations*(app: App): seq[string]
 proc revertMigrations*(app: App, count = 1): seq[string]
 ```
 
-### Request events (`nimbase/core/request`)
+### Request events (`coronet/core/request`)
 
 ```nim
 proc setHeader*(e: RequestEvent, key, value: string)
@@ -763,7 +763,7 @@ proc requestInfo*(e: RequestEvent): RequestInfo
 proc bearerToken*(e: RequestEvent): string
 ```
 
-### Mails (`nimbase/core/mails`) and mailer (`nimbase/tools/mailer`)
+### Mails (`coronet/core/mails`) and mailer (`coronet/tools/mailer`)
 
 ```nim
 proc htmlEscape*(s: string): string
@@ -784,7 +784,7 @@ mailer exports `SmtpAuthPlain`, `SmtpAuthLogin`, `DefaultTimeoutMs`, `MailAddres
 `rfc5322Date`, `buildMime`, `sendmail`, `setSocketTimeouts` and `sendSmtp`; see
 [Mailer](mailer.md).
 
-### Filesystem (`nimbase/core/filesystem`)
+### Filesystem (`coronet/core/filesystem`)
 
 ```nim
 method upload*(fs: FileSystem, content: string, key: string) {.base.}
@@ -857,14 +857,14 @@ proc realIp*(e: RequestEvent): string
 proc isIPInList*(ipsOrSubnets: openArray[string], ip: string): bool
 ```
 
-### CLI (`nimbase/cli`)
+### CLI (`coronet/cli`)
 
 ```nim
-const NimbaseVersion* = "0.1.0"
+const CoronetVersion* = "0.1.0"
 proc runCli*(app: App, cmdline: seq[string] = commandLineParams())
 ```
 
-### Tools re-exported by `nimbase` (`security`, `datetime`, `cron`, `hook`, `router`, `mailer`, `multipart`)
+### Tools re-exported by `coronet` (`security`, `datetime`, `cron`, `hook`, `router`, `mailer`, `multipart`)
 
 ```nim
 # security
@@ -963,16 +963,16 @@ proc setSocketTimeouts*(sock: Socket, readMs, writeMs: int)
 proc sendSmtp*(cfg: SmtpConfig, m: Message)
 ```
 
-`nimbase/tools/multipart` is re-exported through `types`:
+`coronet/tools/multipart` is re-exported through `types`:
 `parseHeaderParams`, `boundaryFromContentType`, `parseMultipart`, `parseUrlEncoded`.
 
 ### Re-exported SQLite and multipart helpers
 
-`nimbase/core/types` exports `nimbase/db/sqlite` and `nimbase/tools/multipart`, so
-these are available after `import nimbase`:
+`coronet/core/types` exports `coronet/db/sqlite` and `coronet/tools/multipart`, so
+these are available after `import coronet`:
 
 ```nim
-# nimbase/db/sqlite
+# coronet/db/sqlite
 const DefaultPragmas*
 type
   DbError* = object of CatchableError
@@ -1031,7 +1031,7 @@ proc quoteIdent*(name: string): string
 proc backupTo*(db: DbConn, destPath: string)
 proc stmtCacheSize*(db: DbConn): int
 
-# nimbase/tools/multipart
+# coronet/tools/multipart
 type
   UploadedFile* = object
     fieldName*, filename*, contentType*, content*, originalName*: string
@@ -1044,7 +1044,7 @@ proc parseMultipart*(body, boundary: string): FormData
 proc parseUrlEncoded*(body: string): seq[(string, string)]
 ```
 
-### `nimbase/dsl`
+### `coronet/dsl`
 
 ```nim
 type
@@ -1088,7 +1088,7 @@ macro collection*(name, kind, body: untyped): untyped
 macro collection*(name, kind, typeName, body: untyped): untyped
 ```
 
-`nimbase/dsl` also re-exports `std/options`, `std/json`, `datetime`, `multipart`,
+`coronet/dsl` also re-exports `std/options`, `std/json`, `datetime`, `multipart`,
 `types`, `records` and `migrations`. Each `collection` declaration additionally
 generates `const <name>Collection*: DslCollection`, the type `<TypeName>*`, and
 `to<TypeName>*`, `apply*(r: Record, p: <TypeName>)`, `toRecord*(p: <TypeName>, app: App): Record`,
@@ -1100,7 +1100,7 @@ see below); see [Typed collections (DSL)](dsl.md).
 
 ## See also
 
-- [Embedding NimBase](embedding.md)
+- [Embedding Coronet](embedding.md)
 - [App lifecycle](app-lifecycle.md)
 - [Routing and middlewares](routing.md)
 - [Working with records](records.md)
