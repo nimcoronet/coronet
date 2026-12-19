@@ -27,6 +27,7 @@ documents all of it. Every page states the source files it describes.
 - [Backups](concepts/backups.md)
 - [Logs](concepts/logs.md)
 - [Cron jobs](concepts/crons.md)
+- [Multi-tenancy (Coronet extension)](concepts/multi-tenancy.md)
 
 ## 3. HTTP API reference
 - [Overview: errors, pagination, fields, expand, rate limits](api/overview.md)

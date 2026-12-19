@@ -40,6 +40,7 @@ Inside the repository, compile a library program with `--path:src` (or build fro
 | `coronet/apis/server` | HTTP dispatch, exception mapping, `testRequest`, `listenAndServe` |
 | `coronet/apis/middlewares` | Built-in CORS, auth, rate-limit, body-limit and logging middlewares |
 | `coronet/apis/helpers` | `inherit`, `requireCollection`, IP helpers |
+| `coronet/tenants` | Multi-tenant host (`TenantHost`, `serveTenants`) |
 | `coronet/cli` | `runCli`, `CoronetVersion` |
 | `coronet/tools/security` | Random strings, hashing, base64url, AES-256-GCM, JWT |
 | `coronet/tools/datetime` | `PbDateTime` parsing/formatting/arithmetic |
@@ -128,6 +129,7 @@ set to `""`.
 | `encryptionEnv` | `string` | `""` | Name of an environment variable holding a 32-byte key; when set, the stored settings JSON is encrypted with AES-256-GCM |
 | `queryTimeoutMs` | `int` | `0` | Per-statement SQLite timeout ms; `newApp` normalizes `<= 0` to `DefaultQueryTimeoutMs = 30000`; `bootstrap` passes it to both `openDb` calls (SQLite progress handler; timeout raises `DbError` `SQLITE_INTERRUPT`). |
 | `hideStartBanner` | `bool` | `false` | Suppresses the startup banner; combined with `ServeConfig.showStartBanner` (banner shown only if both true). Installer URL still prints when no superuser. |
+| `sqliteCacheKb` | `int` | `0` | Per-connection SQLite page cache in KiB (`openDb` `cacheKb`); `0` keeps the default `cache_size = -32000` (32 MB). The multi-tenant host sets 8000 per tenant. |
 
 ### `ServeConfig`
 
@@ -245,6 +247,14 @@ The admin UI is embedded at compile time from `src/coronet/ui_dist/`
   original arguments.
 - The library layer is synchronous (handlers, hooks and SQLite calls); only HTTP,
   SSE and large file streaming are async.
+
+## Multi-tenancy
+
+`import coronet` also exports the multi-tenant host API (`src/coronet/tenants.nim`): one
+process, many tenants, one SQLite data dir per tenant (`newTenantHost` +
+`createTenant`/`getOrOpen` + `serveTenants`), with a per-tenant `configure` callback for
+hooks and routes. It is opt-in and does not change single-tenant behaviour. See
+[Multi-tenancy](../concepts/multi-tenancy.md) for modes, limits and isolation guarantees.
 
 ## See also
 

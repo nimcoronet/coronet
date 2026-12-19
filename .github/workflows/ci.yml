@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   unit:
     runs-on: ubuntu-latest
@@ -228,4 +232,65 @@ jobs:
             tmp/kotlin/co-smoke.out
             tmp/kotlin/ref.log
             tmp/kotlin/co.log
+          if-no-files-found: ignore
+
+  dart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Dart SDK (stable)
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Cache Nim 2.4.2
+        id: cache-nim
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/nim-2.4.2
+          key: nim-2.4.2-linux_x64
+      - name: Install Nim 2.4.2
+        if: steps.cache-nim.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.cache"
+          curl -fsSL https://nim-lang.org/download/nim-2.4.2-linux_x64.tar.xz -o /tmp/nim-2.4.2-linux_x64.tar.xz
+          tar -xJf /tmp/nim-2.4.2-linux_x64.tar.xz -C "$HOME/.cache"
+      - name: Add Nim to PATH
+        run: echo "$HOME/.cache/nim-2.4.2/bin" >> "$GITHUB_PATH"
+      - name: Cache nimble packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-${{ runner.os }}-${{ hashFiles('coronet.nimble') }}
+          restore-keys: nimble-${{ runner.os }}-
+      - name: Install Nim dependencies
+        run: nimble install -y --depsOnly
+      - name: Build Coronet
+        run: nim c -d:release --hints:off --warnings:off --nimcache:tmp/nc/dart/bin -o:tmp/coronet-dart src/coronet_main.nim
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: false
+      - name: Cache reference PocketBase
+        id: cache-pbref
+        uses: actions/cache@v4
+        with:
+          path: tmp/pocketbase-ref
+          key: pbref-${{ hashFiles('scripts/build-pocketbase-ref.sh') }}
+      - name: Build reference PocketBase (v0.43.1 source)
+        if: steps.cache-pbref.outputs.cache-hit != 'true'
+        run: bash scripts/build-pocketbase-ref.sh
+      - name: Run Dart client smoke test
+        env:
+          E2E_REF_BIN: ${{ github.workspace }}/tmp/pocketbase-ref
+        run: bash tests/dart/run.sh
+      - name: Upload Dart smoke logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dart-smoke-logs
+          path: |
+            tmp/dart/ref-smoke.out
+            tmp/dart/co-smoke.out
+            tmp/dart/ref.log
+            tmp/dart/co.log
           if-no-files-found: ignore

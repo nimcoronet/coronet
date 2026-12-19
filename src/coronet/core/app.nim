@@ -376,9 +376,11 @@ proc bootstrap*(app: App) =
   app.onBootstrap.trigger(ev, proc (e: BootstrapEvent) =
     createDir(app.config.dataDir)
     app.db = openDb(app.dataPath("data.db"),
-      queryTimeoutMs = app.config.queryTimeoutMs)
+      queryTimeoutMs = app.config.queryTimeoutMs,
+      cacheKb = app.config.sqliteCacheKb)
     app.auxDb = openDb(app.dataPath("auxiliary.db"),
-      queryTimeoutMs = app.config.queryTimeoutMs)
+      queryTimeoutMs = app.config.queryTimeoutMs,
+      cacheKb = app.config.sqliteCacheKb)
     runSystemMigrations(app)
     app.loadSettings()
     app.reloadCollections()
@@ -388,8 +390,9 @@ proc bootstrap*(app: App) =
     app.bootstrapped = true)
 
 proc close*(app: App) =
-  ## Flushes logs and closes the databases.
+  ## Stops the cron scheduler, flushes logs and closes the databases.
   if app.db.isNil: return
+  if not app.cron.isNil: app.cron.stop()
   app.flushLogs()
   app.db.close()
   app.auxDb.close()

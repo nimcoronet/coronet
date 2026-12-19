@@ -6,7 +6,7 @@ Coronet is a PocketBase-compatible backend written in Nim 2.4. It targets the Po
 
 ## Runtime model
 
-- One OS thread runs a `std/asyncdispatch` event loop with `std/asynchttpserver` (vendored as `src/coronet/vendor/asynchttpserver.nim`, unchanged except that a request without `Content-Length` gets an empty body instead of `411`). The HTTP server accepts requests and calls `app.dispatch(e)` **synchronously** (wrapped in `{.cast(gcsafe).}`).
+- One OS thread runs a `std/asyncdispatch` event loop with `std/asynchttpserver` (vendored as `src/coronet/vendor/asynchttpserver.nim`, unchanged except that a request without `Content-Length` gets an empty body instead of `411`). The HTTP server accepts requests, maps each to an App through a request resolver (single-tenant mode: a fixed App; see [Multi-tenancy](../concepts/multi-tenancy.md)) and then calls `app.dispatch(e)` **synchronously** (wrapped in `{.cast(gcsafe).}`).
 - Request handlers, hooks and database calls are synchronous plain closures, not `{.async.}`. SQLite writes are serialised. Only the HTTP server, realtime SSE fan-out, and file streaming are async.
 - A response may carry a `stream` callback (`proc(sock: AsyncSocket): Future[void]`) in `Response.stream`. For SSE and large file downloads the server writes the status line and headers, sets `Connection: close` if absent, awaits the callback, then closes the socket.
 - Outbound email is queued to a background `Thread` fed by a `Channel[string]` in `core/mails.nim`; SMTP/sendmail work runs off the event loop, while mailer hooks fire synchronously before queueing (see [Hook system](hook-system.md)).
@@ -69,6 +69,7 @@ src/coronet/
     health.nim, settings.nim, collections.nim, records_crud.nim, records_auth.nim,
     realtime.nim, files.nim, logs.nim, crons.nim, batch.nim, backups.nim, llms.nim
   cli.nim                       parseopt CLI (serve, superuser, migrate, version)
+  tenants.nim                   multi-tenant host: resolver, LRU, per-tenant open/evict
   dsl.nim                       optional typed-collections macro (not imported by core/apis)
   vendor/sqlite/, vendor/stb/   vendored SQLite amalgamation and stb libraries (C, compiled in)
 ui/                             Vite + React + Bootstrap dashboard (embedded into binary)
@@ -78,7 +79,7 @@ docs/                           specs, PocketBase notes, wiki
 
 Package dependencies are limited to the Nim compiler (`>= 2.2.0`), `nimcrypto` and `regex` (`coronet.nimble`). Internal modules are imported by category path (for example `import coronet/core/[app, records]` or `import coronet/apis/server`).
 
-The public `coronet` module exports `core/[types, app, fields, collections, collections_db, records, resolver, tokens, settings, logs, migrations, request, mails, filesystem]`, `apis/[base, server, middlewares, helpers]`, `cli`, and `tools/[security, datetime, cron, hook, router, mailer]`. The optional typed-collections DSL lives in `coronet/dsl` and must be imported explicitly.
+The public `coronet` module exports `core/[types, app, fields, collections, collections_db, records, resolver, tokens, settings, logs, migrations, request, mails, filesystem]`, `apis/[base, server, middlewares, helpers]`, `tenants`, `cli`, and `tools/[security, datetime, cron, hook, router, mailer]`. The optional typed-collections DSL lives in `coronet/dsl` and must be imported explicitly.
 
 ## App lifecycle
 
@@ -91,7 +92,7 @@ The public `coronet` module exports `core/[types, app, fields, collections, coll
 `bootstrap()` is idempotent (`bootstrapped` flag). It triggers `onBootstrap` with a final callback that performs, in order:
 
 1. `createDir(dataDir)`.
-2. Open `data.db` into `app.db` and `auxiliary.db` into `app.auxDb`, using `DefaultPragmas` and `app.config.queryTimeoutMs` (set per-statement SQLite progress-handler timeout; `DefaultQueryTimeoutMs = 30000`).
+2. Open `data.db` into `app.db` and `auxiliary.db` into `app.auxDb`, using `DefaultPragmas` (with the `cache_size` pragma replaced by `app.config.sqliteCacheKb` KiB when it is > 0) and `app.config.queryTimeoutMs` (set per-statement SQLite progress-handler timeout; `DefaultQueryTimeoutMs = 30000`).
 3. `runSystemMigrations(app)`:
    - `auxiliary.db`: creates `_logs` table/indexes if not exists, creates `_migrations`, marks `1640988000_aux_init.go`.
    - `data.db`: creates `_migrations`; if `1640988000_init.go` is not yet marked, in one transaction creates `_collections`, `_params`, system collections (`_superusers`, `_externalAuths`, `_mfas`, `_otps`, `_authOrigins`, default `users` collection with id `_pb_users_auth_`), and marks the init migration.
@@ -109,7 +110,7 @@ The public `coronet` module exports `core/[types, app, fields, collections, coll
 
 Because `onBootstrap` handlers wrap the final callback, a handler that does not call `e.next()` stops the default bootstrap work (same chain semantics as all hooks).
 
-`close()` flushes logs, closes `db` and `auxDb`, nils them and resets `bootstrapped = false`. `terminate(app, isRestart = false)` triggers `onTerminate` with a final callback that calls `app.close()`.
+`close()` stops the cron scheduler (`app.cron.stop()`), flushes logs, closes `db` and `auxDb`, nils them and resets `bootstrapped = false`. `terminate(app, isRestart = false)` triggers `onTerminate` with a final callback that calls `app.close()`.
 
 `hasSuperuser()` counts `_superusers` rows whose email is not the temporary installer email `__pbinstaller@example.com`.
 
@@ -129,6 +130,10 @@ Because `onBootstrap` handlers wrap the final callback, a handler that does not 
 5. Calls `runForever()` to run the async event loop until exit.
 
 `ServeConfig` fields (with defaults): `httpAddr = "127.0.0.1:8090"`, `allowedOrigins = @["*"]`, `publicDir = ""`, `indexFallback = true`, `showStartBanner = true`. When `publicDir` is non-empty and exists, it serves static files at `/{path...}` with directory `index.html` handling and optional SPA fallback; otherwise unmatched GET paths answer 404 JSON with `"File not found."` like PocketBase's static route.
+
+### Multi-tenant serving
+
+`serveTenants(host, address)` (`src/coronet/tenants.nim`) serves many tenants from one process, opt-in and separate from the single-tenant flow above: every accepted request is first mapped to a tenant App by a `RequestResolver` (subdomain or path prefix, from operator config only), then dispatched through that App's router unchanged. It runs one log-flush loop and one idle-sweep loop for the whole host; each open tenant's cron runs while it stays open. A restore never re-execs the process — it evicts just that tenant ~500 ms later and the next request reopens it. The open-tenant lifecycle (LRU, pinning, failure 503s, `maxOpen`/idle limits) is documented in [Multi-tenancy](../concepts/multi-tenancy.md).
 
 ## Data directory layout
 
@@ -175,7 +180,9 @@ Unknown flags fail with `Error: unknown flag --<name>` and exit 1. The first pos
 - `testRequest(app, method, url, body, headers)` — in-process request/response without sockets, used by unit tests; stream responses are not executed.
 - `registerApiRoutes` also binds `GET /llm.txt`, `/llms.txt`, `/llms-full.txt` (`apis/llms.nim`) serving compile-time docs per `settings.llms.enabled`.
 - `newRequest` — parses URL/method/query/headers, sets `remoteIp` and `realIp` to the socket IP (`127.0.0.1` in tests).
-- `listenAndServe(app, address, maxBody = DefaultMaxBody)` — `newAsyncHttpServer(reuseAddr = true, maxBody = 256 * 1024 * 1024)`, parses `host:port`, listens, and accepts requests in a loop (`acceptRequest` when ready, otherwise sleeps 50 ms). Per-request body limits are enforced by middleware (global 32 MB; per-record collection limit; uploads/batch override). `HEAD` requests write headers and `Content-Length` but no body.
+- `singleAppResolver(app)` — the `RequestResolver` used by single-tenant mode: every request maps to `app`, paths unchanged.
+- `listenAndServeResolved(resolver, address, maxBody = DefaultMaxBody)` — the HTTP loop itself: each accepted request goes through `handleHttpResolved`, which calls `resolver(method, Host header, path, rawQuery)` **before** any `RequestEvent` exists and then either dispatches the returned App at the returned path (recording `request.basePath`), answers the resolver's own response (301 prefix redirect; 404 no-tenant; 503 tenant unavailable / too many active), or 500 on an unexpected resolver exception. The returned `finish` callback runs once the response — including a stream — is fully written (used by the multi-tenant host to unpin in-flight counting).
+- `listenAndServe(app, address, maxBody = DefaultMaxBody)` — thin wrapper over `listenAndServeResolved(singleAppResolver(app), ...)` with unchanged single-tenant behaviour.
 - `parseAddress(address)` — splits on the last `:`; a missing colon defaults the port to 8090.
 
 `apis/admin_ui.nim` embeds `src/coronet/ui_dist/` at compile time and serves it at `/_/` via `GET /_/{path...}` (details in [Developing the dashboard](../admin-ui/development.md)).

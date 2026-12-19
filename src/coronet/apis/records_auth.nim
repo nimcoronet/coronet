@@ -2346,7 +2346,8 @@ proc oauth2ConfirmationRedirect(e: RequestEvent, state, key,
       htmlEscape(redirectIP) & "</strong>).</p>\n" &
     "        <p><strong>If you don't recognize the above IP addresses, please cancel the authentication.</strong></p>\n" &
     "    </main>\n\n" &
-    "    <form action=\"/api/oauth2-redirect/confirm\" method=\"POST\" class=\"wrapper sm m-t-base\">\n" &
+    "    <form action=\"" & htmlEscape(e.request.basePath) &
+      "/api/oauth2-redirect/confirm\" method=\"POST\" class=\"wrapper sm m-t-base\">\n" &
     "        <input type=\"hidden\" name=\"state\" value=\"" & htmlEscape(state) & "\">\n" &
     "        <div><button type=\"submit\" name=\"key\" value=\"" & htmlEscape(key) &
       "\" class=\"btn lg block\">Confirm authentication</button></div>\n" &

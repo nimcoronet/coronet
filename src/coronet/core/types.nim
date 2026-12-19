@@ -201,6 +201,7 @@ type
     pathParams*: seq[(string, string)]
     host*: string
     scheme*: string           ## "http" / "https"
+    basePath*: string         ## stripped tenant prefix ("/t/acme"); "" when none
 
   StreamProc* = proc (sock: AsyncSocket): Future[void] {.closure, gcsafe.}
 
@@ -355,6 +356,7 @@ type
     encryptionEnv*: string        ## env var name holding a 32 char settings encryption key
     queryTimeoutMs*: int
     hideStartBanner*: bool
+    sqliteCacheKb*: int            ## per-connection SQLite page cache in KiB; 0 = DefaultPragmas
 
   App* = ref object
     config*: AppConfig

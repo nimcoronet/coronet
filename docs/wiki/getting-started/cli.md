@@ -20,6 +20,8 @@ Usage:
   coronet superuser update EMAIL PASS    change a superuser password
   coronet superuser delete EMAIL         delete a superuser
   coronet migrate [up|down N|history]    run/revert registered migrations
+  coronet typegen --lang=ts|kotlin [--out=FILE] [--package=P] [--serializable]
+                                         generate TypeScript/Kotlin types for the collections
   coronet version                        print the version
 
 Flags:
@@ -168,6 +170,17 @@ Migrations are registered in Nim code with `registerMigration(file, up, down)` a
 `_migrations` table of `data.db`; see [Migrations](../library/migrations.md). Note that because
 `serve` (and every other command) runs bootstrap, a migration reverted with `migrate down` while
 still registered is re-applied by the next bootstrap/serve.
+
+### `typegen`
+
+```text
+coronet typegen --lang=ts|kotlin [--out=FILE] [--package=NAME] [--serializable] [--dir=PATH]
+```
+
+Bootstraps the app from `--dir` and prints TypeScript interfaces (with a `TypedPocketBase` type for
+the JS SDK) or Kotlin data classes for the collections, to `--out` or stdout. `typegen` parses its
+own flags, so it must be the first positional argument. Details and examples:
+[Type generation](../library/typegen.md).
 
 ### `version` and `help`
 

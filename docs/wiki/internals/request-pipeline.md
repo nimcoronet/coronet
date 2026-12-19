@@ -1,18 +1,36 @@
 # Request pipeline
 
-Source: `src/coronet/apis/server.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/llms.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/core/request.nim`, `src/coronet/core/types.nim`, `src/coronet/tools/router.nim`, `src/coronet/tools/hook.nim`, `src/coronet/apis/records_crud.nim`
+Source: `src/coronet/apis/server.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/llms.nim`, `src/coronet/apis/middlewares.nim`, `src/coronet/apis/helpers.nim`, `src/coronet/core/request.nim`, `src/coronet/core/types.nim`, `src/coronet/tools/router.nim`, `src/coronet/tools/hook.nim`, `src/coronet/apis/records_crud.nim`, `src/coronet/tenants.nim` (multi-tenant resolver)
 
 An HTTP request enters through `apis/server.nim`, is wrapped in a `RequestEvent`, matched by the router, and passed through a priority-ordered middleware chain that ends in the route handler (or a 404/405 handler). Handlers run synchronously, write to a `Response`, or install an async stream callback for SSE and file downloads.
 
 ## From socket to RequestEvent
 
-`listenAndServe` uses `newAsyncHttpServer` from the vendored `src/coronet/vendor/asynchttpserver.nim` (the stdlib module with the `411` for bodiless POSTs removed) with `(reuseAddr = true, maxBody = 256 * 1024 * 1024)` (`DefaultMaxBody`). For each accepted request, `handleHttp` builds:
+`listenAndServeResolved(resolver, address, maxBody = DefaultMaxBody)` uses `newAsyncHttpServer` from the vendored `src/coronet/vendor/asynchttpserver.nim` (the stdlib module with the `411` for bodiless POSTs removed) with `(reuseAddr = true, maxBody = 256 * 1024 * 1024)` (`DefaultMaxBody`). For each accepted request, `handleHttpResolved` builds a `Request` (method, path, query, headers, body, `remoteIp` from the socket peer) and then calls the **request resolver**:
+
+```nim
+type RequestResolver* = proc (httpMethod, hostHeader, path,
+                              rawQuery: string): ResolvedRequest {.closure, gcsafe.}
+```
+
+Resolution happens **before any `RequestEvent` exists**, so it can only use operator configuration (never per-tenant `trustedProxy` settings, which do not exist yet). The `ResolvedRequest` outcome is one of:
+
+| Outcome | Response |
+|---|---|
+| `roApp` | dispatch `app` at the (possibly rewritten) `path`, with `request.basePath` set to the stripped prefix (`""` when none); the optional `finish` callback runs once the response — including a stream — is fully written |
+| `roRedirect` | 301 with the returned `Location` (multi-tenant prefix mode: `/t/<slug>` → `/t/<slug>/`, query kept) |
+| `roNotFound` | PocketBase-shaped 404 JSON `"The requested resource wasn't found."` |
+| `roUnavailable` / `roTooMany` | 503 `"Tenant temporarily unavailable."` / `"Too many active tenants, try again later."` |
+
+An unexpected resolver exception is logged to stderr and answered with the generic 500. Single-tenant `listenAndServe(app, address, maxBody)` is a thin wrapper that uses `singleAppResolver(app)`: every request maps to the same app with the path unchanged, so single-tenant behaviour is identical to the pre-resolver design. The multi-tenant resolver lives in `src/coronet/tenants.nim` ([Multi-tenancy](../concepts/multi-tenancy.md)).
+
+For the `roApp` case, `handleHttpResolved` then builds:
 
 - `RequestEvent(app, request, response)` with a fresh `Response(status: 0, headers: newHttpHeaders())`.
-- `Request` fields: uppercase `httpMethod`, `path` (from parsed URL path), `rawQuery`, decoded `query` pairs from `parseQueryString`, `headers`, `body`, `remoteIp` (socket peer hostname passed by asynchttpserver), `realIp` initialized from the same value, `pathParams` later filled by the router, `host`, `scheme: "http"`.
-- `dispatch(app, e)` is called inside `{.cast(gcsafe).}`. The error adapter and response writer then send the response.
+- `Request` fields: uppercase `httpMethod`, `path` (rewritten by the resolver), `rawQuery`, decoded `query` pairs from `parseQueryString`, `headers`, `body`, `remoteIp` (socket peer hostname passed by asynchttpserver), `realIp` initialized from the same value, `pathParams` later filled by the router, `host`, `scheme: "http"`, `basePath` (stripped tenant prefix or `""`).
+- `dispatch(app, e)` is called inside `{.cast(gcsafe).}`. The error adapter and response writer then send the response, and `finish()` runs last (in a `finally`).
 
-`testRequest(app, method, url, body, headers)` performs the same pipeline in-process without sockets and returns the `Response`. If `body` is non-empty and no `Content-Type` header was supplied, it sets `application/json`. Stream responses are not executed in `testRequest`.
+`testRequest(app, method, url, body, headers)` performs the same pipeline in-process without sockets and returns the `Response`. If `body` is non-empty and no `Content-Type` header was supplied, it sets `application/json`. Stream responses are not executed in `testRequest`. A `TenantHost` has its own `testRequest(host, ...)` (`src/coronet/tenants.nim`) that goes through the tenant resolver first (Host header and/or prefix).
 
 ## Routing and matching
 
@@ -103,7 +121,7 @@ Response helpers on `RequestEvent` (`core/request.nim`):
 
 Header/query access: `e.setHeader(key, value)`, `e.pathParam(name)`, `e.queryParam(name)` (first decoded value or `""`), `e.hasQueryParam(name)`, `e.header(name)` (case-insensitive `HttpHeaders.getOrDefault`), `e.contentType()`.
 
-When `dispatch` finishes and `response.written` is still false, it sets `response.status = 204`. For HTTP writes, `handleHttp` defaults status 0 to 200, sends streams with `Connection: close` if unset and closes the socket afterwards, or calls `req.respond(HttpCode(status), body, headers)`. `HEAD` requests get a manually written status line and headers including `Content-Length` equal to the body length, with no body. For `stream` responses, the headers are written directly; file downloads write chunks (`StreamChunkSize = 64 KiB` in `apis/files.nim`).
+When `dispatch` finishes and `response.written` is still false, it sets `response.status = 204`. For HTTP writes, `writeResponseTo` defaults status 0 to 200, sends streams with `Connection: close` if unset and closes the socket afterwards, or calls `req.respond(HttpCode(status), body, headers)`. `HEAD` requests get a manually written status line and headers including `Content-Length` equal to the body length, with no body. For `stream` responses, the headers are written directly; file downloads write chunks (`StreamChunkSize = 64 KiB` in `apis/files.nim`).
 
 ## Error conversion
 
@@ -139,7 +157,7 @@ Note that a successful request to a route that writes a 400/500 validation respo
 
 ## Streaming and realtime
 
-- `Response.stream` is used by `GET /api/realtime` for the SSE connection and by file downloads. In `handleHttp`, stream responses write the status line and headers manually, set `Connection: close` unless already present, await the stream callback with the client socket, catch `CatchableError` silently, then close the socket.
+- `Response.stream` is used by `GET /api/realtime` for the SSE connection and by file downloads. In `writeResponseTo`, stream responses write the status line and headers manually, set `Connection: close` unless already present, await the stream callback with the client socket, catch `CatchableError` silently, then close the socket.
 - File tokens (`POST /api/files/token`) return a JWT with type `file` for authenticated records; the handler triggers `onFileTokenRequest` whose final callback writes `{"token": ev.token}`. `GET /api/files/{collection}/{recordId}/{filename}` handles `?thumb=`, `?download=1`, `?token=` and triggers `onFileDownloadRequest` with a final stream-writing callback.
 - Realtime clients are stored on `app.realtimeClients`; record/collection after-success hooks broadcast events to subscribed clients and run per-client API rule checks and `onRealtimeMessageSend` hooks. See [Realtime](../concepts/realtime.md).
 
@@ -150,6 +168,7 @@ Note that a successful request to a route that writes a 400/500 validation respo
 - [Hook system](hook-system.md)
 - [HTTP API overview](../api/overview.md)
 - [API rules](../concepts/api-rules.md)
+- [Multi-tenancy](../concepts/multi-tenancy.md)
 - [Realtime](../concepts/realtime.md)
 - [Files and thumbnails](../concepts/files-and-thumbnails.md)
 - [Compatibility with PocketBase](compatibility.md)

@@ -6,7 +6,7 @@ when defined(posix):
 import ../core/[types, app, request, records, tokens, logs, collections_db]
 import ../tools/[security, mime, cron]
 import server, admin_ui, llms, middlewares, health, collections, settings, logs as logsApi,
-       crons, records_crud, records_auth, records_anonymous, realtime, files, batch, backups, sql
+       crons, records_crud, records_auth, records_anonymous, realtime, files, batch, backups, sql, openapi
 
 export server
 
@@ -78,6 +78,7 @@ proc registerApiRoutes*(app: App, cfg = defaultServeConfig()) =
   bindCronsApi(app, api)
   bindBatchApi(app, api)
   bindBackupsApi(app, api)
+  bindOpenApi(app, api)
   bindSqlApi(app, api)
   bindAdminUi(app)
   bindLlmText(app)

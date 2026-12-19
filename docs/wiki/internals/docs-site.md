@@ -51,6 +51,34 @@ the generated `site/` directory with `actions/upload-pages-artifact`. The `deplo
 artifact to GitHub Pages with `actions/deploy-pages` using the `pages` concurrency group and the
 `pages: write` / `id-token: write` permissions.
 
+## Landing page
+
+The home page (`docs/index.md`) is a custom Material template instead of the default page
+layout. Front matter sets `template: home.html` and `hide: [navigation, toc]`; `mkdocs.yml`
+registers the theme override directory with `theme.custom_dir: docs/overrides` and loads
+`docs/stylesheets/home.css` through `extra_css`.
+
+`docs/overrides/home.html` extends Material's `main.html` and overrides only the `tabs` and
+`content` blocks:
+
+- `tabs` renders the hero (tagline, call-to-action buttons and a terminal example) above
+  `<main>`, full width.
+- `content` renders the feature grid, CSS-only SDK/code tabs, compatibility strip and quick-start
+  call to action, then inserts the Markdown body of `docs/index.md` below them.
+
+Because the template is selected by front matter on `index.md`, all other pages keep the
+default Material layout. Header, navigation, search, footer and the light/dark toggle come from
+`main.html`; `hide` only hides the sidebars on the home page.
+
+Edit copy, feature cards, code samples, links and the compatibility strip in
+`docs/overrides/home.html`. Edit the section below the landing content (documentation links,
+`/llm.txt` note, known gaps, license) in `docs/index.md`. All landing styles live in
+`docs/stylesheets/home.css` and are scoped under `.coronet-home`; they use Material CSS
+variables (`--md-primary-fg-color`, `--md-default-bg-color`, `--md-default-fg-color--light`,
+etc.) so light and dark schemes both work. Keep new rules under `.coronet-home` and keep links
+to documentation pages relative `.md` links (in `index.md`) or `url`-filtered built paths (in
+`home.html`) so `mkdocs build --strict` validates them.
+
 ## See also
 
 - [Contributing](../contributing.md)

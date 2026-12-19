@@ -10,6 +10,7 @@ import std/[parseopt, strutils, os, json, tables]
 import core/[app, records, collections_db, migrations, types]
 import apis/base
 import apis/records_anonymous
+import tools/typegen
 
 const CoronetVersion* = "0.1.1"
 const NimbaseVersion* {.deprecated: "use CoronetVersion".} = CoronetVersion
@@ -23,6 +24,8 @@ Usage:
   coronet superuser update EMAIL PASS    change a superuser password
   coronet superuser delete EMAIL         delete a superuser
   coronet migrate [up|down N|history]    run/revert registered migrations
+  coronet typegen --lang=ts|kotlin [--out=FILE] [--package=P] [--serializable]
+                                         generate TypeScript/Kotlin types for the collections
   coronet version                        print the version
 
 Flags:
@@ -90,6 +93,14 @@ proc migrateCmd(app: App, args: seq[string]) =
 proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
   ## Parses the command line and runs the requested command with `app`.
   ## Flags update app.config before bootstrap.
+  # `typegen` has its own flags (--lang, --out, ...): hand it the rest of the
+  # command line before the global flag parser rejects them.
+  for i, a in cmdline:
+    if a.startsWith("-"): continue
+    if a == "typegen":
+      runTypegenCommand(app, cmdline[0 ..< i] & cmdline[i + 1 .. ^1])
+      return
+    break
   var positional: seq[string]
   var cfg = defaultServeConfig()
   var publicDirSet = false

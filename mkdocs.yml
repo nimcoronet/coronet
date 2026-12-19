@@ -5,11 +5,15 @@ repo_name: nimcoronet/coronet
 edit_uri: edit/main/docs/
 docs_dir: docs
 
+extra_css:
+  - stylesheets/home.css
+
 exclude_docs: |
   requirements.txt
 
 theme:
   name: material
+  custom_dir: docs/overrides
   features:
     - navigation.sections
     - navigation.indexes
@@ -39,6 +43,7 @@ nav:
       - Configuration and the data directory: wiki/getting-started/configuration.md
       - Deployment: wiki/getting-started/deployment.md
       - Calling from Kotlin (no SDK): wiki/getting-started/kotlin-client.md
+      - Dart and Flutter (official SDK): wiki/getting-started/dart-flutter.md
   - Concepts:
       - Collections: wiki/concepts/collections.md
       - Fields (all 14 types): wiki/concepts/fields.md
@@ -47,6 +52,7 @@ nav:
       - Filter syntax: wiki/concepts/filter-syntax.md
       - Authentication: wiki/concepts/authentication.md
       - Anonymous auth: wiki/concepts/anonymous-auth.md
+      - Multi-tenancy: wiki/concepts/multi-tenancy.md
       - Files and thumbnails: wiki/concepts/files-and-thumbnails.md
       - Realtime: wiki/concepts/realtime.md
       - Settings: wiki/concepts/settings.md
@@ -69,6 +75,7 @@ nav:
       - Crons: wiki/api/crons.md
       - Health: wiki/api/health.md
       - SQL console: wiki/api/sql.md
+      - OpenAPI document: wiki/api/openapi.md
   - Admin dashboard:
       - Overview: wiki/admin-ui/overview.md
       - Collections and the collection editor: wiki/admin-ui/collections.md
@@ -88,6 +95,7 @@ nav:
       - Mailer: wiki/library/mailer.md
       - Filesystem: wiki/library/filesystem.md
       - Tools (security, cron, datetime, ...): wiki/library/tools.md
+      - Type generation (TypeScript, Kotlin): wiki/library/typegen.md
   - Internals:
       - Architecture: wiki/internals/architecture.md
       - Database layer: wiki/internals/database.md

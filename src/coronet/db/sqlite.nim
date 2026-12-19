@@ -467,7 +467,9 @@ proc execScript*(db: DbConn, sql: string) =
     raise e
 
 proc openDb*(path: string, pragmas: openArray[string] = DefaultPragmas,
-            queryTimeoutMs = 0): DbConn =
+            queryTimeoutMs = 0, cacheKb = 0): DbConn =
+  ## `cacheKb > 0` replaces the default `cache_size` pragma (in KiB) with
+  ## `cache_size = -<cacheKb>`; 0 keeps the pragma list as passed.
   if path != ":memory:" and not path.startsWith("file:"):
     let dir = parentDir(path)
     if dir.len > 0 and dir != "." and not dirExists(dir):
@@ -487,7 +489,10 @@ proc openDb*(path: string, pragmas: openArray[string] = DefaultPragmas,
   try:
     result.setQueryTimeout(queryTimeoutMs)
     for p in pragmas:
-      result.execScript("PRAGMA " & p)
+      if cacheKb > 0 and p.startsWith("cache_size = "):
+        result.execScript("PRAGMA cache_size = -" & $cacheKb)
+      else:
+        result.execScript("PRAGMA " & p)
   except CatchableError:
     result.close()
     raise

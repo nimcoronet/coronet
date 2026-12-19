@@ -39,8 +39,9 @@ proc hasEmbeddedUi*(): bool = uiFiles.len > 0
 proc serveAdminUi*(e: RequestEvent) =
   ## GET /_/{path...}
   if e.request.path == "/_":
-    # relative asset urls need the trailing slash
-    e.redirect(307, "/_/")
+    # relative asset urls need the trailing slash; a relative Location keeps
+    # the redirect correct under a tenant path prefix (/t/acme/_ -> /t/acme/_/)
+    e.redirect(307, "_/")
     return
   var path = e.pathParam("path")
   if path.len == 0 or path.endsWith("/"): path.add "index.html"

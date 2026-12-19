@@ -1,0 +1,233 @@
+{% extends "main.html" %}
+
+{% block tabs %}
+  {{ super() }}
+  <section class="coronet-home coronet-home--hero" aria-labelledby="coronet-home-title">
+    <div class="coronet-home__container">
+      <div class="coronet-home__hero-grid">
+        <div class="coronet-home__hero-copy">
+          <p class="coronet-home__eyebrow">Open source &middot; MIT licensed &middot; Nim 2.4</p>
+          <h1 id="coronet-home-title" class="coronet-home__title">Coronet</h1>
+          <p class="coronet-home__tagline">
+            Open source backend in one file: PocketBase-compatible API, realtime, auth,
+            files and an admin dashboard, written in Nim.
+          </p>
+          <div class="coronet-home__actions">
+            <a class="coronet-home__btn coronet-home__btn--primary" href="{{ 'wiki/getting-started/quickstart/' | url }}">Get started</a>
+            <a class="coronet-home__btn coronet-home__btn--ghost" href="https://github.com/nimcoronet/coronet/releases">Download</a>
+            <a class="coronet-home__btn coronet-home__btn--ghost" href="https://github.com/nimcoronet/coronet">GitHub</a>
+          </div>
+        </div>
+        <div class="coronet-home__terminal" aria-label="Example terminal session">
+          <div class="coronet-home__terminal-bar" aria-hidden="true">
+            <span class="coronet-home__dot coronet-home__dot--red"></span>
+            <span class="coronet-home__dot coronet-home__dot--yellow"></span>
+            <span class="coronet-home__dot coronet-home__dot--green"></span>
+            <span class="coronet-home__terminal-title">terminal</span>
+          </div>
+<pre class="coronet-home__terminal-body"><code><span class="coronet-home__prompt">$</span> ./coronet serve
+Coronet server started at http://127.0.0.1:8090
+├─ REST API:  http://127.0.0.1:8090/api/
+└─ Dashboard: http://127.0.0.1:8090/_/</code></pre>
+        </div>
+      </div>
+      <p class="coronet-home__hero-note">
+        Single executable with SQLite and the dashboard embedded. Drop the binary on a server,
+        or <code>import coronet</code> and build your own service in Nim.
+      </p>
+    </div>
+  </section>
+{% endblock %}
+
+{% block content %}
+  <div class="coronet-home coronet-home__body">
+    <section class="coronet-home__section" aria-labelledby="coronet-home-features-title">
+      <h2 id="coronet-home-features-title" class="coronet-home__section-title">Everything a small product needs</h2>
+      <p class="coronet-home__section-lead">
+        Battery-included building blocks with PocketBase's data model and HTTP contract,
+        plus a Nim API for the parts that are yours.
+      </p>
+      <ul class="coronet-home__features">
+        <li>
+          <a class="coronet-home__card" href="{{ 'wiki/concepts/realtime/' | url }}">
+            <span class="coronet-home__card-kicker">Data</span>
+            <h3>Realtime database (SQLite)</h3>
+            <p>SQLite compiled into the binary, collections (base, auth, view), 14 field types, API rules, the PocketBase filter language and realtime subscriptions over Server-Sent Events.</p>
+            <span class="coronet-home__card-link">Realtime and records &rarr;</span>
+          </a>
+        </li>
+        <li>
+          <a class="coronet-home__card" href="{{ 'wiki/concepts/authentication/' | url }}">
+            <span class="coronet-home__card-kicker">Auth</span>
+            <h3>Authentication</h3>
+            <p>Password, OAuth2 (32 providers), OTP, MFA and anonymous auth, with verification, password reset, email change, impersonation and auth alerts.</p>
+            <span class="coronet-home__card-link">Authentication docs &rarr;</span>
+          </a>
+        </li>
+        <li>
+          <a class="coronet-home__card" href="{{ 'wiki/concepts/files-and-thumbnails/' | url }}">
+            <span class="coronet-home__card-kicker">Files</span>
+            <h3>File storage</h3>
+            <p>Local disk or any S3-compatible bucket, image thumbnails, protected file tokens, HTTP Range and conditional requests.</p>
+            <span class="coronet-home__card-link">Files and thumbnails &rarr;</span>
+          </a>
+        </li>
+        <li>
+          <a class="coronet-home__card" href="{{ 'wiki/admin-ui/overview/' | url }}">
+            <span class="coronet-home__card-kicker">Admin</span>
+            <h3>Admin dashboard</h3>
+            <p>Collections editor, record browser, settings, logs, backups, cron jobs and SQL console built into the binary at <code>/_/</code>.</p>
+            <span class="coronet-home__card-link">Dashboard overview &rarr;</span>
+          </a>
+        </li>
+        <li>
+          <a class="coronet-home__card" href="{{ 'wiki/internals/compatibility/' | url }}">
+            <span class="coronet-home__card-kicker">SDKs</span>
+            <h3>PocketBase SDK compatible</h3>
+            <p>The official JS SDK works unchanged; the same REST and realtime API is plain HTTP for Dart, Kotlin and any other client.</p>
+            <span class="coronet-home__card-link">Compatibility notes &rarr;</span>
+          </a>
+        </li>
+        <li>
+          <a class="coronet-home__card" href="{{ 'wiki/library/embedding/' | url }}">
+            <span class="coronet-home__card-kicker">Extend</span>
+            <h3>Extend in Nim</h3>
+            <p>Custom routes, middlewares, lifecycle and record hooks, cron jobs, migrations and the optional typed-collections DSL &mdash; compiled, not interpreted.</p>
+            <span class="coronet-home__card-link">Embedding and hooks &rarr;</span>
+          </a>
+        </li>
+        <li>
+          <a class="coronet-home__card" href="{{ 'wiki/concepts/multi-tenancy/' | url }}">
+            <span class="coronet-home__card-kicker">Preview</span>
+            <h3>Multi-tenancy (preview)</h3>
+            <p>One process can host many independent tenants, each a complete PocketBase-compatible server with its own data directory, tokens and files.</p>
+            <span class="coronet-home__card-link">Multi-tenancy guide &rarr;</span>
+          </a>
+        </li>
+        <li>
+          <a class="coronet-home__card" href="{{ 'wiki/getting-started/installation/' | url }}">
+            <span class="coronet-home__card-kicker">Deploy</span>
+            <h3>Single binary, or a Nim library</h3>
+            <p>One executable embeds SQLite and the dashboard, with no system libraries. Or embed Coronet in a Nim program with <code>import coronet</code>.</p>
+            <span class="coronet-home__card-link">Installation and building &rarr;</span>
+          </a>
+        </li>
+      </ul>
+    </section>
+
+    <section class="coronet-home__section" aria-labelledby="coronet-home-code-title">
+      <h2 id="coronet-home-code-title" class="coronet-home__section-title">Speak its API from anywhere</h2>
+      <p class="coronet-home__section-lead">
+        Use an official SDK or plain HTTP, then extend the same server in Nim when you need custom logic.
+      </p>
+      <div class="coronet-home__tabs">
+        <input class="coronet-home__tab-input" type="radio" name="coronet-home-code" id="coronet-home-tab-js" checked>
+        <input class="coronet-home__tab-input" type="radio" name="coronet-home-code" id="coronet-home-tab-dart">
+        <input class="coronet-home__tab-input" type="radio" name="coronet-home-code" id="coronet-home-tab-nim">
+        <div class="coronet-home__tab-labels" role="tablist" aria-label="Code examples">
+          <label class="coronet-home__tab-label" for="coronet-home-tab-js">JavaScript SDK</label>
+          <label class="coronet-home__tab-label" for="coronet-home-tab-dart">Dart SDK</label>
+          <label class="coronet-home__tab-label" for="coronet-home-tab-nim">Nim library</label>
+        </div>
+        <div class="coronet-home__tab-panels">
+          <div class="coronet-home__tab-panel coronet-home__tab-panel--js" role="tabpanel" aria-label="JavaScript SDK example">
+<div class="highlight"><pre><code class="language-js">import PocketBase from 'pocketbase'
+
+const pb = new PocketBase('http://127.0.0.1:8090')
+await pb.collection('users').authWithPassword('alice@example.com', 'secret123')
+
+const post = await pb.collection('posts').create({
+  title: 'Hello from Coronet',
+  published: true,
+})
+
+pb.collection('posts').subscribe('*', (e) =&gt; {
+  console.log(e.action, e.record.id, e.record.title)
+})</code></pre></div>
+          </div>
+          <div class="coronet-home__tab-panel coronet-home__tab-panel--dart" role="tabpanel" aria-label="Dart SDK example">
+<div class="highlight"><pre><code class="language-dart">import 'package:pocketbase/pocketbase.dart';
+
+final pb = PocketBase('http://127.0.0.1:8090');
+
+final auth = await pb.collection('users').authWithPassword(
+  'alice@example.com',
+  'secret123',
+);
+print(auth.record.getStringValue('email'));
+
+final posts = await pb.collection('posts').getList(
+  page: 1,
+  perPage: 20,
+  filter: 'published = true',
+  sort: '-created',
+);
+for (final post in posts.items) {
+  print(post.getStringValue('title'));
+}</code></pre></div>
+          </div>
+          <div class="coronet-home__tab-panel coronet-home__tab-panel--nim" role="tabpanel" aria-label="Nim library example">
+<div class="highlight"><pre><code class="language-nim">import std/[json, strutils]
+import coronet, coronet/dsl
+
+collection posts, base:
+  title:     text(required = true, max = 200)
+  slug:      text
+  published: bool
+  listRule = ""
+  viewRule = ""
+
+let app = newApp(AppConfig(dataDir: "data"))
+
+app.onServe.bindFn(proc (e: ServeEvent) =
+  e.router.get("/api/hello/{name}", proc (r: RequestEvent) =
+    r.json(200, %*{"message": "Hello " &amp; r.pathParam("name")}))
+  e.next())
+
+discard app.onRecordCreate.tagged("posts").bindFn(proc (e: RecordEvent) =
+  if e.record.getString("slug").len == 0:
+    e.record.set("slug", %e.record.getString("title").toLowerAscii.replace(" ", "-"))
+  e.next())
+
+app.runCli()</code></pre></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="coronet-home__compat" aria-label="PocketBase compatibility">
+      <p>
+        <strong>Tested against PocketBase v0.43.1.</strong>
+        115 differential scenarios with the official JS SDK, plus a dependency-free Kotlin HTTP client.
+        The PocketBase Dart SDK uses the same REST and realtime API.
+      </p>
+      <p class="coronet-home__compat-links">
+        <a href="{{ 'wiki/internals/testing/' | url }}">How it is tested</a>
+        <span aria-hidden="true">&middot;</span>
+        <a href="{{ 'wiki/getting-started/kotlin-client/' | url }}">Kotlin without an SDK</a>
+        <span aria-hidden="true">&middot;</span>
+        <a href="{{ 'wiki/internals/compatibility/' | url }}">Known gaps</a>
+      </p>
+    </section>
+
+    <section class="coronet-home__cta" aria-labelledby="coronet-home-cta-title">
+      <div class="coronet-home__cta-copy">
+        <h2 id="coronet-home-cta-title">Run it in four commands</h2>
+        <p>Nim 2.4 opens one source checkout, a SQLite data directory and a browser for the dashboard.</p>
+        <div class="coronet-home__actions">
+          <a class="coronet-home__btn coronet-home__btn--primary" href="{{ 'wiki/getting-started/quickstart/' | url }}">Quickstart guide</a>
+          <a class="coronet-home__btn coronet-home__btn--ghost" href="{{ 'wiki/library/embedding/' | url }}">Embed as a library</a>
+        </div>
+      </div>
+      <div class="highlight coronet-home__cta-code"><pre><code class="language-sh">nimble install -d          # nimcrypto, regex
+nimble release             # ./coronet with the dashboard
+
+./coronet superuser upsert admin@example.com 'a-strong-password'
+./coronet serve            # REST /api/ and dashboard /_/</code></pre></div>
+    </section>
+
+    <section class="coronet-home__docs">
+      {{ page.content }}
+    </section>
+  </div>
+{% endblock %}
