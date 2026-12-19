@@ -1,12 +1,13 @@
 ## Router, middleware and `$apis` bindings for the PocketBase-compatible
 ## JS hooks API (B1 subset).
 
-import std/strutils
+import std/[strutils, tables, asyncdispatch]
 import ./vm, ./models, ./app_binds
 import ../core/types
 import ../core/request
-import ../tools/router
+import ../tools/[router, hook as hookmod]
 import ../apis/middlewares as apiMw
+import ../apis/server as apiServer
 from ../apis/records_crud import enrichRecord
 
 export vm, models
@@ -22,6 +23,104 @@ proc makeMiddlewareJs(vm: JsVm, funcVal: JSValue, priority: int,
     jsFree(vm, pv)
     jsFree(vm, iv)
 
+type
+  RouteNextState = ref object
+    vm: JsVm
+    active: bool
+    consumed: bool
+    pendingNext: proc () {.closure.}
+
+  RouteReqState = ref object
+    vm: JsVm
+    ev: RequestEvent
+    pending: int
+    err: ref Exception
+    done: Future[void]
+    finished: bool
+
+var
+  routeNextStates = initTable[pointer, RouteNextState]()
+  routeReqStates = initTable[pointer, RouteReqState]()
+
+proc routeEventNext(vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue =
+  ## `e.next()` for route events: continues the chain synchronously, or uses
+  ## the saved continuation when called later from an async continuation.
+  syncEventFromJs(vm, thisVal)
+  let ev = getRequestEvent(vm, thisVal)
+  let key = cast[pointer](ev)
+  let st = routeNextStates.getOrDefault(key)
+  if not st.isNil:
+    if st.active and not ev.nextFn.isNil:
+      st.consumed = true
+      st.pendingNext = nil
+      let f = ev.nextFn
+      f()
+      return qjs_undefined()
+    if not st.consumed and not st.pendingNext.isNil:
+      st.consumed = true
+      let c = st.pendingNext
+      st.pendingNext = nil
+      c()
+      return qjs_undefined()
+  hookmod.next(ev)
+  qjs_undefined()
+
+proc routePromiseSettled(st: RouteReqState, err: ref Exception) =
+  if st.isNil: return
+  dec st.pending
+  if not err.isNil and st.err.isNil: st.err = err
+  if st.pending <= 0 and not st.finished:
+    st.finished = true
+    let key = cast[pointer](st.ev)
+    routeNextStates.del(key)
+    routeReqStates.del(key)
+    if not st.err.isNil:
+      try:
+        apiServer.handleException(st.ev, st.err)
+      except CatchableError:
+        discard
+    if not st.done.finished:
+      st.done.complete()
+
+proc registerRoutePromise(vm: JsVm, ev: RequestEvent, promise: JSValue,
+                          context: string) =
+  if vm.isNil or vm.closed or ev.isNil or not isPromise(promise): return
+  let key = cast[pointer](ev)
+  var st = routeReqStates.getOrDefault(key)
+  if st.isNil:
+    let done = newFuture[void]("jsvm route promise")
+    st = RouteReqState(vm: vm, ev: ev, done: done)
+    routeReqStates[key] = st
+    apiServer.setPendingFuture(ev, done)
+  inc st.pending
+  let stRef = st
+  let envVm = vm
+  let label = context
+  vm.attachPromiseHandlers(promise,
+    proc (v: JsVm, tv: JSValue, args: seq[JSValue]): JSValue =
+      routePromiseSettled(stRef, nil)
+      qjs_undefined(),
+    proc (v: JsVm, tv: JSValue, args: seq[JSValue]): JSValue =
+      let reason = if args.len > 0: args[0] else: qjs_undefined()
+      var err: ref Exception = nil
+      try:
+        err = envVm.valueToException(reason)
+      except CatchableError as e:
+        err = newException(JsError, e.msg)
+      if err of JsError:
+        let je = (ref JsError)(err)
+        logJsError(envVm.app, label, je)
+        if isNoRowsError(je):
+          err = newApiError(404, "The requested resource wasn't found.")
+        else:
+          err = newApiError(400,
+            "Something went wrong while processing your request.")
+      elif not (err of ApiError):
+        err = newApiError(400,
+          "Something went wrong while processing your request.")
+      routePromiseSettled(stRef, err)
+      qjs_undefined())
+
 proc jsMiddlewareFn(vm: JsVm, fn: JSValue): proc (ev: RequestEvent) {.closure.} =
   let capturedVm = vm
   let idx = vm.holdValue(fn)
@@ -29,11 +128,23 @@ proc jsMiddlewareFn(vm: JsVm, fn: JSValue): proc (ev: RequestEvent) {.closure.} 
   result = proc (ev: RequestEvent) =
     if capturedVm.closed: return
     let cls = capturedVm.classId("RequestEvent")
+    let key = cast[pointer](ev)
+    let st = RouteNextState(vm: capturedVm, active: true,
+                            pendingNext: ev.nextFn)
+    routeNextStates[key] = st
     let eObj = wrapRef(capturedVm, ev, cls)
+    var keepNext = false
     try:
       let f = capturedVm.heldValue(idx)
       let res = capturedVm.callFunction(f, qjs_undefined(), [eObj])
-      jsFree(capturedVm, res)
+      st.active = false
+      try:
+        if isPromise(res):
+          keepNext = true
+          registerRoutePromise(capturedVm, ev, res, name)
+      finally:
+        jsFree(capturedVm, res)
+      capturedVm.drainJobsLogged()
     except ApiError as err:
       raise err
     except JsError as err:
@@ -42,6 +153,9 @@ proc jsMiddlewareFn(vm: JsVm, fn: JSValue): proc (ev: RequestEvent) {.closure.} 
         raise newApiError(404, "The requested resource wasn't found.")
       raise newApiError(400, "Something went wrong while processing your request.")
     finally:
+      st.active = false
+      if not keepNext and routeNextStates.getOrDefault(key) == st:
+        routeNextStates.del(key)
       jsFree(capturedVm, eObj)
 
 proc middlewareToJs(vm: JsVm, m: Middleware[RequestEvent]): JSValue =
@@ -117,7 +231,12 @@ proc routerAddProc(vm: JsVm, tv: JSValue, args: seq[JSValue]): JSValue =
     try:
       let fn = capturedVm.heldValue(handlerIdx)
       let res = capturedVm.callFunction(fn, qjs_undefined(), [eObj])
-      jsFree(capturedVm, res)
+      try:
+        if isPromise(res):
+          registerRoutePromise(capturedVm, ev, res, "JS route handler error")
+      finally:
+        jsFree(capturedVm, res)
+      capturedVm.drainJobsLogged()
     except ApiError as err:
       raise err
     except JsError as err:
@@ -213,6 +332,25 @@ globalThis.Middleware = function(func, priority, id) {
 };
 """, "<jsvm middleware>")
   jsFree(vm, res)
+  # Route events support async middleware continuations: override the
+  # RequestEvent prototype's next() (route events only use this class).
+  let reqCls = vm.classId("RequestEvent")
+  vm.setPrototypeMethod(reqCls, "next", routeEventNext, 0)
   vm.defineFunction("routerAdd", routerAddProc, 3)
   vm.defineFunction("routerUse", routerUseProc, 0)
+  let vmKey = cast[pointer](vm)
+  vm.addCloseCallback(proc () =
+    var keys: seq[pointer] = @[]
+    for k, st in routeReqStates:
+      if st.vm == vm:
+        if not st.finished:
+          st.finished = true
+          if not st.done.finished: st.done.complete()
+        keys.add k
+    for k in keys: routeReqStates.del(k)
+    keys.setLen(0)
+    for k, st in routeNextStates:
+      if st.vm == vm: keys.add k
+    for k in keys: routeNextStates.del(k)
+    discard vmKey)
   setupApis(vm)

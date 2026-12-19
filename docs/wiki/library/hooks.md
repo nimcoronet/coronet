@@ -7,6 +7,13 @@ itself). Hooks are synchronous closures and follow PocketBase's chain model: eac
 handler receives the event and must call `e.next()` to run the next handler and,
 finally, the built-in action for that hook.
 
+JavaScript hooks (`pb_hooks/*.pb.js`) are also supported through the opt-in
+`coronet/jsvm` module (enabled by default in the `coronet` binary): they bind to
+the same `App` hooks, events and router documented on this page. See
+[JavaScript hooks (pb_hooks)](js-hooks.md) for the JS API, how to enable it and the
+differences from PocketBase's goja VM.
+
+
 ## Hook mechanics
 
 ```nim

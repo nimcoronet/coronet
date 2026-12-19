@@ -10,9 +10,11 @@ import ./jsvm/models as jsvmModels
 import ./jsvm/app_binds as jsvmAppBinds
 import ./jsvm/hooks_binds as jsvmHooksBinds
 import ./jsvm/router_binds as jsvmRouterBinds
+import ./jsvm/typesdts as jsvmTypesDts
 
 export config.JsvmConfig, config.defaultJsvmConfig, config.DefaultJsvmHooksFilesPattern,
-       config.DefaultJsvmTimeoutMs, config.DefaultJsvmMemoryLimitMb
+       config.DefaultJsvmTimeoutMs, config.DefaultJsvmMemoryLimitMb,
+       config.DefaultJsvmHttpMaxConcurrent
 
 export vm.JsVm, vm.JsError, vm.JsNativeFn, vm.newJsVm, vm.close, vm.evalString,
        vm.evalFile, vm.callFunction, vm.callGlobal, vm.jsonToJs, vm.jsToJson,
@@ -20,6 +22,9 @@ export vm.JsVm, vm.JsError, vm.JsNativeFn, vm.newJsVm, vm.close, vm.evalString,
        vm.defineFunction, vm.wrapRef, vm.registerWrapperClass, vm.classId,
        vm.getWrapped, vm.jsFree, vm.jsToString, vm.setGlobal,
        vm.getGlobalProperty, vm.getProperty, vm.setProperty,
+       vm.isPromise, vm.isPromisePending, vm.attachPromiseHandlers,
+       vm.drainPendingJobs, vm.drainJobsLogged, vm.valueToException,
+       vm.newPromiseCapability, vm.rejectPromiseCapability, vm.newJsErrorValue,
        quickjs.JSValue, quickjs.JS_RunGC, quickjs.qjs_sizeof_jsvalue
 
 const Prelude = """
@@ -554,6 +559,12 @@ proc registerJsvm*(app: App, config = defaultJsvmConfig()) =
     cfg.hooksFilesPattern = DefaultJsvmHooksFilesPattern
   if not dirExists(cfg.hooksDir):
     return
+
+  # Editor types for hook files, like PocketBase's pb_data/types.d.ts.
+  try:
+    writeTypesDts(app.config.dataDir)
+  except CatchableError as err:
+    app.logWarn("could not write types.d.ts", %*{"error": err.msg})
 
   let vm = newJsVm(app, cfg)
   let state = JsvmState(vm: vm, closed: false)

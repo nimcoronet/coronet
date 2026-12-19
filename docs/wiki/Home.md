@@ -57,6 +57,7 @@ documents all of it. Every page states the source files it describes.
 - [Embedding Coronet](library/embedding.md)
 - [App lifecycle](library/app-lifecycle.md)
 - [Hooks reference](library/hooks.md)
+- [JavaScript hooks (pb_hooks)](library/js-hooks.md)
 - [Routing and middlewares](library/routing.md)
 - [Working with records](library/records.md)
 - [Working with collections](library/collections.md)

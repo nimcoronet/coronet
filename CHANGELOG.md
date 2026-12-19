@@ -6,6 +6,26 @@ change library APIs (the PocketBase-compatible HTTP API stays compatible).
 ## Unreleased
 
 ### Added
+- **JS hooks (`$http.send` is now async):** `$http.send(config)` returns a JS
+  `Promise` backed by `std/asynchttpclient` (default timeout 30 s, max 120 s,
+  configurable concurrency cap `JsvmConfig.httpMaxConcurrent` default 32;
+  excess calls queue up to 1024 then reject with a clear error).
+  `routerAdd` handlers and JS route middlewares may be `async` / return a
+  Promise and are awaited without blocking the event loop; rejected Promises
+  produce the same `ApiError` responses as thrown errors. Non-transactional
+  hooks (e.g. `onRecordAfter*Success`) and cron jobs run returned Promises
+  fire-and-forget with errors logged; `$http.sendSync(...)` remains the
+  blocking variant (default 10 s, max 120 s) for transactional hooks, which
+  log a one-time warning if they return a still-pending Promise.
+- **JavaScript hooks (`pb_hooks`):** PocketBase-style `pb_hooks/*.pb.js` hooks on vendored QuickJS-ng v0.18.0,
+  as an opt-in module (`coronet/jsvm`; only the `coronet` binary registers it, `import coronet` never compiles
+  QuickJS). One VM per `App` (closures and persistent globals work, `--hooksPool` ignored), synchronous hooks and
+  routes with `Middleware`, `Record`/`Collection` wrappers, `$app`, `$apis`, `$security`, `$os.getenv`,
+  blocking `$http.sendSync`, `cronAdd`/`cronRemove`, local CommonJS `require`, tagged/untagged `on*` hooks
+  (including model, backup, realtime and request hooks), PocketBase `ApiError` classes, timeout/memory limits,
+  hooks watcher restart, CLI flags `--hooksDir`, `--hooksWatch`, `--hooksPool`, `--hooksTimeout`, generated
+  `<dataDir>/types.d.ts`, and one isolated VM per tenant in multi-tenant mode. Missing PocketBase APIs and
+  differences are listed in `docs/wiki/library/js-hooks.md`.
 - **Generic model hooks:** PocketBase's `onModelValidate`, `onModelCreate`, `onModelCreateExecute`,
   `onModelAfterCreateSuccess`, `onModelAfterCreateError`, and the Update/Delete counterparts (13 hooks total) on
   `App`. Each `ModelEvent` carries `{app, model: Model{kind, record, collection}, requestInfo}` (`ModelErrorEvent`

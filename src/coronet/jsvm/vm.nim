@@ -3,7 +3,7 @@
 
 import std/[json, tables, monotimes, times, os]
 import quickjs, config
-import ../core/types
+import ../core/[types, logs]
 
 export quickjs
 
@@ -14,6 +14,21 @@ type
     jsName*: string
 
   JsNativeFn* = proc (vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue {.closure.}
+
+  JsPending* = ref object
+    ## A pending JS promise capability (e.g. an in-flight `$http.send`).
+    vm*: JsVm
+    resolve*: JSValue
+    reject*: JSValue
+    settled*: bool
+    cancelled*: bool
+    freed*: bool
+    onCancel*: proc () {.closure.}
+
+  PromiseCapability* = object
+    promise*: JSValue
+    resolve*: JSValue
+    reject*: JSValue
 
   JsVm* = ref object
     rt*: JSRuntimePtr
@@ -29,6 +44,10 @@ type
     nativeFns*: seq[JsNativeFn]
     classIds*: Table[string, JSClassID]
     classFinalizers*: Table[JSClassID, proc (vm: JsVm, opaque: pointer) {.closure.}]
+    pendingOps*: seq[JsPending]
+    closeCallbacks*: seq[proc () {.closure.}]
+    draining*: bool
+    warnedTransactionalHooks*: Table[string, bool]
 
 proc callFunction*(vm: JsVm, fn: JSValue, thisVal: JSValue,
                    args: openArray[JSValue]): JSValue
@@ -427,6 +446,122 @@ proc takeException(vm: JsVm): ref Exception =
     msg = "Unknown JavaScript error"
   result = newJsError(msg, jsName, stack)
 
+proc valueToException*(vm: JsVm, v: JSValue): ref Exception =
+  ## Converts a JS value (typically a promise rejection reason) to a Nim
+  ## exception without consuming `v`: ApiError for PocketBase errors, JsError
+  ## otherwise.
+  if jsIsObject(v) and isApiErrorInstance(vm, v):
+    return extractApiError(vm, v)
+  var jsName = ""
+  var msg = ""
+  var stack = ""
+  if jsIsObject(v):
+    let nameV = JS_GetPropertyStr(vm.ctx, v, "name".cstring)
+    if not jsIsException(nameV):
+      jsName = rawToString(vm, nameV)
+      jsFree(vm, nameV)
+    let msgV = JS_GetPropertyStr(vm.ctx, v, "message".cstring)
+    if not jsIsException(msgV):
+      msg = rawToString(vm, msgV)
+      jsFree(vm, msgV)
+    let stackV = JS_GetPropertyStr(vm.ctx, v, "stack".cstring)
+    if not jsIsException(stackV):
+      stack = rawToString(vm, stackV)
+      jsFree(vm, stackV)
+    if msg.len == 0 and not jsIsUndefined(v):
+      msg = rawToString(vm, v)
+  else:
+    msg = rawToString(vm, v)
+  if msg.len == 0:
+    msg = "Unknown JavaScript error"
+  result = newJsError(msg, jsName, stack)
+
+proc newJsErrorValue*(vm: JsVm, message: string,
+                      name = "Error"): JSValue =
+  ## Creates an owned JS Error value (not thrown). Returns JS_EXCEPTION only
+  ## on allocation failure.
+  result = JS_NewError(vm.ctx)
+  if jsIsException(result):
+    return result
+  discard JS_SetPropertyStr(vm.ctx, result, "message".cstring,
+                            vm.newString(message))
+  if name.len > 0 and name != "Error":
+    discard JS_SetPropertyStr(vm.ctx, result, "name".cstring,
+                              vm.newString(name))
+
+proc isPromise*(v: JSValue): bool {.inline.} = jsIsPromise(v)
+
+proc isPromisePending*(vm: JsVm, v: JSValue): bool =
+  JS_PromiseState(vm.ctx, v) == JS_PROMISE_PENDING
+
+proc newPromiseCapability*(vm: JsVm): PromiseCapability =
+  var fns: array[2, JSValue]
+  let p = JS_NewPromiseCapability(vm.ctx, addr fns[0])
+  if jsIsException(p):
+    raise pendingExceptionToNim(vm)
+  result = PromiseCapability(promise: p, resolve: fns[0], reject: fns[1])
+
+proc rejectPromiseCapability*(vm: JsVm, cap: PromiseCapability,
+                              message: string) =
+  ## Rejects a fresh capability with a JS Error (consumes resolve/reject,
+  ## leaves `cap.promise` owned by the caller).
+  if vm.closed or vm.ctx == nil: return
+  var errVal = vm.newJsErrorValue(message)
+  if jsIsException(errVal):
+    let exc = JS_GetException(vm.ctx)
+    jsFree(vm, exc)
+    errVal = vm.newString(message)
+  if not jsIsException(errVal):
+    var arg = errVal
+    let r = JS_Call(vm.ctx, cap.reject, qjs_undefined(), 1, addr arg)
+    if jsIsException(r):
+      let exc = JS_GetException(vm.ctx)
+      jsFree(vm, exc)
+    else:
+      jsFree(vm, r)
+    jsFree(vm, errVal)
+  jsFree(vm, cap.resolve)
+  jsFree(vm, cap.reject)
+
+proc newPending*(vm: JsVm, resolve, reject: JSValue): JsPending =
+  ## Takes ownership of resolve/reject and tracks the operation until it is
+  ## settled or the VM closes.
+  result = JsPending(vm: vm, resolve: resolve, reject: reject)
+  vm.pendingOps.add result
+
+proc settlePending*(vm: JsVm, op: JsPending, reject: bool, value: JSValue) =
+  ## Settles the promise tracked by `op`; consumes `value`. Safe to call on an
+  ## already-settled/cancelled operation (the value is freed when possible).
+  if op.isNil: return
+  if op.settled:
+    if not vm.closed and vm.ctx != nil: jsFree(vm, value)
+    return
+  op.settled = true
+  if not vm.closed and vm.ctx != nil and not op.cancelled:
+    var arg = value
+    let fn = if reject: op.reject else: op.resolve
+    let r = JS_Call(vm.ctx, fn, qjs_undefined(), 1, addr arg)
+    if jsIsException(r):
+      let exc = JS_GetException(vm.ctx)
+      jsFree(vm, exc)
+    else:
+      jsFree(vm, r)
+  if not vm.closed and vm.ctx != nil:
+    jsFree(vm, value)
+    if not op.freed:
+      op.freed = true
+      jsFree(vm, op.resolve)
+      jsFree(vm, op.reject)
+      op.resolve = qjs_undefined()
+      op.reject = qjs_undefined()
+  for i in 0 ..< vm.pendingOps.len:
+    if vm.pendingOps[i] == op:
+      vm.pendingOps.delete(i)
+      break
+
+proc addCloseCallback*(vm: JsVm, cb: proc () {.closure.}) =
+  if cb != nil: vm.closeCallbacks.add cb
+
 proc pendingExceptionToNim(vm: JsVm): ref Exception =
   if not JS_HasException(vm.ctx):
     if vm.timedOut:
@@ -536,6 +671,97 @@ proc newNativeFunction*(vm: JsVm, name: string, fn: JsNativeFn,
 proc defineFunction*(vm: JsVm, name: string, fn: JsNativeFn, length = 0) =
   let f = vm.newNativeFunction(name, fn, length)
   vm.setGlobal(name, f)
+
+proc attachPromiseHandlers*(vm: JsVm, promise: JSValue,
+                            onFulfilled, onRejected: JsNativeFn) =
+  ## Attaches native handlers to a JS promise. The handlers receive the
+  ## settled value/reason in args[0] (borrowed). Nim exceptions from them are
+  ## swallowed and logged so the derived promise never rejects unhandled.
+  if vm.closed or vm.ctx == nil or not jsIsPromise(promise): return
+  let wrap = proc (label: string, fn: JsNativeFn): JSValue =
+    result = vm.newNativeFunction(label,
+      proc (v: JsVm, tv: JSValue, args: seq[JSValue]): JSValue =
+        try:
+          if fn != nil: result = fn(v, tv, args)
+          else: result = qjs_undefined()
+        except CatchableError as err:
+          if v.app != nil:
+            try:
+              logs.logError(v.app, "JS promise callback error",
+                             %*{"error": err.msg})
+            except CatchableError: discard
+          result = qjs_undefined()
+        except Defect as err:
+          if v.app != nil:
+            try:
+              logs.logError(v.app, "JS promise callback error",
+                             %*{"error": err.msg})
+            except CatchableError: discard
+          result = qjs_undefined(), 1)
+  let f = wrap("onFulfilled", onFulfilled)
+  let r = wrap("onRejected", onRejected)
+  try:
+    let derived = JS_PromiseThen(vm.ctx, promise, f, r)
+    if jsIsException(derived):
+      let exc = JS_GetException(vm.ctx)
+      jsFree(vm, exc)
+    else:
+      jsFree(vm, derived)
+  finally:
+    jsFree(vm, f)
+    jsFree(vm, r)
+
+proc drainPendingJobs*(vm: JsVm): seq[ref Exception] =
+  ## Runs QuickJS pending promise jobs until the queue is empty, under the
+  ## script timeout. Returns any job exceptions (already cleared from the JS
+  ## context) for the caller to log.
+  result = @[]
+  if vm.isNil or vm.closed or vm.ctx == nil or vm.rt == nil or vm.draining:
+    return
+  vm.draining = true
+  vm.beginInvocation()
+  try:
+    while not vm.closed and vm.ctx != nil and vm.rt != nil:
+      var jctx: JSContextPtr = nil
+      let r = JS_ExecutePendingJob(vm.rt, addr jctx)
+      if r == 0:
+        break
+      if r < 0:
+        if jctx == vm.ctx and JS_HasException(vm.ctx):
+          let wasTimeout = vm.timedOut
+          let e = takeException(vm)
+          result.add e
+          if wasTimeout:
+            break
+        else:
+          break
+  finally:
+    vm.endInvocation()
+    vm.draining = false
+
+proc drainJobsLogged*(vm: JsVm) =
+  ## Drains pending QuickJS jobs and logs any job exceptions.
+  if vm.isNil or vm.closed: return
+  for e in vm.drainPendingJobs():
+    var data = %*{}
+    var text = ""
+    if e of JsError:
+      let je = (ref JsError)(e)
+      data["error"] = %je.msg
+      data["name"] = %je.jsName
+      data["stack"] = %je.stack
+      text = errorText(je)
+    elif not e.isNil:
+      data["error"] = %e.msg
+      text = e.msg
+    if vm.app != nil:
+      try:
+        logs.logError(vm.app, "JS unhandled promise error", data)
+      except CatchableError: discard
+      if vm.app.config.isDev:
+        stderr.writeLine("[coronet] JS unhandled promise error: " & text)
+    else:
+      stderr.writeLine("[coronet] JS unhandled promise error: " & text)
 
 proc defineMethod*(vm: JsVm, obj: JSValue, name: string, fn: JsNativeFn,
                    length = 0) =
@@ -671,6 +897,29 @@ proc close*(vm: JsVm) =
   ## Frees every JSValue we hold, the context and the runtime. Idempotent.
   if vm.isNil or vm.closed: return
   vm.closed = true
+  for cb in vm.closeCallbacks:
+    if cb != nil:
+      try: cb()
+      except CatchableError: discard
+      except Defect: discard
+  vm.closeCallbacks.setLen(0)
+  # Cancel pending async operations without touching JS after the context is
+  # freed: close their sockets/timers and release their resolving functions.
+  if vm.ctx != nil:
+    for op in vm.pendingOps:
+      if op.isNil or op.settled: continue
+      op.settled = true
+      op.cancelled = true
+      if op.onCancel != nil:
+        try: op.onCancel()
+        except CatchableError: discard
+      if not op.freed:
+        op.freed = true
+        if not jsIsUndefined(op.resolve): jsFree(vm, op.resolve)
+        if not jsIsUndefined(op.reject): jsFree(vm, op.reject)
+        op.resolve = qjs_undefined()
+        op.reject = qjs_undefined()
+  vm.pendingOps.setLen(0)
   if vm.ctx != nil:
     for v in vm.held:
       qjs_free_value(vm.ctx, v)
@@ -684,6 +933,7 @@ proc close*(vm: JsVm) =
   vm.nativeFns.setLen(0)
   vm.classFinalizers.clear()
   vm.classIds.clear()
+  vm.warnedTransactionalHooks.clear()
 
 # ---------------------------------------------------------------------------
 # evaluation and calls

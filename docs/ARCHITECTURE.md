@@ -16,8 +16,9 @@ Coronet is a re-implementation of [PocketBase](https://pocketbase.io) in Nim 2.x
 4. Data in a data directory (default `./data`, never committed): `data.db`,
    `auxiliary.db` (logs), `storage/` (uploaded files), `backups/`.
 
-**Non-goals for v1**: the JS hooks VM (jsvm), Go-specific plugins
-(ghupdate). Nim hooks replace JS hooks.
+**Non-goals for the core library**: Go-specific plugins (ghupdate). The JS hooks
+VM (`pb_hooks`) is an opt-in module (`coronet/jsvm`, vendored QuickJS-ng) used by
+the binary; `import coronet` never compiles it. See `docs/wiki/library/js-hooks.md`.
 
 ## Runtime model
 

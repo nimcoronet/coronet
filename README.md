@@ -21,6 +21,8 @@ REST and realtime API: the official `pocketbase` JS and Dart SDKs work with it u
 - **Files**: uploads, protected files with file tokens
 - **Batch** transactional requests, **backups** and restore, **cron** jobs, request **logs**
 - **Admin dashboard** (Vite + React + Bootstrap 5) built into the binary at `/_/`
+- **JavaScript hooks** (`pb_hooks/*.pb.js`, opt-in, binary-only): PocketBase's JS hooks API subset on vendored QuickJS-ng
+  (hooks, routes, middleware, `Record`/`Collection`, `$app`, `$apis`, `$security`, `$http`, cron, local `require`)
 - Usable as a **standalone server** or as a **Nim library** with your own routes, hooks and jobs
 
 ## Quick start
@@ -210,9 +212,9 @@ Docs:
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): design decisions and known gaps
 - [`docs/pocketbase-ref/`](docs/pocketbase-ref): notes on PocketBase's behaviour that Coronet follows
 
-## Not implemented yet
+## Known limitations
 
-The JS hooks VM (`pb_hooks`; use Nim hooks instead). S3 storage is implemented but has only been tested against a fake S3 server, not a real bucket. See `docs/DECISIONS.md` and `docs/wiki/internals/compatibility.md` for every known gap and divergence.
+S3 storage and S3 backups are tested against a fake S3 server in CI and passed once against a real Cloudflare R2 bucket (`tests/test_real_s3.nim`, opt-in). JavaScript hooks (`pb_hooks`) are an opt-in subset of PocketBase's API; see `docs/wiki/library/js-hooks.md`. See `docs/DECISIONS.md` and `docs/wiki/internals/compatibility.md` for every known gap and divergence.
 
 ## License
 

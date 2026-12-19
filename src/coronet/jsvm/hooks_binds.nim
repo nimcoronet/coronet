@@ -1,9 +1,10 @@
 ## JS hook registration globals (`onBootstrap`, `onRecordCreate`, ...),
 ## generated from the App hook table.
 
-import std/macros
+import std/[macros, tables, json]
 import ./vm, ./models
 import ../core/types
+import ../core/logs
 import ../tools/[hook, router]
 
 export vm, models
@@ -118,6 +119,79 @@ proc tags[T](e: T): seq[string] = @[]
 
 proc tags*[T: HookEvent](e: T): seq[string] = @[]
 
+proc isTransactionalHook(name: string): bool =
+  ## Hooks fired as part of a save (before/inside the write transaction and
+  ## execute hooks) cannot be awaited.
+  case name
+  of "onModelValidate", "onModelCreate", "onModelCreateExecute",
+     "onModelUpdate", "onModelUpdateExecute", "onModelDelete",
+     "onModelDeleteExecute",
+     "onRecordValidate", "onRecordCreate", "onRecordCreateExecute",
+     "onRecordUpdate", "onRecordUpdateExecute", "onRecordDelete",
+     "onRecordDeleteExecute",
+     "onCollectionValidate", "onCollectionCreate", "onCollectionUpdate",
+     "onCollectionDelete":
+    true
+  else:
+    false
+
+type
+  HookNextState = ref object
+    vm: JsVm
+    ev: HookEvent
+    active: bool
+    consumed: bool
+    pendingNext: proc () {.closure.}
+
+var
+  hookNextStates = initTable[int, HookNextState]()
+  hookNextCounter = 0
+  hookNextFuncs = initTable[pointer, JSValue]()
+
+proc hookEventNextProc(vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue =
+  syncEventFromJs(vm, thisVal)
+  let idV = vm.getProperty(thisVal, "__pbHookNextId")
+  var id = -1
+  try:
+    if not jsIsUndefined(idV) and not jsIsNull(idV):
+      id = int(vm.jsToInt32(idV))
+  except CatchableError:
+    id = -1
+  finally:
+    jsFree(vm, idV)
+  if id >= 0 and hookNextStates.hasKey(id):
+    let st = hookNextStates[id]
+    if not st.isNil:
+      if st.active and not st.ev.nextFn.isNil:
+        st.consumed = true
+        st.pendingNext = nil
+        let f = st.ev.nextFn
+        f()
+        return qjs_undefined()
+      if not st.consumed and not st.pendingNext.isNil:
+        st.consumed = true
+        let c = st.pendingNext
+        st.pendingNext = nil
+        c()
+        return qjs_undefined()
+  qjs_undefined()
+
+proc warnTransactionalOnce(vm: JsVm, app: App, hookName: string) =
+  if vm.warnedTransactionalHooks.hasKey(hookName): return
+  vm.warnedTransactionalHooks[hookName] = true
+  let msg = "JS " & hookName & " returned a pending Promise inside a database " &
+    "transaction; it will not be awaited. Use $http.sendSync or move the " &
+    "call to an After*Success hook."
+  if app != nil:
+    try:
+      logs.logWarn(app, msg, %*{"hook": hookName})
+    except CatchableError:
+      discard
+    if app.config.isDev:
+      stderr.writeLine("[coronet] " & msg)
+  else:
+    stderr.writeLine("[coronet] " & msg)
+
 proc bindHookGlobal*[T: HookEvent](vm: JsVm, app: App, jsName, className: string,
                                    hook: Hook[T]) =
   let capturedVm = vm
@@ -135,17 +209,68 @@ proc bindHookGlobal*[T: HookEvent](vm: JsVm, app: App, jsName, className: string
 
     let handler = proc (e: T) =
       if capturedVm.closed: return
-      let eObj = wrapEvent(capturedVm, cast[HookEvent](e), capturedClass)
+      let hookEv = cast[HookEvent](e)
+      let nextFn = hookNextFuncs.getOrDefault(cast[pointer](capturedVm), qjs_undefined())
+      let stateId = block:
+        inc hookNextCounter
+        hookNextCounter
+      let nst = HookNextState(vm: capturedVm, ev: hookEv, active: true,
+                              pendingNext: hookEv.nextFn)
+      hookNextStates[stateId] = nst
+      let eObj = wrapEvent(capturedVm, hookEv, capturedClass)
+      var keepState = false
       try:
+        if not jsIsUndefined(nextFn):
+          capturedVm.setProperty(eObj, "next", jsDupValue(capturedVm.ctx, nextFn))
+        capturedVm.setProperty(eObj, "__pbHookNextId",
+                               capturedVm.newInt(int64(stateId)))
         let fn = capturedVm.heldValue(handlerIdx)
         let res = capturedVm.callFunction(fn, qjs_undefined(), [eObj])
-        jsFree(capturedVm, res)
+        nst.active = false
+        try:
+          if isPromise(res):
+            keepState = true
+            if isTransactionalHook(capturedName) and
+               isPromisePending(capturedVm, res):
+              warnTransactionalOnce(capturedVm, capturedApp, capturedName)
+            let ctxName = "JS " & capturedName & " promise"
+            let stId = stateId
+            capturedVm.attachPromiseHandlers(res,
+              proc (v: JsVm, tv: JSValue, args: seq[JSValue]): JSValue =
+                hookNextStates.del(stId)
+                qjs_undefined(),
+              proc (v: JsVm, tv: JSValue, args: seq[JSValue]): JSValue =
+                hookNextStates.del(stId)
+                let reason = if args.len > 0: args[0] else: qjs_undefined()
+                try:
+                  let err = v.valueToException(reason)
+                  if err of JsError:
+                    logJsError(capturedApp, ctxName, (ref JsError)(err))
+                  else:
+                    if capturedApp != nil:
+                      try:
+                        logs.logError(capturedApp, ctxName,
+                                      %*{"error": err.msg})
+                      except CatchableError: discard
+                except CatchableError as err2:
+                  if capturedApp != nil:
+                    try:
+                      logs.logError(capturedApp, ctxName,
+                                    %*{"error": err2.msg})
+                    except CatchableError: discard
+                qjs_undefined())
+        finally:
+          jsFree(capturedVm, res)
+        capturedVm.drainJobsLogged()
       except ApiError as err:
         raise err
       except JsError as err:
         logJsError(capturedApp, "JS " & capturedName & " error", err)
         raise err
       finally:
+        nst.active = false
+        if not keepState:
+          hookNextStates.del(stateId)
         jsFree(capturedVm, eObj)
 
     if tags.len > 0:
@@ -164,4 +289,16 @@ macro generateHookBinds*(vm: typed, app: typed): untyped =
     result.add newCall(bindSym"bindHookGlobal", vm, app, jn, cn, field)
 
 proc setupHooksBinds*(vm: JsVm) =
+  let key = cast[pointer](vm)
+  let nextFn = vm.newNativeFunction("__pbHookEventNext", hookEventNextProc, 0)
+  hookNextFuncs[key] = nextFn
+  vm.addCloseCallback(proc () =
+    if hookNextFuncs.hasKey(key):
+      let f = hookNextFuncs[key]
+      hookNextFuncs.del(key)
+      if vm.ctx != nil and not jsIsUndefined(f): jsFree(vm, f)
+    var ids: seq[int] = @[]
+    for id, st in hookNextStates:
+      if st.vm == vm: ids.add id
+    for id in ids: hookNextStates.del(id))
   generateHookBinds(vm, vm.app)

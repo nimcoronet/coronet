@@ -3,7 +3,7 @@
 ## socket to a stream callback for SSE / large files).
 
 import std/[asyncdispatch, asyncnet, json, strutils, uri, httpcore,
-            algorithm, nativesockets]
+            algorithm, nativesockets, tables]
 import ../vendor/asynchttpserver except Request
 import ../core/[types, request]
 import ../tools/inflector
@@ -11,6 +11,29 @@ import ../tools/inflector
 export request
 
 const DefaultMaxBody* = 256 * 1024 * 1024   ## hard socket-level cap; per-route limits are enforced by middleware
+
+# ---------------------------------------------------------------------------
+# Optional deferred response support (async JS routes). Keyed by the live
+# RequestEvent while it is being handled; empty in the normal synchronous path.
+
+var pendingFutures = initTable[pointer, Future[void]]()
+
+proc setPendingFuture*(e: RequestEvent, fut: Future[void]) =
+  ## Registers a future the socket server/test helper awaits after dispatch
+  ## returns before writing the response.
+  if e.isNil or fut.isNil: return
+  pendingFutures[cast[pointer](e)] = fut
+
+proc hasPendingFuture*(e: RequestEvent): bool =
+  if e.isNil: return false
+  pendingFutures.hasKey(cast[pointer](e))
+
+proc takePendingFuture*(e: RequestEvent): Future[void] =
+  if e.isNil: return nil
+  let key = cast[pointer](e)
+  if pendingFutures.hasKey(key):
+    result = pendingFutures[key]
+    pendingFutures.del(key)
 
 proc sentenizeErrorData(node: JsonNode): JsonNode =
   ## PocketBase Sentenizes every serialized validation error leaf message.
@@ -88,7 +111,7 @@ proc dispatch*(app: App, e: RequestEvent) =
       runChain(e, app.sortedRootMiddlewares, proc (ev: RequestEvent) =
         if mismatch: raise newApiError(405, "Method Not Allowed.")
         raise notFoundError())
-    if not e.response.written:
+    if not e.response.written and not hasPendingFuture(e):
       e.response.status = 204
   except CatchableError as err:
     e.handleException(err)
@@ -125,6 +148,11 @@ proc testRequest*(app: App, httpMethod, url: string, body = "",
   let res = Response(headers: newHttpHeaders())
   let e = newRequestEventBase(app, req, res)
   app.dispatch(e)
+  let pending = takePendingFuture(e)
+  if not pending.isNil:
+    waitFor pending
+    if res.status == 0:
+      res.status = 204
   res
 
 proc statusLine(status: int): string =
@@ -249,6 +277,11 @@ proc handleHttpResolved(resolver: RequestResolver,
       let e = newRequestEventBase(resolved.app, r, res)
       {.cast(gcsafe).}:
         resolved.app.dispatch(e)
+      let pending = takePendingFuture(e)
+      if not pending.isNil:
+        await pending
+        if res.status == 0:
+          res.status = 204
       await writeResponseTo(req, r, res)
     of roRedirect:
       let res = Response(headers: newHttpHeaders())

@@ -90,6 +90,7 @@ nav:
       - Embedding Coronet: wiki/library/embedding.md
       - App lifecycle: wiki/library/app-lifecycle.md
       - Hooks reference: wiki/library/hooks.md
+      - JavaScript hooks (pb_hooks): wiki/library/js-hooks.md
       - Routing and middlewares: wiki/library/routing.md
       - Working with records: wiki/library/records.md
       - Working with collections: wiki/library/collections.md

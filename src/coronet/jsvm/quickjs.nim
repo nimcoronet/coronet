@@ -61,6 +61,11 @@ const
   JS_GPN_SYMBOL_MASK* = 1 shl 1
   JS_GPN_ENUM_ONLY* = 1 shl 4
 
+  JS_PROMISE_NOT_A_PROMISE* = -1
+  JS_PROMISE_PENDING* = 0
+  JS_PROMISE_FULFILLED* = 1
+  JS_PROMISE_REJECTED* = 2
+
 # ---------------------------------------------------------------------------
 # shim wrappers (static inline helpers + small struct wrappers)
 
@@ -181,6 +186,14 @@ proc JS_FreePropertyEnum*(ctx: JSContextPtr, tab: pointer, len: uint32)
 proc JS_DupValue*(ctx: JSContextPtr, val: JSValue): JSValue
 proc JS_FreeValue*(ctx: JSContextPtr, val: JSValue)
 proc JS_IsLiveObject*(rt: JSRuntimePtr, obj: JSValue): bool
+proc JS_NewPromiseCapability*(ctx: JSContextPtr,
+                              resolvingFuncs: ptr JSValue): JSValue
+proc JS_PromiseThen*(ctx: JSContextPtr, promise: JSValue,
+                     onFulfilled: JSValue, onRejected: JSValue): JSValue
+proc JS_PromiseState*(ctx: JSContextPtr, promise: JSValue): cint
+proc JS_IsPromise*(val: JSValue): bool
+proc JS_ExecutePendingJob*(rt: JSRuntimePtr,
+                           pctx: ptr JSContextPtr): cint
 {.pop.}
 
 # ---------------------------------------------------------------------------
@@ -204,6 +217,7 @@ proc jsIsFunction*(ctx: JSContextPtr, v: JSValue): bool =
   qjs_is_function(ctx, v) != 0
 proc jsIsArray*(v: JSValue): bool {.inline.} = qjs_is_array(v) != 0
 proc jsGetTag*(v: JSValue): cint {.inline.} = qjs_get_tag(v)
+proc jsIsPromise*(v: JSValue): bool {.inline.} = JS_IsPromise(v)
 proc jsDupValue*(ctx: JSContextPtr, v: JSValue): JSValue =
   qjs_dup_value(ctx, v)
 proc jsFreeValue*(ctx: JSContextPtr, v: JSValue) =

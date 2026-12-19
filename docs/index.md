@@ -28,9 +28,9 @@ data. Turn it off or on at runtime in the admin UI under Settings > Application 
 documentation" (the `llms.enabled` setting, on by default); when off, the paths answer 404.
 Build with `-d:coronetNoDocs` to leave the docs out of the binary entirely.
 
-## Not implemented yet
+## Known limitations
 
-The JS hooks VM (`pb_hooks`; use Nim hooks instead). S3 storage is implemented but has only been tested against a fake S3 server, not a real bucket. See [DECISIONS.md](DECISIONS.md) and [Compatibility with PocketBase](wiki/internals/compatibility.md) for every known gap and divergence.
+S3 storage is tested against a fake S3 server in CI and passed once against a real Cloudflare R2 bucket; JavaScript hooks (`pb_hooks`) are an opt-in subset of PocketBase's API (see [JavaScript hooks (pb_hooks)](wiki/library/js-hooks.md)). See [DECISIONS.md](DECISIONS.md) and [Compatibility with PocketBase](wiki/internals/compatibility.md) for every known gap and divergence.
 
 ## License
 

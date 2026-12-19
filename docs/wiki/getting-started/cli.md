@@ -4,14 +4,14 @@ Source: `src/coronet/cli.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/se
 
 The `coronet` binary is a thin wrapper around the library: `src/coronet_main.nim` creates
 `newApp()` and calls `app.runCli()`. Library programs can call the same `runCli*(app, cmdline)` proc
-with a different default `AppConfig`. The version constant is `CoronetVersion* = "0.1.0"`.
+with a different default `AppConfig`. The version constant is `CoronetVersion* = "0.2.0"`.
 
 ## Usage
 
 `coronet help`, `coronet --help` and `coronet -h` print this text (exit code 0):
 
 ```
-Coronet v0.1.0 - PocketBase compatible backend in a single binary
+Coronet v0.2.0 - PocketBase compatible backend in a single binary
 
 Usage:
   coronet serve [flags]                  start the web server (default command)
@@ -37,6 +37,10 @@ Flags:
   --anonymousAuth=LIST
                      comma separated auth collections with anonymous auth
                      enabled (optional :days retention per entry, e.g. users:7,guests:0)
+  --hooksDir=PATH    JS hooks directory (default parent(dataDir)/pb_hooks)
+  --hooksWatch       restart on JS hooks file changes (default true; =false disables)
+  --hooksPool=N      accepted for PocketBase compatibility (ignored)
+  --hooksTimeout=MS  per JS invocation timeout in milliseconds (default 30000; 0 = none)
 ```
 
 The comment at the top of `src/coronet/cli.nim` also lists `coronet superuser otp EMAIL`, but there
@@ -53,7 +57,7 @@ is no `otp` action in the implementation: it answers `Error: unknown superuser a
   as the flag's value: `--dir /var/lib/coronet` sets `--dir` to the empty string and treats
   `/var/lib/coronet` as an extra positional argument (ignored by `serve`). Always attach values.
 - `-h`, `--h`, `--help` and `-v`, `--v`, `--version` are accepted as flags and handled during
-  parsing: they print the usage or `Coronet v0.1.0` and `quit(0)` immediately, even if a command
+  parsing: they print the usage or `Coronet v0.2.0` and `quit(0)` immediately, even if a command
   follows them.
 - `fail(msg)` writes `Error: <msg>` to stderr and exits with code 1. Unknown long/short options
   produce `Error: unknown flag --<key>` (for example `-d` is reported as `--d`); unknown commands
@@ -72,8 +76,12 @@ is no `otp` action in the implementation: it answers `Error: unknown superuser a
 | `--dev` | bool | `false` | Sets `AppConfig.isDev = true`. Accepted log entries are also printed to stderr as `[DEBUG|INFO|WARN|ERROR] message data`, unhandled request-handler exceptions print a stack trace to stderr, and OTP requests create a new OTP instead of reusing a recent one. Settings `logs.minLevel`/`logs.maxDays` still filter what is logged. HTTP 500 responses always hide internal error messages. |
 | `--encryptionEnv=VAR` | string | `""` | Sets `AppConfig.encryptionEnv` to the **name** of the environment variable holding the 32-byte settings encryption key. See [Configuration](configuration.md#settings-encryption). |
 | `--anonymousAuth=LIST` | comma-separated entries | disabled | Enables the [anonymous auth](../concepts/anonymous-auth.md) extension for the listed auth collections. Each entry is `<collection>` or `<collection>:<days>` (retention days for the hourly cleanup; default 30; `0` disables cleanup for that collection), e.g. `users` or `users:7,guests:0`. Whitespace around entries is stripped. Invalid input (bad/non-integer/negative days, more than one `:`, empty name) fails with `Error: --anonymousAuth: ...` and exit 1. The collections are validated during bootstrap: each must exist, be an auth collection and not use MFA, otherwise startup fails with a clear `anonymous auth: ...` error (the `anonymous` bool field is added and a required `email` field is made optional automatically). |
+| `--hooksDir=PATH` | string | `parent(dataDir)/pb_hooks` | JS hooks directory. With the default `--dir=data` the default is `./pb_hooks` (sibling of the data directory), resolved to an absolute path. A missing directory disables JS hooks without error (no QuickJS VM is created). Applied to `serve`, `superuser` and `migrate`; also accepted by the `tenants` parser and applied to every tenant. See [JavaScript hooks](../library/js-hooks.md). |
+| `--hooksWatch[=BOOL]` | bool | `true` | Poll the hooks directory every second; on a file change logs a warning, sets `app.store["__restartRequested"] = true` and calls `terminate(isRestart = true)` (the CLI re-execs itself). `--hooksWatch=false` disables. Invalid values fail `Error: --hooksWatch: expected true or false ...`. |
+| `--hooksPool=N` | non-negative integer | `15` | Accepted for PocketBase compatibility and **ignored** (Coronet runs one QuickJS VM per `App`). Invalid/negative values fail flag parsing. |
+| `--hooksTimeout=MS` | non-negative integer | `30000` | Per top-level JS invocation timeout in milliseconds; `0` disables the timeout. Coronet extension flag. Invalid/negative values fail flag parsing. |
 | `--h`, `--help`, `-h` | flag | — | Print usage and exit 0. |
-| `--v`, `--version`, `-v` | flag | — | Print `Coronet v0.1.0` and exit 0. |
+| `--v`, `--version`, `-v` | flag | — | Print `Coronet v0.2.0` and exit 0. |
 
 ## Commands
 
@@ -198,6 +206,7 @@ coronet tenants serve   --root=tenants --domain=localhost --mode=subdomain|prefi
                         [--http=127.0.0.1:8090] [--publicUrl=https://{slug}.example.com]
                         [--maxOpen=50] [--idleTimeout=600] [--queryTimeout=5000] [--cacheKb=8000]
                         [--maintenance=3600] [--control=127.0.0.1:8099] [--anonymousAuth=users]
+                        [--hooksDir=PATH] [--hooksWatch[=BOOL]] [--hooksPool=N] [--hooksTimeout=MS]
                         [--dev] [--encryptionEnv=NAME] [--prefix=/t/]
 coronet tenants create  <slug> [--root=..] [--publicUrl=..] [--superuser=email --password=pass]
 coronet tenants list    [--root=..] [--json]
@@ -223,6 +232,7 @@ coronet tenants help
 | `--anonymousAuth=LIST` | serve | Same syntax as `coronet serve`; applied via `enableAnonymousAuth` to every tenant |
 | `--dev` | serve | Verbose logging for every tenant |
 | `--encryptionEnv=NAME` | serve | Settings-encryption key env var shared by tenants |
+| `--hooksDir=PATH`, `--hooksWatch[=BOOL]`, `--hooksPool=N`, `--hooksTimeout=MS` | all (used by serve) | JS hooks config applied to every tenant `App` (one VM per tenant); `--hooksPool` is ignored. See [JavaScript hooks](../library/js-hooks.md) |
 | `--superuser=EMAIL`, `--password=PASS` | create | Create that superuser instead of an installer link (both are required together) |
 | `--yes` | delete | Required confirmation for deleting a tenant directory |
 | `--json` | list | Print `{"items":[{slug,open,lastUsed,url,suspended}]}` instead of TSV lines |
@@ -248,7 +258,7 @@ coronet tenants help
 
 ### `version` and `help`
 
-- `coronet version` prints `Coronet v0.1.0`. `--version`, `--v` and `-v` print the same and exit
+- `coronet version` prints `Coronet v0.2.0`. `--version`, `--v` and `-v` print the same and exit
   immediately during argument parsing.
 - `coronet help` prints the usage. `--help`, `--h` and `-h` print the usage and exit during argument
   parsing.

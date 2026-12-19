@@ -238,9 +238,11 @@ The admin UI is embedded at compile time from `src/coronet/ui_dist/`
 
 ## Limits and divergences
 
-- There is no JS hooks VM (`pb_hooks`); use Nim hooks. S3 storage and thumbnails are
-  implemented; S3 has only been verified against the in-process fake S3 in tests, not a
-  real bucket. See `docs/DECISIONS.md` for the current gap list.
+- JavaScript hooks (`pb_hooks`) are available through the opt-in `coronet/jsvm` module
+  (the `coronet` binary registers it; `import coronet` alone never compiles QuickJS).
+  See [JavaScript hooks](js-hooks.md) for the API, limits and missing pieces. S3 storage
+  and thumbnails are implemented; S3 has only been verified against the in-process fake
+  S3 in tests, not a real bucket. See `docs/DECISIONS.md` for the current gap list.
 - `serve` runs `runForever()` and does not return; the only built-in restart path is
   backup restore triggering `terminate(isRestart = true)`, after which `serve`'s
   terminate handler waits 500 ms and re-executes the current executable with the

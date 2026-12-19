@@ -18,7 +18,7 @@ Additive features with no PocketBase counterpart:
 
 | Gap | Details |
 |---|---|
-| **JS hooks VM (`jsvm` / `pb_hooks`) not implemented** | No JavaScript runtime or `pb_hooks` loading; use Nim `App` hooks and `app.cron`. `docs/DECISIONS.md` leaves jsvm undecided. |
+| **JS hooks VM (`jsvm` / `pb_hooks`) implemented (subset)** | PocketBase-style `pb_hooks/*.pb.js` hooks run on vendored QuickJS-ng as an opt-in module (`coronet/jsvm`, imported by the binary only; `import coronet` does not compile QuickJS). One VM per `App`, closures allowed, `hooksPool` ignored; missing APIs (`$dbx`/`$app.db()`, `$mails`, `$filesystem`, `$template`, `$os` beyond `getenv`, JS migrations, `.pb.ts` execution, `DynamicModel`, ...) and divergences are listed in [JavaScript hooks](../library/js-hooks.md). |
 | **Partly verified against real external services** | S3 storage and S3 backups passed the opt-in `tests/test_real_s3.nim` against a real Cloudflare R2 bucket (not run in CI). OAuth2 has all 32 providers but tests mock `oauth2FetchToken`/`oauth2FetchUser` (no live provider was tried). SMTP mail flows run in the e2e harness against Mailpit, not a real relay. |
 
 ## Accepted and known divergences

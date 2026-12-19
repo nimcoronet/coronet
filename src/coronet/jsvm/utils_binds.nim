@@ -4,11 +4,16 @@
 ## `$http.sendSync` is deliberately BLOCKING: it uses std/httpclient on the
 ## event-loop thread, so the whole single-threaded server pauses while the
 ## request is in flight (default timeout 10 seconds, clamped to at most 120).
-## The async `$http.send` API is a later phase and is intentionally not defined.
+## `$http.send` is async and returns a JS Promise (uses AsyncHttpClient, default
+## timeout 30 seconds, clamped to at most 120, with a configurable concurrency
+## cap `JsvmConfig.httpMaxConcurrent`; excess calls queue up to 1024 and are
+## rejected with a clear error beyond that).
 
-import std/[os, json, tables, strutils, random, httpclient, httpcore]
+import std/[os, json, tables, strutils, random, httpclient, httpcore,
+            asyncdispatch]
 import nimcrypto as nc
 import ./vm
+import ./config
 import ./watch
 import ../core/[types, logs]
 import ../tools/security
@@ -187,7 +192,7 @@ proc setupOs(vm: JsVm) =
   vm.jsFree(obj)
 
 # ---------------------------------------------------------------------------
-# $http.sendSync (blocking)
+# $http helpers (sendSync blocking; send async promise)
 
 proc canonicalHeaderKey(key: string): string =
   ## Go's textproto.CanonicalMIMEHeaderKey equivalent (lower input from
@@ -269,21 +274,53 @@ proc parseSetCookie(raw: string): JsonNode =
     of "partitioned": result["partitioned"] = %true
     else: discard
 
-proc sendSyncProc(vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue =
-  if args.len < 1 or not jsIsObject(argAt(args, 0)) or jsIsArray(argAt(args, 0)):
-    raise newException(JsError, "$http.sendSync expects a config object")
-  let cfg = argAt(args, 0)
+proc propFloat(vm: JsVm, obj: JSValue, name: string, default: float): float =
+  let v = vm.getProperty(obj, name)
+  try:
+    if jsIsUndefined(v) or jsIsNull(v):
+      return default
+    result = vm.jsToNumber(v)
+  except CatchableError:
+    result = default
+  finally:
+    vm.jsFree(v)
 
+proc parseHttpMethod(m: string): HttpMethod =
+  case m
+  of "GET": HttpGet
+  of "HEAD": HttpHead
+  of "POST": HttpPost
+  of "PUT": HttpPut
+  of "DELETE": HttpDelete
+  of "TRACE": HttpTrace
+  of "OPTIONS": HttpOptions
+  of "CONNECT": HttpConnect
+  of "PATCH": HttpPatch
+  else: raise newException(ValueError, "Invalid HTTP method name: " & m)
+
+type
+  HttpSpec = object
+    url: string
+    httpMethod: HttpMethod
+    body: string
+    headers: HttpHeaders
+    timeoutMs: int
+
+proc parseHttpConfig(vm: JsVm, cfg: JSValue, defaultTimeoutSec: int,
+                     procName: string): HttpSpec =
   let url = propString(vm, cfg, "url", "")
   if url.len == 0:
-    raise newException(JsError, "$http.sendSync: missing url")
-  var httpMethod = propString(vm, cfg, "method", "GET")
-  if httpMethod.len == 0: httpMethod = "GET"
-  httpMethod = httpMethod.toUpperAscii
+    raise newException(JsError, procName & ": missing url")
+  var methodStr = propString(vm, cfg, "method", "GET")
+  if methodStr.len == 0: methodStr = "GET"
+  let httpMethod = parseHttpMethod(methodStr.toUpperAscii)
 
-  var timeoutSec = propInt(vm, cfg, "timeout", 10)
-  if timeoutSec <= 0: timeoutSec = 10
-  if timeoutSec > 120: timeoutSec = 120
+  var timeoutSec = propFloat(vm, cfg, "timeout", float(defaultTimeoutSec))
+  if timeoutSec != timeoutSec or timeoutSec <= 0:
+    timeoutSec = float(defaultTimeoutSec)
+  if timeoutSec > 120:
+    timeoutSec = 120.0
+  let timeoutMs = max(1, int(timeoutSec * 1000.0))
 
   var bodyStr = ""
   let bodyV = getOptProperty(vm, cfg, "body")
@@ -319,21 +356,13 @@ proc sendSyncProc(vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue =
   finally:
     vm.jsFree(headersV)
 
-  let client = newHttpClient(timeout = timeoutSec * 1000, maxRedirects = 10)
-  var resp: httpclient.Response
-  try:
-    {.push warning[Deprecated]: off.}
-    resp = client.request(url, httpMethod = httpMethod, body = bodyStr,
-                          headers = reqHeaders)
-    {.pop.}
-  finally:
-    client.close()
+  result = HttpSpec(url: url, httpMethod: httpMethod, body: bodyStr,
+                    headers: reqHeaders, timeoutMs: timeoutMs)
 
-  let statusCode = int(resp.code)
-  let rawBody = resp.body
-
+proc buildHttpResult(vm: JsVm, statusCode: int, rawBody: string,
+                     respHeaders: HttpHeaders): JSValue =
   var headersNode = newJObject()
-  for k, vals in resp.headers.table:
+  for k, vals in respHeaders.table:
     let ck = canonicalHeaderKey(k)
     var arr = headersNode{ck}
     if arr.isNil or arr.kind != JArray:
@@ -343,8 +372,8 @@ proc sendSyncProc(vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue =
     headersNode[ck] = arr
 
   var cookiesNode = newJObject()
-  if resp.headers.hasKey("set-cookie"):
-    for rawCookie in seq[string](resp.headers["set-cookie"]):
+  if respHeaders.hasKey("set-cookie"):
+    for rawCookie in seq[string](respHeaders["set-cookie"]):
       let cookie = parseSetCookie(rawCookie)
       if cookie["name"].str.len > 0:
         cookiesNode[cookie["name"].str] = cookie
@@ -370,10 +399,203 @@ proc sendSyncProc(vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue =
   vm.setProperty(result, "body", vm.jsonToJs(bodyNode))
   vm.setProperty(result, "json", vm.jsonToJs(jsonNode))
 
+proc sendSyncProc(vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue =
+  if args.len < 1 or not jsIsObject(argAt(args, 0)) or jsIsArray(argAt(args, 0)):
+    raise newException(JsError, "$http.sendSync expects a config object")
+  let cfg = argAt(args, 0)
+  let spec = parseHttpConfig(vm, cfg, 10, "$http.sendSync")
+
+  let client = newHttpClient(timeout = spec.timeoutMs, maxRedirects = 10)
+  var resp: httpclient.Response
+  try:
+    resp = client.request(spec.url, httpMethod = spec.httpMethod,
+                          body = spec.body, headers = spec.headers)
+  finally:
+    client.close()
+
+  result = buildHttpResult(vm, int(resp.code), resp.body, resp.headers)
+
+# ---------------------------------------------------------------------------
+# async $http.send (non-blocking; returns a Promise)
+
+const
+  DefaultAsyncHttpTimeoutSec = 30
+  MaxQueuedHttpCalls = 1024
+
+type
+  HttpClientHolder = ref object
+    client: AsyncHttpClient
+
+  FetchOutcome = object
+    ok: bool
+    statusCode: int
+    rawBody: string
+    headers: HttpHeaders
+    errMsg: string
+
+  HttpTask = ref object
+    vm: JsVm
+    op: JsPending
+    spec: HttpSpec
+    timeoutMs: int
+    state: HttpQueueState
+    settled: bool
+
+  HttpQueueState = ref object
+    maxConcurrent: int
+    active: int
+    queue: seq[HttpTask]
+    closed: bool
+
+var httpQueueStates = initTable[pointer, HttpQueueState]()
+
+proc pumpHttpQueue(st: HttpQueueState)
+
+proc fetchHttpAsync(spec: HttpSpec,
+                    holder: HttpClientHolder): Future[FetchOutcome] {.async.} =
+  var client: AsyncHttpClient = nil
+  try:
+    client = newAsyncHttpClient(maxRedirects = 10)
+    holder.client = client
+    let respAny = await client.request(spec.url, httpMethod = spec.httpMethod,
+                                       body = spec.body, headers = spec.headers)
+    if not (respAny of AsyncResponse):
+      raise newException(ValueError, "unexpected HTTP response type")
+    let resp = AsyncResponse(respAny)
+    let rawBody = await resp.body
+    result = FetchOutcome(ok: true, statusCode: int(resp.code),
+                          rawBody: rawBody, headers: resp.headers)
+  except CatchableError as e:
+    result = FetchOutcome(ok: false, errMsg: e.msg)
+  finally:
+    if not client.isNil:
+      try: client.close()
+      except CatchableError: discard
+    if holder.client == client:
+      holder.client = nil
+
+proc finishHttpTask(task: HttpTask, ok: bool, outcome: FetchOutcome,
+                    errMsg: string) =
+  if task.isNil or task.vm.isNil: return
+  let vm = task.vm
+  if vm.closed or task.op.cancelled: return
+  var reject = not ok
+  var value: JSValue = qjs_undefined()
+  try:
+    if ok:
+      value = buildHttpResult(vm, outcome.statusCode, outcome.rawBody,
+                              outcome.headers)
+      if jsIsException(value):
+        let exc = JS_GetException(vm.ctx)
+        vm.jsFree(exc)
+        reject = true
+        value = vm.newJsErrorValue("$http.send: failed to build response")
+    else:
+      value = vm.newJsErrorValue(errMsg)
+  except CatchableError as e:
+    reject = true
+    try:
+      value = vm.newJsErrorValue("$http.send: " & e.msg)
+    except CatchableError:
+      value = qjs_undefined()
+  if jsIsException(value):
+    let exc = JS_GetException(vm.ctx)
+    vm.jsFree(exc)
+    value = qjs_undefined()
+  vm.settlePending(task.op, reject, value)
+  let st = task.state
+  if not st.isNil and not st.closed:
+    if st.active > 0: dec st.active
+    pumpHttpQueue(st)
+  vm.drainJobsLogged()
+
+proc startHttpTask(task: HttpTask) =
+  let vm = task.vm
+  let holder = HttpClientHolder()
+  var timerFut: Future[void] = nil
+  task.op.onCancel = proc () =
+    if not holder.client.isNil:
+      try: holder.client.close()
+      except CatchableError: discard
+    if not timerFut.isNil and not timerFut.finished:
+      timerFut.clearCallbacks()
+  let f = fetchHttpAsync(task.spec, holder)
+  if task.timeoutMs > 0:
+    timerFut = sleepAsync(task.timeoutMs)
+    timerFut.addCallback(proc () {.closure, gcsafe.} =
+      {.cast(gcsafe).}:
+        if task.settled: return
+        task.settled = true
+        if not holder.client.isNil:
+          try: holder.client.close()
+          except CatchableError: discard
+        if vm.closed or task.op.cancelled: return
+        finishHttpTask(task, false, FetchOutcome(), "request timeout"))
+  f.addCallback(proc (fut: Future[FetchOutcome]) {.closure, gcsafe.} =
+    {.cast(gcsafe).}:
+      if task.settled: return
+      task.settled = true
+      if not timerFut.isNil and not timerFut.finished:
+        timerFut.clearCallbacks()
+      if vm.closed or task.op.cancelled: return
+      if fut.failed:
+        finishHttpTask(task, false, FetchOutcome(), fut.error.msg)
+      else:
+        let outcome = fut.read
+        if outcome.ok:
+          finishHttpTask(task, true, outcome, "")
+        else:
+          finishHttpTask(task, false, FetchOutcome(), outcome.errMsg))
+
+proc pumpHttpQueue(st: HttpQueueState) =
+  if st.isNil or st.closed: return
+  while st.active < st.maxConcurrent and st.queue.len > 0:
+    let task = st.queue[0]
+    st.queue.delete(0)
+    if task.vm.isNil or task.vm.closed or task.op.cancelled: continue
+    inc st.active
+    startHttpTask(task)
+
+proc sendAsyncProc(vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue =
+  let cap = vm.newPromiseCapability()
+  if args.len < 1 or not jsIsObject(argAt(args, 0)) or jsIsArray(argAt(args, 0)):
+    vm.rejectPromiseCapability(cap, "$http.send expects a config object")
+    return cap.promise
+  var spec: HttpSpec
+  try:
+    spec = parseHttpConfig(vm, argAt(args, 0), DefaultAsyncHttpTimeoutSec,
+                           "$http.send")
+  except CatchableError as err:
+    vm.rejectPromiseCapability(cap, err.msg)
+    return cap.promise
+  let key = cast[pointer](vm)
+  var st = httpQueueStates.getOrDefault(key)
+  if st.isNil or st.closed:
+    let maxConc =
+      if vm.config.httpMaxConcurrent > 0: vm.config.httpMaxConcurrent
+      else: DefaultJsvmHttpMaxConcurrent
+    st = HttpQueueState(maxConcurrent: max(1, maxConc))
+    httpQueueStates[key] = st
+    vm.addCloseCallback(proc () =
+      let s = httpQueueStates.getOrDefault(key)
+      if not s.isNil:
+        s.closed = true
+        s.queue.setLen(0)
+      httpQueueStates.del(key))
+  if st.queue.len >= MaxQueuedHttpCalls:
+    vm.rejectPromiseCapability(cap, "$http.send: too many queued requests")
+    return cap.promise
+  let op = vm.newPending(cap.resolve, cap.reject)
+  let task = HttpTask(vm: vm, op: op, spec: spec, timeoutMs: spec.timeoutMs,
+                      state: st)
+  st.queue.add task
+  pumpHttpQueue(st)
+  result = cap.promise
+
 proc setupHttp(vm: JsVm) =
   let obj = vm.newObject()
   vm.setGlobal("$http", jsDupValue(vm.ctx, obj))
-  # Deliberately only sendSync for now; $http.send is reserved for the async API.
+  vm.defineMethod(obj, "send", sendAsyncProc, 1)
   vm.defineMethod(obj, "sendSync", sendSyncProc, 1)
   vm.jsFree(obj)
 
@@ -402,7 +624,36 @@ proc cronAddProc(vm: JsVm, thisVal: JSValue, args: seq[JSValue]): JSValue =
     try:
       let fn = capturedVm.heldValue(handlerIdx)
       let res = capturedVm.callFunction(fn, qjs_undefined(), [])
-      capturedVm.jsFree(res)
+      try:
+        if isPromise(res):
+          capturedVm.attachPromiseHandlers(res,
+            proc (v: JsVm, tv: JSValue, args: seq[JSValue]): JSValue =
+              qjs_undefined(),
+            proc (v: JsVm, tv: JSValue, args: seq[JSValue]): JSValue =
+              let reason = if args.len > 0: args[0] else: qjs_undefined()
+              var err: ref Exception = nil
+              try:
+                err = v.valueToException(reason)
+              except CatchableError as e:
+                err = newException(JsError, e.msg)
+              var data = %*{"jobId": jobId, "error": err.msg}
+              if err of JsError:
+                let je = (ref JsError)(err)
+                if je.stack.len > 0:
+                  data["stack"] = %je.stack
+                if je.jsName.len > 0:
+                  data["name"] = %je.jsName
+              try:
+                capturedApp.logError("[cronAdd] failed to execute cron job", data)
+              except CatchableError:
+                discard
+              if capturedApp.config.isDev:
+                stderr.writeLine("[coronet] cronAdd job '" & jobId & "': " &
+                                 err.msg)
+              qjs_undefined())
+      finally:
+        capturedVm.jsFree(res)
+      capturedVm.drainJobsLogged()
     except CatchableError as err:
       var data = %*{"jobId": jobId, "error": err.msg}
       if err of JsError:

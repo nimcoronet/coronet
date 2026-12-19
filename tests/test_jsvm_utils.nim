@@ -251,7 +251,7 @@ suite "jsvm $http.sendSync":
     check res["raw"].str == """{"method":"GET","body":"","ok":true}"""
     check res["bodyText"].str == res["raw"].str
     check res["jsonOk"].bval == true
-    check res["hasSend"].str == "undefined"
+    check res["hasSend"].str == "function"
 
   test "POST body and custom headers; non-JSON json is null":
     let vm = newUtilsVm()

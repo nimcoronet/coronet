@@ -36,7 +36,7 @@ Other notes:
 - Unmatched paths still pass through the global middlewares and then return `404` (or `405` if the path exists for another method). A catch-all `GET /{path...}` route is always registered; when no `publicDir` is configured it returns `404 {"data":{},"message":"File not found.","status":404}`.
 - `HEAD` requests are routed to `GET` handlers by the router, and the server sends headers with `Content-Length` but omits the body.
 - Every unwritten response defaults to status `204` with an empty body.
-- Coronet has no JavaScript hooks VM (`DECISIONS.md`): all hooks are Nim callbacks registered on the `App` object (see [Hooks reference](../library/hooks.md)). The hook names and order fired by each endpoint are documented on the endpoint pages.
+- Hooks are Nim callbacks registered on the `App` object (see [Hooks reference](../library/hooks.md)), and the binary can additionally run PocketBase-style JavaScript hooks from `pb_hooks/*.pb.js` through the opt-in `coronet/jsvm` module (see [JavaScript hooks (pb_hooks)](../library/js-hooks.md)). The hook names and order fired by each endpoint are documented on the endpoint pages.
 - A request with neither `Content-Length` nor chunked encoding has an empty body (RFC 9112), as in PocketBase. Coronet uses a vendored copy of `std/asynchttpserver` (`src/coronet/vendor/asynchttpserver.nim`) whose only change is that the stdlib's `411 Content-Length required.` answer is removed.
 
 ## Error format
