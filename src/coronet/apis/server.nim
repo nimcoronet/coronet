@@ -117,8 +117,8 @@ proc testRequest*(app: App, httpMethod, url: string, body = "",
   ## In-process request without sockets (for tests). Stream responses are not run.
   var h = newHttpHeaders()
   for (k, v) in headers:
-    # split comma lists exactly like the socket server's header parser
-    for part in httpcore.parseHeader(k & ": " & v).value: h.add(k, part)
+    # store values exactly like the socket server's header parser
+    for (hk, hv) in splitHeaderLine(k & ": " & v): h.add(hk, hv)
   if body.len > 0 and not h.hasKey("Content-Type"):
     h["Content-Type"] = "application/json"
   let req = newRequest(httpMethod, url, body, h)

@@ -1,9 +1,11 @@
 # Vendored from the Nim 2.4.2 standard library (lib/pure/asynchttpserver.nim, MIT license,
-# (c) 2015 Dominik Picheta and the Nim contributors) with ONE change for PocketBase
+# (c) 2015 Dominik Picheta and the Nim contributors) with two changes for PocketBase
 # compatibility: a POST without Content-Length and without chunked Transfer-Encoding
 # is treated as having an empty body (RFC 9112 section 6.3) instead of being
 # answered with "411 Content-Length required." before the handler runs.
-# Search for "CORONET PATCH" for the change.
+# Second change: header values are stored per line, not split on commas
+# (only Content-Length / Transfer-Encoding are split), like Go's net/http.
+# Search for "CORONET PATCH" for the changes.
 
 #
 #
@@ -238,6 +240,20 @@ func checkFraming(request: Request): Framing =
       seq[string](request.headers["Host"]).len != 1:
     result = fraBad
 
+proc splitHeaderLine*(line: string): seq[(string, string)] =
+  ## CORONET PATCH (2): one raw header line -> (key, value) pairs as stored in
+  ## the request headers. Content-Length and Transfer-Encoding are split on
+  ## commas (for the RFC 9112 framing checks); every other value is kept whole
+  ## (surrounding whitespace trimmed), matching Go's net/http.
+  let (key, values) = parseHeader(line)
+  if cmpIgnoreCase(key, "content-length") == 0 or
+     cmpIgnoreCase(key, "transfer-encoding") == 0:
+    for v in values: result.add((key, v))
+  else:
+    let colon = line.find(':')
+    let raw = if colon < 0: "" else: line.substr(colon + 1)
+    result.add((key, raw.strip(chars = {' ', '\t', '\c', '\l'})))
+
 func parseChunkSize(line: string; size: var int): bool =
   ## Parses the `chunk-size [ chunk-ext ]` line of a chunked body.
   ## Only hex digits are accepted as the size; extensions are ignored.
@@ -375,10 +391,12 @@ proc processRequest(
       # us see different headers than a proxy in front of us.
       await request.respondError(Http400)
       client.close(); return false
-    let (key, value) = parseHeader(lineFut.mget)
-    # Repeated fields are combined, as if their values were a comma separated
-    # list, instead of letting the last one silently win.
-    for v in value: request.headers.add(key, v)
+    # CORONET PATCH (2): keep each header line's value whole, like Go's
+    # net/http (one value per line), instead of splitting it on commas, so
+    # list headers (X-Forwarded-For, Access-Control-Request-Headers, Range,
+    # If-None-Match, User-Agent...) keep their line boundaries and exact
+    # text. Only the framing headers stay split: checkFraming relies on it.
+    for (k, v) in splitHeaderLine(lineFut.mget): request.headers.add(k, v)
     inc headerCount
     # Ensure the client isn't trying to DoS us.
     if headerCount > headerLimit:

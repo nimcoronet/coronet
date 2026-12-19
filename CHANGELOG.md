@@ -24,13 +24,13 @@ change library APIs (the PocketBase-compatible HTTP API stays compatible).
   exactly like a standalone PocketBase (113 passed, 2 accepted, 0 diff in all three modes).
 
 ### Fixed
-- **Comma-separated request headers were truncated.** Nim's HTTP parser splits every header line on commas and
+- **Comma-separated request headers were truncated.** Nim's HTTP parser split every header line on commas and
   Coronet read only the first piece. Effects: CORS preflights echoed only the first of
-  `Access-Control-Request-Headers` (browsers then blocked requests sending `Authorization` + `Content-Type` from
-  another origin), `@request.headers.*` in API rules saw only the first item, and with `trustedProxy` the
-  `X-Forwarded-For` list was read wrongly (`useLeftmostIP` returned the rightmost IP). Header readers now join the
-  pieces back (`a, b`). The in-process `testRequest` helper splits headers like the socket server so tests see what
-  production sees.
+  `Access-Control-Request-Headers` (browsers then blocked cross-origin requests sending `Authorization` +
+  `Content-Type`), `@request.headers.*` in API rules saw only the first item, and with `trustedProxy` +
+  `useLeftmostIP` the rightmost IP was returned. Header values are now stored one per line, unsplit, like Go's
+  net/http (the framing headers excepted), and the trusted-proxy IP comes from the last header line like
+  PocketBase. The in-process `testRequest` helper stores headers the same way so tests see what production sees.
 
 ## v0.2.0 (2026-12-19)
 
