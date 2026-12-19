@@ -241,7 +241,7 @@ Notes:
   treat the URL as a secret.
 - The printed URL uses `http://` and the `--http` address, so behind a TLS reverse proxy or when
   binding `0.0.0.0`/`:port`, open your public URL with the same `/_/#/pbinstall/<token>` path.
-- If the admin UI was not embedded (`-d:coronetNoUi` or no `ui/dist` at compile time), the URL leads
+- If the admin UI was not embedded (`-d:coronetNoUi` or no `src/coronet/ui_dist/` at compile time), the URL leads
   to the "admin UI was not embedded" page. Use `coronet superuser upsert EMAIL PASSWORD` instead.
 
 ## See also

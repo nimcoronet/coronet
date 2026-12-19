@@ -28,11 +28,16 @@ npm install
 npm run dev                                         # Vite on :5173, proxies /api to 127.0.0.1:8090
 VITE_BACKEND_URL=http://127.0.0.1:8091 npm run dev  # or point at any Coronet/PocketBase server
 npm run lint                                        # oxlint
-npm run build                                       # outputs ui/dist/
+npm run build                                       # outputs ../src/coronet/ui_dist/
 ```
 
-`ui/dist/` is **embedded into the Coronet binary at compile time** (`src/coronet/apis/admin_ui.nim`),
-so rebuild the binary after `npm run build`, or use `nimble release`, which does both.
+The build goes to **`src/coronet/ui_dist/`, which is committed**, like PocketBase's Go module
+commits its built `ui/dist`. That directory is embedded into the Coronet binary at compile time
+(`src/coronet/apis/admin_ui.nim`) and installed with the nimble package, so the server binary and
+library users get the dashboard without Node.js. **After changing anything in `ui/src`, run
+`npm run build` (or `nimble ui` from the repo root) and commit the rebuilt `src/coronet/ui_dist/`
+together with the source change.**
+
 Build flags: `-d:coronetUiDir=/abs/path` embeds another build, and `-d:coronetNoUi` embeds nothing
 (`/_/` then shows a short "not embedded" page).
 

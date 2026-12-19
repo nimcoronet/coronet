@@ -23,7 +23,7 @@ reference when they differ.
   (the UI is served at `/_/`, so `../` is the server root). Superuser auth via
   `pb.collection('_superusers')`. Auth persisted by the SDK's default LocalAuthStore.
 * Dev: `VITE_BACKEND_URL=http://127.0.0.1:8091 npm run dev` against any PocketBase/Coronet.
-* `npm run build` must succeed with no errors; output `ui/dist/` (embedded into the binary).
+* `npm run build` must succeed with no errors; output `src/coronet/ui_dist/` (embedded into the binary).
 
 ## Source layout (ui/src)
 

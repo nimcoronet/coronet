@@ -2,7 +2,7 @@
 
 Source: `ui/package.json`, `ui/vite.config.js`, `ui/index.html`, `ui/src/main.jsx`, `ui/src/pb.js`, `ui/.oxlintrc.json`, `ui/src/pages/auth/ConfirmPasswordReset.jsx`, `src/coronet/apis/admin_ui.nim`, `src/coronet/apis/base.nim`, `src/coronet/cli.nim`, `coronet.nimble`, `README.md`
 
-The admin dashboard is a Vite + React 19 single-page app written in plain JSX (no TypeScript) using Bootstrap 5.3 CSS/JS and `bootstrap-icons`, `react-router-dom` v7 with `HashRouter`, and the official `pocketbase` JS SDK (`^0.29.0`). `npm run build` produces `ui/dist`, which the Nim compiler embeds into the binary at compile time and the server serves under `/_/`.
+The admin dashboard is a Vite + React 19 single-page app written in plain JSX (no TypeScript) using Bootstrap 5.3 CSS/JS and `bootstrap-icons`, `react-router-dom` v7 with `HashRouter`, and the official `pocketbase` JS SDK (`^0.29.0`). `npm run build` produces `src/coronet/ui_dist/`, which the Nim compiler embeds into the binary at compile time and the server serves under `/_/`.
 
 ## Prerequisites and scripts
 
@@ -12,11 +12,11 @@ Requirements: Node 20+ and npm (per `README.md`). From `ui/`:
 |---|---|
 | `npm install` | Install dependencies. |
 | `npm run dev` | Start the Vite dev server. |
-| `npm run build` | Production build into `ui/dist` (empties the directory first). |
+| `npm run build` | Production build into `src/coronet/ui_dist/` (empties the directory first). |
 | `npm run lint` | Run `oxlint`. The configuration enables `react/rules-of-hooks` as an error and `react/only-export-components` as a warning (allows constant exports). |
 | `npm run preview` | Preview the built bundle with Vite. |
 
-`ui/dist` and `ui/node_modules` are git-ignored by `ui/.gitignore` and the root `.gitignore`; Vite's `*.local` env files (for example `.env.local`) are ignored by `ui/.gitignore`. Build the UI before compiling a binary that should include it.
+`npm run build` writes to `src/coronet/ui_dist/` (Vite `outDir: '../src/coronet/ui_dist'`), which is **committed**, like PocketBase's built `ui/dist`, so binaries and library users get the dashboard without Node.js. `ui/node_modules` is git-ignored by `ui/.gitignore` and the root `.gitignore`; Vite's `*.local` env files (for example `.env.local`) are ignored by `ui/.gitignore`.
 
 ## Development server and VITE_BACKEND_URL
 
@@ -81,8 +81,8 @@ nim c --hints:off -o:tmp/coronet-dev src/coronet_main.nim
 
 `src/coronet/apis/admin_ui.nim` embeds the built files at compile time:
 
-- `const coronetUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"` — by default the repository's `ui/dist`.
-- `collectUiFiles` runs at compile time (`{.compileTime.}`): unless `-d:coronetNoUi` is defined, it walks `ui/dist` recursively (`walkDirRec(relative = true)`), normalizes `\` to `/`, and embeds each file with `staticRead`. The resulting `(relativePath, content)` pairs are loaded into a runtime `Table[string, string]`. If the directory does not exist or is empty, the table is empty.
+- `const coronetUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / "ui_dist"` — by default the repository's `src/coronet/ui_dist/`.
+- `collectUiFiles` runs at compile time (`{.compileTime.}`): unless `-d:coronetNoUi` is defined, it walks `src/coronet/ui_dist/` recursively (`walkDirRec(relative = true)`), normalizes `\` to `/`, and embeds each file with `staticRead`. The resulting `(relativePath, content)` pairs are loaded into a runtime `Table[string, string]`. If the directory does not exist or is empty, the table is empty.
 - Override the embedded directory with `-d:coronetUiDir=/abs/path/to/dist`.
 - Skip embedding entirely with `-d:coronetNoUi`. The binary then serves a built-in HTML page explaining how to build the UI instead.
 - Because files are read during compilation, **rebuild the Nim binary after every `npm run build`** for the embedded assets to change.
@@ -121,7 +121,7 @@ The server prints the dashboard URL in the startup banner (`Dashboard: http://<a
 - API calls go through the shared `pb` client and helpers in `ui/src/pb.js`; use `requestKey: null` or explicit unique request keys where obsolete-response cancellation is not desired (the pages generally pass explicit keys or `null`).
 - Most API calls ignore aborts (`isAbort`) and use `handleApiError` so HTTP 401 clears the auth store and returns to `#/login`.
 - Global preferences are stored in the `localStorage` keys listed in [Overview](overview.md#client-side-storage-keys). Clear them in the browser to reset dashboard state.
-- The UI has no TypeScript types; run `npm run build` (and optionally `npm run lint`) before committing UI changes. A successful build writes the new bundle to `ui/dist`, which remains untracked.
+- The UI has no TypeScript types; run `npm run build` (and optionally `npm run lint`) before committing UI changes. A successful build writes the new bundle to `src/coronet/ui_dist/`; commit it together with the source change.
 - For differences between the implemented dashboard and the earlier design notes in `docs/UI-SPEC.md` (for example unregistered confirmation routes and the limited use of `meta.hideControls`), see [Compatibility](../internals/compatibility.md).
 
 ## See also

@@ -14,11 +14,11 @@ REST and realtime API: the official `pocketbase` JS SDK works with it unchanged.
 
 ## Quick start
 
-Requirements: Nim 2.4+, and Node 20+ to build the dashboard.
+Requirements: Nim 2.4+. Node 20+ only if you change the dashboard (the built UI is committed).
 
 ```sh
 nimble install -d          # nimcrypto, regex
-nimble release             # builds ui/dist, then ./coronet (UI included)
+nimble release             # ./coronet with the dashboard (rebuilds the UI first if npm is installed)
 
 ./coronet superuser upsert admin@example.com 'a-strong-password'
 ./coronet serve            # http://127.0.0.1:8090/_/  and  /api/
@@ -52,8 +52,36 @@ pb.collection('posts').subscribe('*', (e) => console.log(e.action, e.record))
 
 ## Using it as a Nim library
 
-Put Coronet's `src` on the path (or `requires "coronet"` once installed), import `coronet`,
-and add your own code before calling `runCli` (or `serve`):
+### Installing
+
+Coronet is not in the nimble package registry yet. Install it straight from the git
+repository, choosing one of:
+
+- **Nimble from the git URL.** In your `.nimble` file:
+
+  ```nim
+  requires "https://github.com/nimcoronet/coronet#v0.1.1"
+  ```
+
+  or install it once with `nimble install "https://github.com/nimcoronet/coronet@#v0.1.1"`.
+- **[Atlas](https://github.com/nim-lang/atlas)**: `atlas use https://github.com/nimcoronet/coronet`
+  clones the repository into your workspace and puts its `src/` on the path.
+- **Git submodule**: `git submodule add https://github.com/nimcoronet/coronet deps/coronet`, then
+  add `switch("path", "deps/coronet/src")` to your `config.nims`.
+
+SQLite and the stb image libraries are vendored under `src/coronet/vendor/` and compiled in, so
+no system libraries are needed. Requires Nim 2.4+ (tested with 2.4.2). Compile your project
+with `-d:ssl` if you need SMTP over TLS or HTTPS S3 endpoints (the repository's own `config.nims`
+sets it; yours must too).
+
+**The admin dashboard comes with it**, as with PocketBase's Go module: the built UI is committed
+in `src/coronet/ui_dist/` and embedded at compile time, so `import coronet` serves the full
+dashboard at `/_/` with no Node.js and no extra steps. Use `-d:coronetNoUi` to leave it out, or
+`-d:coronetUiDir=/abs/path` to embed your own build.
+
+### Usage
+
+Import `coronet` and add your own code before calling `runCli` (or `serve`):
 
 ```nim
 import std/[json, strutils]
@@ -153,6 +181,8 @@ Build with `-d:coronetNoDocs` to leave the docs out of the binary entirely.
 nimble test                         # all unit test suites (tests/test_*.nim)
 cd ui && npm run dev                # dashboard on :5173 (set VITE_BACKEND_URL to the server)
 node tests/e2e/run.mjs              # JS SDK comparison against a reference PocketBase binary
+nimble ui                           # rebuild the dashboard into src/coronet/ui_dist (commit it)
+nimble dist                         # release binary dist/coronet-v<ver>-<os>-<cpu>
 ```
 
 Docs:
@@ -164,3 +194,9 @@ Docs:
 ## Not implemented yet
 
 The JS hooks VM (`pb_hooks`; use Nim hooks instead). S3 storage is implemented but has only been tested against a fake S3 server, not a real bucket. See `docs/DECISIONS.md` and `docs/wiki/internals/compatibility.md` for every known gap and divergence.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE). The vendored SQLite amalgamation is public domain; the vendored
+stb libraries are public domain or MIT (dual licensed, see the end of each header in
+`src/coronet/vendor/stb/`).

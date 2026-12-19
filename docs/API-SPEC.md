@@ -51,7 +51,7 @@ app/request/response/auth/bodyData/bodyFiles/store and the parsed flag.)
 | `apis/backups.nim` | `/api/backups` list/create/upload/download/restore/delete | 05 |
 | `apis/crons.nim` | GET `/api/crons`, POST `/api/crons/{id}` | 05 |
 | `apis/batch.nim` | POST `/api/batch` | 05 |
-| `apis/admin_ui.nim` | GET `/_/{path...}` serves embedded `ui/dist` (index.html fallback), installer redirect when no superuser exists | 05 installer |
+| `apis/admin_ui.nim` | GET `/_/{path...}` serves embedded `src/coronet/ui_dist/` (index.html fallback), installer redirect when no superuser exists | 05 installer |
 | `apis/base.nim` | `registerApiRoutes(app)`: binds global middlewares + all route groups; `serve(app, address)` | 05 route table |
 | `core/mails.nim` | template rendering ({APP_NAME}, {APP_URL}, {TOKEN}, {RECORD:*}, {OTP} ...), `sendRecordVerification/PasswordReset/EmailChange/OTP/AuthAlert`, mailer hooks, background SMTP sending | 02 templates, 06 mailer |
 

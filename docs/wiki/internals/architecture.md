@@ -70,9 +70,9 @@ src/coronet/
     realtime.nim, files.nim, logs.nim, crons.nim, batch.nim, backups.nim, llms.nim
   cli.nim                       parseopt CLI (serve, superuser, migrate, version)
   dsl.nim                       optional typed-collections macro (not imported by core/apis)
+  vendor/sqlite/, vendor/stb/   vendored SQLite amalgamation and stb libraries (C, compiled in)
 ui/                             Vite + React + Bootstrap dashboard (embedded into binary)
 tests/                          std/unittest suites and tests/e2e differential harness
-vendor/sqlite/, vendor/stb/     vendored SQLite amalgamation and stb libraries
 docs/                           specs, PocketBase notes, wiki
 ```
 
@@ -178,7 +178,7 @@ Unknown flags fail with `Error: unknown flag --<name>` and exit 1. The first pos
 - `listenAndServe(app, address, maxBody = DefaultMaxBody)` — `newAsyncHttpServer(reuseAddr = true, maxBody = 256 * 1024 * 1024)`, parses `host:port`, listens, and accepts requests in a loop (`acceptRequest` when ready, otherwise sleeps 50 ms). Per-request body limits are enforced by middleware (global 32 MB; per-record collection limit; uploads/batch override). `HEAD` requests write headers and `Content-Length` but no body.
 - `parseAddress(address)` — splits on the last `:`; a missing colon defaults the port to 8090.
 
-`apis/admin_ui.nim` embeds `ui/dist` at compile time and serves it at `/_/` via `GET /_/{path...}` (details in [Developing the dashboard](../admin-ui/development.md)).
+`apis/admin_ui.nim` embeds `src/coronet/ui_dist/` at compile time and serves it at `/_/` via `GET /_/{path...}` (details in [Developing the dashboard](../admin-ui/development.md)).
 
 ## Library usage and static conventions
 

@@ -1,12 +1,12 @@
 # Database layer
 
-Source: `src/coronet/db/sqlite.nim`, `src/coronet/db/sqlite3_ffi.nim`, `src/coronet/db/query.nim`, `src/coronet/core/tablesync.nim`, `src/coronet/core/migrations.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/records.nim`, `src/coronet/core/settings.nim`, `src/coronet/core/logs.nim`, `src/coronet/tools/dbindex.nim`, `src/coronet/tools/search.nim`, `vendor/sqlite/`
+Source: `src/coronet/db/sqlite.nim`, `src/coronet/db/sqlite3_ffi.nim`, `src/coronet/db/query.nim`, `src/coronet/core/tablesync.nim`, `src/coronet/core/migrations.nim`, `src/coronet/core/collections_db.nim`, `src/coronet/core/records.nim`, `src/coronet/core/settings.nim`, `src/coronet/core/logs.nim`, `src/coronet/tools/dbindex.nim`, `src/coronet/tools/search.nim`, `src/coronet/vendor/sqlite/`
 
-Coronet uses SQLite compiled directly into the binary from the vendored amalgamation in `vendor/sqlite/` (version 3.55.0). The wrapper in `db/sqlite.nim` is synchronous, uses typed values and named/positional parameters, caches prepared statements, and supports nested savepoint transactions and completion callbacks. Schema state lives in two database files: `data.db` and `auxiliary.db` (logs).
+Coronet uses SQLite compiled directly into the binary from the vendored amalgamation in `src/coronet/vendor/sqlite/` (version 3.55.0). The wrapper in `db/sqlite.nim` is synchronous, uses typed values and named/positional parameters, caches prepared statements, and supports nested savepoint transactions and completion callbacks. Schema state lives in two database files: `data.db` and `auxiliary.db` (logs).
 
 ## SQLite build and connection settings
 
-`db/sqlite3_ffi.nim` compiles `vendor/sqlite/sqlite3.c` with:
+`db/sqlite3_ffi.nim` compiles `src/coronet/vendor/sqlite/sqlite3.c` with:
 
 ```
 -O2 -DSQLITE_DQS=0 -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_MEMSTATUS=0

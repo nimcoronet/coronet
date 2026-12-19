@@ -1,4 +1,4 @@
-## Raw bindings to the vendored SQLite amalgamation (vendor/sqlite).
+## Raw bindings to the vendored SQLite amalgamation (src/coronet/vendor/sqlite).
 ## The amalgamation is compiled into the binary, so no system libsqlite3 is needed.
 
 const sqliteFlags = "-O2 -DSQLITE_DQS=0 -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_MEMSTATUS=0 " &
@@ -7,7 +7,7 @@ const sqliteFlags = "-O2 -DSQLITE_DQS=0 -DSQLITE_THREADSAFE=1 -DSQLITE_DEFAULT_M
   "-DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE " &
   "-DSQLITE_USE_ALLOCA -DSQLITE_ENABLE_COLUMN_METADATA"
 
-{.compile("../../../vendor/sqlite/sqlite3.c", sqliteFlags).}
+{.compile("../vendor/sqlite/sqlite3.c", sqliteFlags).}
 when not defined(windows):
   {.passL: "-lm".}
 

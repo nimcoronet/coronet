@@ -9,7 +9,7 @@ upgrade procedure.
 
 ## What the binary serves
 
-- REST API under `/api/` and dashboard under `/_/` (embedded `ui/dist`).
+- REST API under `/api/` and dashboard under `/_/` (embedded `src/coronet/ui_dist/`).
 - Optional static files at `/` with `--publicDir` (see
   [Configuration](configuration.md#public-directory)).
 - The HTTP listener is **plain HTTP only**. There are no TLS, HTTPS, certificate or ACME/autocert

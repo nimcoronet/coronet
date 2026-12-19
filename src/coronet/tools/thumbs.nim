@@ -2,11 +2,11 @@
 ## `tools/filesystem/filesystem.go` createThumb geometry).
 ##
 ## The image decode/resize/encode work is done by the vendored stb C
-## libraries in `vendor/stb` (compiled through `stb_impl.c`).
+## libraries in `src/coronet/vendor/stb` (compiled through `stb_impl.c`).
 
 import std/[math, strutils]
 
-{.compile: "../../../vendor/stb/stb_impl.c".}
+{.compile: "../vendor/stb/stb_impl.c".}
 when not defined(windows):
   {.passL: "-lm".}
 

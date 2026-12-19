@@ -1,4 +1,4 @@
-## Serves the admin UI (ui/dist) at /_/. The files are embedded into the binary at
+## Serves the admin UI (src/coronet/ui_dist, built from ui/ and committed) at /_/. The files are embedded into the binary at
 ## compile time (rebuild after `npm run build`). Define `-d:coronetUiDir=/abs/path`
 ## to embed another build, or `-d:coronetNoUi` to skip embedding. The old
 ## `-d:nimbaseUiDir` / `-d:nimbaseNoUi` names are still accepted (deprecated).
@@ -11,7 +11,7 @@ const
   nimbaseUiDir {.strdefine.} = ""   ## deprecated alias of coronetUiDir
   coronetUiDir {.strdefine.} =
     if nimbaseUiDir.len > 0: nimbaseUiDir
-    else: currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
+    else: currentSourcePath().parentDir / ".." / "ui_dist"
 
 proc collectUiFiles(dir: string): seq[(string, string)] {.compileTime.} =
   when defined(coronetNoUi) or defined(nimbaseNoUi):

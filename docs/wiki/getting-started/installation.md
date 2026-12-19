@@ -3,8 +3,8 @@
 Source: `coronet.nimble`, `config.nims`, `src/coronet_main.nim`, `src/coronet/apis/admin_ui.nim`, `src/coronet/apis/llms.nim`, `src/coronet/dsl.nim`, `ui/package.json`, `ui/vite.config.js`, `tests/run_all.sh`, `tests/config.nims`
 
 Coronet is a single Nim executable, `coronet`. It embeds SQLite (the amalgamation in
-`vendor/sqlite/` is compiled into the binary) and, unless disabled, the built admin dashboard
-(`ui/dist/` is read at compile time). This page covers requirements, nimble tasks, build flags and
+`src/coronet/vendor/sqlite/` is compiled into the binary) and, unless disabled, the built admin dashboard
+(`src/coronet/ui_dist/` is read at compile time). This page covers requirements, nimble tasks, build flags and
 how the dashboard is embedded.
 
 ## Requirements
@@ -13,7 +13,7 @@ how the dashboard is embedded.
 |---|---|
 | Nim compiler | **Nim 2.4** is the target (README and architecture docs say Nim 2.4+). `coronet.nimble` declares `requires "nim >= 2.2.0"`. |
 | Nim dependencies | `nimcrypto >= 0.7.0` and `regex >= 0.26.0` (declared in `coronet.nimble`). Install with `nimble install -d`. |
-| SQLite | Not required on the system: the 3.55 amalgamation is vendored in `vendor/sqlite/` and compiled in. |
+| SQLite | Not required on the system: the 3.55 amalgamation is vendored in `src/coronet/vendor/sqlite/` and compiled in. |
 | Node.js / npm | Required only to build or develop the admin dashboard (`README.md` recommends Node 20+). Without Node you can build a binary without an embedded UI or embed a prebuilt directory. |
 | UI dependencies | Declared in `ui/package.json`: Vite 8, React 19, Bootstrap 5.3, bootstrap-icons, react-router-dom 7, and the `pocketbase` JS SDK. |
 
@@ -28,10 +28,11 @@ test binaries to `tmp/testbin/`.
 |---|---|---|
 | `nimble install -d` | Standard nimble dependency install | Installs `nimcrypto` and `regex`. |
 | `nimble test` | `bash tests/run_all.sh` | Compiles and runs every `tests/test_*.nim` suite. See [Contributing](../contributing.md). |
-| `nimble ui` | `cd ui && npm install && npm run build` | Rebuilds the admin dashboard into `ui/dist/`. |
+| `nimble ui` | `cd ui && npm install && npm run build` | Rebuilds the admin dashboard into `src/coronet/ui_dist/` (committed; commit the rebuilt files with UI changes). |
 | `nimble release` | If `ui/node_modules` exists or `npm` is found: `cd ui && npm install --silent && npm run build`; then `nim c -d:release --opt:speed -o:coronet src/coronet_main.nim` | Builds the optimized single binary `./coronet` with the UI embedded. |
+| `nimble dist` | Fails if `src/coronet/ui_dist/index.html` is missing; then `nim c -d:release --opt:speed -o:dist/coronet-v<version>-<os>-<cpu> src/coronet_main.nim` | GitHub release binary with the dashboard embedded. |
 
-`ui/package.json` scripts are `dev` (Vite dev server), `build` (Vite build to `ui/dist/`), `lint`
+`ui/package.json` scripts are `dev` (Vite dev server), `build` (Vite build to `src/coronet/ui_dist/`), `lint`
 (`oxlint`) and `preview`.
 
 ## Building
@@ -69,7 +70,11 @@ when isMainModule:
 ```
 
 The nimble package sets `srcDir = "src"`, installs `coronet_main` under the binary name `coronet`
-(`namedBin`), and includes `nim`, `c` and `h` sources/extensions.
+(`namedBin`), and installs files with the extensions `nim`, `c`, `h` (sources and vendored C) and
+`html`, `js`, `css`, `svg`, `woff`, `woff2` (the built dashboard). Only `src/` is installed, which is
+why the vendored C sources live in `src/coronet/vendor/` and the built dashboard in
+`src/coronet/ui_dist/` (both since v0.1.1): library users get both with no extra steps. `docs/` is not
+installed, so `/llm.txt` in library builds serves its short "not embedded" notice.
 
 ## Build flags
 
@@ -77,7 +82,7 @@ The nimble package sets `srcDir = "src"`, installs `coronet_main` under the bina
 |---|---|---|
 | `-d:release` | off | Release mode; used by `nimble release` together with `--opt:speed`. |
 | `--opt:speed` | off | Optimized code generation (used by `nimble release`). |
-| `-d:coronetUiDir=/abs/path` | `ui/dist` relative to `src/coronet/apis/admin_ui.nim` | String define replacing the directory whose files are embedded as the admin UI. Use an absolute path. The directory is walked at compile time and each file is read with `staticRead`. If it does not exist, no UI is embedded. |
+| `-d:coronetUiDir=/abs/path` | `../ui_dist` relative to `src/coronet/apis/admin_ui.nim`, i.e. `src/coronet/ui_dist/` | String define replacing the directory whose files are embedded as the admin UI. Use an absolute path. The directory is walked at compile time and each file is read with `staticRead`. If it does not exist, no UI is embedded. |
 | `-d:coronetNoUi` | off | Skips UI embedding entirely. `GET /_/` still exists and answers `200` with a small HTML page saying the admin UI was not embedded and how to build it; `GET /_` still redirects `307` to `/_/`. |
 | `-d:coronetDocsDir=/abs/path` | repo `docs/` | Directory read at compile time (`staticRead`) for `/llm.txt`, `/llms.txt`, `/llms-full.txt`; use an absolute path. Includes the wiki (Home order then unlisted pages), fixed specs (`ARCHITECTURE`, `CORE-SPEC`, `API-SPEC`, `UI-SPEC`, `S3-SPEC`, `DSL-SPEC`, `DECISIONS`) and `proposals/*.md`; excludes `pocketbase-ref/` and `queued/`. Missing/empty dir serves the short not-embedded notice. Rebuild after changing docs. |
 | `-d:coronetNoDocs` | off | Embeds no docs (`buildLlmText` returns `""`); the three routes still answer `200` with a short not-embedded note when `llms.enabled` is true. |
@@ -98,7 +103,7 @@ compile, with a deprecation warning, and re-export `coronet` / `coronet/dsl`.
 `src/coronet/apis/admin_ui.nim` computes:
 
 ```nim
-const coronetUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
+const coronetUiDir {.strdefine.} = currentSourcePath().parentDir / ".." / "ui_dist"
 ```
 
 At compile time `collectUiFiles` walks that directory and reads every file with `staticRead` (unless

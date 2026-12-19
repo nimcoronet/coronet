@@ -10,7 +10,7 @@ import std/[parseopt, strutils, os, json, tables]
 import core/[app, records, collections_db, migrations, types]
 import apis/base
 
-const CoronetVersion* = "0.1.0"
+const CoronetVersion* = "0.1.1"
 const NimbaseVersion* {.deprecated: "use CoronetVersion".} = CoronetVersion
 
 proc usage(): string = """Coronet v""" & CoronetVersion & """ - PocketBase compatible backend in a single binary

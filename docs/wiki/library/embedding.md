@@ -12,8 +12,12 @@ adds typed collections on top.
 with `srcDir = "src"` and a `coronet` binary built from `src/coronet_main.nim`.
 The repository's `config.nims` sets `--mm:orc`, `-d:ssl` and `--path:src`; TLS
 (SMTP STARTTLS / implicit TLS) requires compiling with `-d:ssl`. SQLite is compiled
-in from `vendor/sqlite/sqlite3.c`, so no system SQLite library is needed.
+in from `src/coronet/vendor/sqlite/sqlite3.c`, so no system SQLite library is needed.
 
+Coronet is not in the nimble registry yet. From another project, depend on the git URL
+(`requires "https://github.com/nimcoronet/coronet#v0.1.1"`), use Atlas, or add the repository as
+a git submodule and put its `src/` on the path; see the README's "Installing" section. The built
+dashboard is committed in `src/coronet/ui_dist/`, so it is embedded in library builds automatically.
 Inside the repository, compile a library program with `--path:src` (or build from
 `src` as a package root). `src/coronet.nim` imports and re-exports:
 
@@ -219,7 +223,7 @@ app.terminate()
 
 ## Admin UI embedding
 
-The admin UI is embedded at compile time from `ui/dist`
+The admin UI is embedded at compile time from `src/coronet/ui_dist/`
 (`src/coronet/apis/admin_ui.nim`). Compile with:
 
 - `-d:coronetUiDir=/absolute/path` to embed a different build directory, or

@@ -17,16 +17,16 @@ unit and end-to-end tests work, and the coding conventions used across Nim, the 
 | `src/coronet/apis/` | HTTP layer: server/dispatch, middlewares, base route registration and installer, admin UI, records CRUD, record auth, collections, files, realtime, batch, settings, logs, crons, backups, health. |
 | `src/coronet/db/` | SQLite C bindings/amalgamation compilation (`sqlite3_ffi.nim`), `DbConn`/transactions (`sqlite.nim`), SELECT builder (`query.nim`). |
 | `src/coronet/tools/` | Leaf modules: security/crypto, bcrypt, hook, router, multipart, mime, datetime, cron, picker, inflector, fexpr, search, mailer, mailer templates, zip, thumbs, s3, dbindex, html2text, randomregex. |
-| `ui/` | Admin dashboard: Vite 8 + React 19 (plain JSX), React Router 7 HashRouter, Bootstrap 5.3, `pocketbase` JS SDK. Build output is `ui/dist/`. |
+| `ui/` | Admin dashboard: Vite 8 + React 19 (plain JSX), React Router 7 HashRouter, Bootstrap 5.3, `pocketbase` JS SDK. Build output is `src/coronet/ui_dist/`. |
 | `docs/` | Architecture, module specs, decisions/gaps, PocketBase behaviour notes (`docs/pocketbase-ref/`), proposals and queued requests, and this wiki under `docs/wiki/`. |
 | `tests/` | `std/unittest` suites `tests/test_<module>.nim`, runner `tests/run_all.sh`, `tests/fakes3.nim`, DSL compile-error fixtures in `tests/dsl_errors/`, `tests/dsl_migration_probe.nim`, and the differential SDK harness in `tests/e2e/`. |
-| `vendor/sqlite/` | Vendored SQLite 3.55 amalgamation (`sqlite3.c`, `sqlite3.h`) compiled into the binary. |
+| `src/coronet/vendor/sqlite/` | Vendored SQLite 3.55 amalgamation (`sqlite3.c`, `sqlite3.h`) compiled into the binary. |
 | `examples/custom/` | Complete library example: typed-collection DSL declaration, custom route, record hook, cron job. Build with `nim c -r examples/custom/main.nim serve`. |
 | `config.nims` | Project compiler config: `--mm:orc`, `-d:ssl`, `--path:"$projectDir/src"`, unused-symbol hint off. |
 | `coronet.nimble` | Package metadata, dependencies (`nimcrypto`, `regex`) and tasks `test`, `ui`, `release`. |
 
 Generated/untracked artifacts: the root `.gitignore` covers `tmp/`, `data/`, `/coronet` and
-`*.exe`; `ui/.gitignore` covers `ui/node_modules/` and `ui/dist/` (plus logs and editor files).
+`*.exe`; `ui/.gitignore` covers `ui/node_modules/` (plus logs and editor files). The built UI in `src/coronet/ui_dist/` is tracked on purpose.
 Tests use `tmp/` for binaries and data directories.
 
 ## Specifications and decisions workflow
@@ -123,7 +123,7 @@ Practical workflow:
 - UI development: `cd ui && npm install`, then `npm run dev` (Vite on port 5173, proxy `/api` to
   `http://127.0.0.1:8090`) or `VITE_BACKEND_URL=http://127.0.0.1:8091 npm run dev` for another
   backend. `npm run lint` runs `oxlint`; `npm run build` must succeed with no errors and writes
-  `ui/dist/`, which is embedded into the binary at the next Coronet compile.
+  `src/coronet/ui_dist/`, which is embedded into the binary at the next Coronet compile.
 
 ## Tests
 
@@ -241,7 +241,7 @@ parity, and run `nimble test` for the unit suites.
    `App`, synchronous handlers/hooks, PocketBase-compatible errors and messages).
 4. Add or update unit tests (`tests/test_<module>.nim`, run with `nimble test`) and, for API-facing
    changes, differential e2e scenarios (`tests/e2e/scenarios/`).
-5. If the UI changed, rebuild `ui/dist/` (`cd ui && npm run build` or `nimble ui`), update
+5. If the UI changed, rebuild `src/coronet/ui_dist/` (`cd ui && npm run build` or `nimble ui`) and commit it with the source change, update
    `UI-SPEC.md`/docs as needed, and recompile the binary.
 6. Update `docs/DECISIONS.md` for new decisions/gaps or resolved items, and update the relevant docs
    or wiki page with verified behavior.

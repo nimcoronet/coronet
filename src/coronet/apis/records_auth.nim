@@ -2239,7 +2239,7 @@ const
   nimbaseUiDir {.strdefine.} = ""   ## deprecated alias of coronetUiDir
   coronetUiDir {.strdefine.} =
     if nimbaseUiDir.len > 0: nimbaseUiDir
-    else: currentSourcePath().parentDir / ".." / ".." / ".." / "ui" / "dist"
+    else: currentSourcePath().parentDir / ".." / "ui_dist"
 
 proc findOAuth2IndexCss(dir: string): string {.compileTime.} =
   when defined(coronetNoUi) or defined(nimbaseNoUi):

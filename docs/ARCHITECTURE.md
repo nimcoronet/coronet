@@ -9,7 +9,7 @@ Coronet is a re-implementation of [PocketBase](https://pocketbase.io) in Nim 2.x
    behaviour reference lives in `docs/pocketbase-ref/*.md` (derived from the Go source in
    `tmp/pocketbase`, which is not committed).
 2. **Single self-contained binary**: SQLite is vendored and compiled in
-   (`vendor/sqlite`), the admin UI (`ui/`, Vite + React + Bootstrap 5) is embedded at
+   (`src/coronet/vendor/sqlite`), the admin UI (`ui/`, Vite + React + Bootstrap 5) is embedded at
    compile time and served at `/_/`.
 3. **Usable as a library**: `import coronet` gives an `App` with hooks, custom routes,
    collection/record APIs and a `start()` proc, like `pocketbase.New()` in Go.
@@ -59,11 +59,12 @@ src/coronet/
   core/...                      models, persistence, validation, table sync, migrations, settings
   apis/...                      HTTP route handlers, one file per area, + server.nim
   cli.nim                       command line (serve, superuser, migrate)
+  vendor/sqlite/, vendor/stb/   SQLite 3.55.0 amalgamation, stb image libraries (C, compiled in;
+                                inside src/ so nimble installs them with the package)
 src/coronet_main.nim -> bin coronet (thin: `let app = newApp(); app.runCli()`)
 ui/                             Vite + React + Bootstrap 5 admin UI, uses the `pocketbase` npm SDK
 tests/                          std/unittest tests: tests/test_<module>.nim; tests/run_all.sh runs them all
 tests/e2e/                      node scripts using the official pocketbase JS SDK against a live server
-vendor/sqlite/                  sqlite3.c / sqlite3.h amalgamation (3.55.0)
 ```
 
 ## Coding conventions (all contributors, human or agent)

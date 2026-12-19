@@ -185,7 +185,7 @@ Examples with a 40x20 source: `0x10` -> 20x10, `20x0` -> 20x10, `20x20` fill -> 
 
 ### stb divergences from PocketBase
 
-Coronet uses vendored stb libraries (`vendor/stb` via `stb_impl.c`) instead of Go's image encoders. Documented divergences (`docs/DECISIONS.md`):
+Coronet uses vendored stb libraries (`src/coronet/vendor/stb` via `stb_impl.c`) instead of Go's image encoders. Documented divergences (`docs/DECISIONS.md`):
 
 - **Decoding** supports PNG, JPEG, GIF, and BMP. WebP sources cannot be decoded by stb, so `?thumb=` on a WebP (which is in `ImageContentTypes`) fails `createThumb`, logs a warning, and falls back to serving the original file.
 - **Encoding** supports PNG and JPEG only. GIF inputs are decoded (first frame) but encoded as PNG (stb cannot write GIF). BMP inputs are encoded as PNG when `createThumb` is called directly, but through the files API BMP content type `image/bmp` is not in `ImageContentTypes`, so the API serves the original BMP without attempting a thumbnail. (The `tools/thumbs` test covers BMP -> PNG.)
