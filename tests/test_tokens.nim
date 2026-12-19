@@ -196,9 +196,12 @@ suite "tokens: lookup failures":
     check findRecordByToken(app, "a.b.c") == nil
 
     # tampered token
+    # Flip a character in the middle of the signature: the last base64url
+    # character of a 32-byte signature carries 2 padding bits, so changing
+    # only those (e.g. 'B' -> 'A') can decode to the same bytes.
     var tampered = token
-    let last = tampered[^1]
-    tampered[^1] = if last == 'A': 'B' else: 'A'
+    let mid = tampered.len - 10
+    tampered[mid] = if tampered[mid] == 'A': 'Q' else: 'A'
     check findRecordByToken(app, tampered) == nil
 
     # signed with wrong key
