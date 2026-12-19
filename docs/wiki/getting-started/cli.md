@@ -22,6 +22,8 @@ Usage:
   coronet migrate [up|down N|history]    run/revert registered migrations
   coronet typegen --lang=ts|kotlin [--out=FILE] [--package=P] [--serializable]
                                          generate TypeScript/Kotlin types for the collections
+  coronet tenants serve|create|list|delete|migrate ...
+                                         manage multiple tenants (see: coronet tenants --help)
   coronet version                        print the version
 
 Flags:
@@ -182,6 +184,68 @@ the JS SDK) or Kotlin data classes for the collections, to `--out` or stdout. `t
 own flags, so it must be the first positional argument. Details and examples:
 [Type generation](../library/typegen.md).
 
+### `tenants`
+
+Multi-tenancy has its own command group and its own flag parser (the global `serve` flags do not
+apply). `runCli` delegates a leading `tenants` command to `runTenantsCli(cfg, configure, cmdline)`
+before the global parser; plain `app.runCli()` only adds the help-text hint above. Library callers
+use `runTenantsCli(cfg: TenantHostConfig, configure: TenantConfigure, cmdline = commandLineParams())`
+(or `execTenantsCli`, which returns the exit code) to run the same commands with their own config
+and per-tenant hooks. See [Multi-tenancy](../concepts/multi-tenancy.md).
+
+```text
+coronet tenants serve   --root=tenants --domain=localhost --mode=subdomain|prefix|both
+                        [--http=127.0.0.1:8090] [--publicUrl=https://{slug}.example.com]
+                        [--maxOpen=50] [--idleTimeout=600] [--queryTimeout=5000] [--cacheKb=8000]
+                        [--maintenance=3600] [--control=127.0.0.1:8099] [--anonymousAuth=users]
+                        [--dev] [--encryptionEnv=NAME] [--prefix=/t/]
+coronet tenants create  <slug> [--root=..] [--publicUrl=..] [--superuser=email --password=pass]
+coronet tenants list    [--root=..] [--json]
+coronet tenants delete  <slug> --yes [--root=..]
+coronet tenants migrate [--root=..]
+coronet tenants help
+```
+
+| Flag | Commands | Behaviour |
+|---|---|---|
+| `--root=PATH` | all | Tenant root directory (default `tenants`); each tenant is a normal data dir `<root>/<slug>/` |
+| `--domain=HOST` | serve | Base domain for subdomain mode (default `localhost`) |
+| `--mode=subdomain\|prefix\|both` | serve | Tenant mapping mode (default `subdomain`); invalid values fail |
+| `--prefix=PATH` | serve | Path prefix for prefix mode (default `/t/`) |
+| `--http=ADDR` | serve | Tenant HTTP listener (default `127.0.0.1:8090`) |
+| `--publicUrl=URL` | serve, create | Template with `{slug}` used for tenant URLs, `settings.meta.appURL` on create and installer URLs |
+| `--maxOpen=N` | serve | Max open tenant apps (default `50`); LRU eviction beyond it |
+| `--idleTimeout=SEC` | serve | Idle-close timeout (default `600`; `<= 0` disables) |
+| `--queryTimeout=MS` | serve | Per-tenant SQLite query timeout (default `5000`) |
+| `--cacheKb=KB` | serve | Per-tenant SQLite page cache (default `8000`) |
+| `--maintenance=SEC` | serve | Closed-tenant maintenance interval (default `3600`; `0` disables) |
+| `--control=ADDR` | serve | Start the [control plane](../concepts/multi-tenancy.md#control-plane) listener; requires `CORONET_CONTROL_TOKEN` or startup fails |
+| `--anonymousAuth=LIST` | serve | Same syntax as `coronet serve`; applied via `enableAnonymousAuth` to every tenant |
+| `--dev` | serve | Verbose logging for every tenant |
+| `--encryptionEnv=NAME` | serve | Settings-encryption key env var shared by tenants |
+| `--superuser=EMAIL`, `--password=PASS` | create | Create that superuser instead of an installer link (both are required together) |
+| `--yes` | delete | Required confirmation for deleting a tenant directory |
+| `--json` | list | Print `{"items":[{slug,open,lastUsed,url,suspended}]}` instead of TSV lines |
+
+- `serve` prints a start banner listing mode, root, HTTP address, control address (or `disabled`) and
+  an example tenant URL (`https://acme.example.com` or the address-derived fallback), then runs the
+  tenant host, optional control listener, idle sweep, log-flush loop and maintenance loop forever.
+  With `--anonymousAuth`, `enableAnonymousAuth` runs inside the per-tenant configure chain after any
+  library-supplied hooks.
+- `create <slug>` creates and bootstraps the tenant, prints its URL, then either `superuser created`
+  (when `--superuser`/`--password` were supplied and saved) or the installer URL. Invalid or existing
+  slugs, missing slug/password, or invalid superuser data print `Error: ...` and exit 1.
+- `list` prints one TSV line per tenant (`<slug>\t<open|closed|suspended>\t<url>`), or the JSON
+  object above with `--json`.
+- `delete <slug> --yes` evicts the tenant if open and removes `rootDir/<slug>/`. Without `--yes` it
+  fails with exit 1; missing/invalid slugs also exit 1.
+- `migrate` opens every tenant once (pending migrations run during bootstrap), closes tenants that
+  were closed beforehand, prints `OK <slug>` per success and `Failed <slug>: <error>` to stderr per
+  failure, and exits 1 if any failed.
+- All commands except `serve` return after finishing (and close any tenant apps they opened).
+- `serve --control=ADDR` refuses to start when `CORONET_CONTROL_TOKEN` is unset/empty: `Error: control
+  plane requires the CORONET_CONTROL_TOKEN environment variable`, exit 1.
+
 ### `version` and `help`
 
 - `coronet version` prints `Coronet v0.1.0`. `--version`, `--v` and `-v` print the same and exit
@@ -201,6 +265,7 @@ own flags, so it must be the first positional argument. Details and examples:
 - [Installation and building](installation.md)
 - [Configuration and the data directory](configuration.md)
 - [Deployment](deployment.md)
+- [Multi-tenancy](../concepts/multi-tenancy.md)
 - [Anonymous auth](../concepts/anonymous-auth.md)
 - [Migrations](../library/migrations.md)
 - [App lifecycle](../library/app-lifecycle.md)

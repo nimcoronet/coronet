@@ -18,6 +18,7 @@
 import std/[algorithm, asyncdispatch, json, os, strutils, tables, times]
 import core/[types, app, settings, logs]
 import apis/[server, base]
+import apis/records_anonymous
 import apis/backups   # only for ActiveBackupStoreKey
 import tools/cron
 
@@ -45,6 +46,8 @@ type
     isDev*: bool
     encryptionEnv*: string
     serve*: ServeConfig       ## route registration options passed to registerApiRoutes for every tenant
+    maintenanceIntervalSec*: int
+      ## closed-tenant maintenance interval, default 3600; <= 0 disables it
 
   TenantConfigure* = proc (app: App) {.closure.}
     ## Runs for every tenant App right after `newApp` and before `bootstrap`:
@@ -56,6 +59,7 @@ type
     isOpen*: bool
     lastUsed*: float64        ## epoch ms; 0 when the tenant is not open
     dir*: string
+    suspended*: bool          ## `.suspended` marker present
 
   TenantEntry* = ref object
     app*: App                 ## never nil (entries exist only while open)
@@ -92,7 +96,8 @@ proc defaultTenantHostConfig*(): TenantHostConfig =
     idleTimeoutSec: 600,
     queryTimeoutMs: 5000,
     sqliteCacheKb: 8000,
-    serve: defaultServeConfig())
+    serve: defaultServeConfig(),
+    maintenanceIntervalSec: 3600)
 
 proc newTenantHost*(cfg: TenantHostConfig,
                     configure: TenantConfigure = nil): TenantHost =
@@ -219,6 +224,15 @@ proc nowMs(): float64 = epochTime() * 1000.0
 proc tenantDir*(host: TenantHost, slug: string): string =
   host.cfg.rootDir / slug
 
+const
+  SuspendedMarker* = ".suspended"
+  MaintenanceMarker* = ".maintenance"
+
+proc isTenantSuspended*(host: TenantHost, slug: string): bool =
+  ## True when the tenant's `.suspended` marker file exists.
+  if host.isNil or not isValidTenantSlug(slug): return false
+  fileExists(tenantDir(host, slug) / SuspendedMarker)
+
 proc tenantExists*(host: TenantHost, slug: string): bool =
   dirExists(tenantDir(host, slug))
 
@@ -266,6 +280,22 @@ proc closeAll*(host: TenantHost) =
   var slugs: seq[string] = @[]
   for slug in host.tenants.keys: slugs.add slug
   for slug in slugs: evict(host, slug)
+
+proc suspendTenant*(host: TenantHost, slug: string) =
+  ## Evicts the tenant and persists the `.suspended` marker so it answers 503
+  ## on its public URLs (including after a restart) until resumed.
+  if not isValidTenantSlug(slug) or not tenantExists(host, slug):
+    raise newException(ValueError, "tenant \"" & slug & "\" does not exist")
+  evict(host, slug)
+  writeFile(tenantDir(host, slug) / SuspendedMarker, "1")
+
+proc resumeTenant*(host: TenantHost, slug: string) =
+  ## Removes the `.suspended` marker (idempotent). Does not open the tenant.
+  if not isValidTenantSlug(slug) or not tenantExists(host, slug):
+    raise newException(ValueError, "tenant \"" & slug & "\" does not exist")
+  let marker = tenantDir(host, slug) / SuspendedMarker
+  if fileExists(marker):
+    removeFile(marker)
 
 proc lruUnpinnedSlug(host: TenantHost): string =
   result = ""
@@ -397,6 +427,14 @@ proc fallbackTenantBase(host: TenantHost, slug: string): string =
     let dom = if host.cfg.baseDomain.len > 0: host.cfg.baseDomain else: hostPart
     "http://" & slug & "." & dom
 
+proc tenantPublicUrl*(host: TenantHost, slug: string): string =
+  ## `publicUrl` with `{slug}` substituted when configured, else the
+  ## best-effort base derived from the serve address (same fallback as
+  ## `installerUrlFor`).
+  result = tenantUrl(host, slug)
+  if result.len == 0:
+    result = fallbackTenantBase(host, slug)
+
 proc createTenant*(host: TenantHost, slug: string): App =
   ## Creates and opens the tenant `slug` (mkdir rootDir/<slug>, bootstrap with
   ## fresh random collection secrets — a template data.db is NEVER copied,
@@ -435,7 +473,8 @@ proc listTenants*(host: TenantHost): seq[TenantInfo] =
   if dirExists(host.cfg.rootDir):
     for kind, name in walkDir(host.cfg.rootDir, relative = true):
       if kind != pcDir or not isValidTenantSlug(name): continue
-      var info = TenantInfo(slug: name, isOpen: false, dir: tenantDir(host, name))
+      var info = TenantInfo(slug: name, isOpen: false, dir: tenantDir(host, name),
+                            suspended: isTenantSuspended(host, name))
       let entry = host.tenants.getOrDefault(name)
       if not entry.isNil and not entry.app.isNil and entry.app.bootstrapped:
         info.isOpen = true
@@ -452,6 +491,103 @@ proc installerUrlFor*(host: TenantHost, slug: string): string =
   if base.len == 0:
     base = fallbackTenantBase(host, slug)
   app.installerUrl(base)
+
+proc migrateAllTenants*(host: TenantHost): tuple[ok: seq[string],
+    failed: seq[tuple[slug, error: string]]] =
+  ## Opens every tenant once (running pending migrations in bootstrap), then
+  ## closes the ones that were closed before, reporting per-tenant failures.
+  result = (ok: @[], failed: @[])
+  for info in host.listTenants():
+    let slug = info.slug
+    var wasOpen = false
+    let existing = host.tenants.getOrDefault(slug)
+    if not existing.isNil and not existing.app.isNil and existing.app.bootstrapped:
+      wasOpen = true
+    host.failedOpens.del(slug)
+    try:
+      discard getOrOpen(host, slug)
+      result.ok.add slug
+    except CatchableError as e:
+      result.failed.add((slug, e.msg))
+    finally:
+      if not wasOpen:
+        evict(host, slug)
+
+proc runClosedMaintenance(app: App, lastUnix, nowUnix: int64) =
+  cleanupExpiredMFA(app)
+  cleanupExpiredOTP(app)
+  try:
+    app.logsCleanup()
+  except CatchableError as e:
+    app.logWarn("Failed to clean logs", %*{"error": e.msg})
+  try:
+    runAnonymousCleanup(app)
+  except CatchableError as e:
+    app.logWarn("anonymous auth cleanup failed", %*{"error": e.msg})
+  if autoBackupDueSince(app, lastUnix, nowUnix):
+    runAutoBackup(app)
+
+proc maintenancePass*(host: TenantHost, nowUnix: int64 = -1) {.async.} =
+  ## One closed-tenant maintenance pass: opens each closed, non-suspended
+  ## tenant whose last maintenance is older than `maintenanceIntervalSec` (one
+  ## at a time, only while fewer than `maxOpen` tenants are open), runs the
+  ## system cleanup jobs (and the auto-backup job when its cron was due since
+  ## the last maintenance), records the time in `.maintenance` and closes it.
+  ## Yields to the event loop between tenants.
+  if host.isNil or host.cfg.maintenanceIntervalSec <= 0:
+    return
+  let nowSec = if nowUnix >= 0: nowUnix else: int64(epochTime())
+  let interval = int64(host.cfg.maintenanceIntervalSec)
+  for info in host.listTenants():
+    if host.cfg.maxOpen > 0 and host.tenants.len >= host.cfg.maxOpen:
+      break
+    let slug = info.slug
+    if info.suspended or isTenantSuspended(host, slug):
+      continue
+    let existing = host.tenants.getOrDefault(slug)
+    if not existing.isNil and not existing.app.isNil and existing.app.bootstrapped:
+      continue                     # already open: its own cron jobs run
+    let marker = tenantDir(host, slug) / MaintenanceMarker
+    var last = 0'i64
+    if fileExists(marker):
+      try:
+        last = parseBiggestInt(readFile(marker).strip())
+      except CatchableError:
+        last = 0
+    if last > 0 and nowSec - last < interval:
+      continue
+    var app: App
+    try:
+      app = getOrOpen(host, slug)
+    except CatchableError as e:
+      stderr.writeLine("[coronet] maintenance: failed to open tenant \"",
+        slug, "\": ", e.msg)
+      continue
+    try:
+      try:
+        runClosedMaintenance(app, last, nowSec)
+      except CatchableError as e:
+        app.logWarn("maintenance cleanup failed", %*{"error": e.msg})
+      try:
+        writeFile(marker, $nowSec)
+      except CatchableError as e:
+        stderr.writeLine("[coronet] maintenance: failed to write marker for \"",
+          slug, "\": ", e.msg)
+    finally:
+      evict(host, slug)
+    await sleepAsync(0)
+
+proc maintenanceLoop(host: TenantHost) {.async.} =
+  let interval = host.cfg.maintenanceIntervalSec
+  if interval <= 0:
+    return
+  let checkSec = if interval < 60: interval else: 60
+  while true:
+    await sleepAsync(checkSec * 1000)
+    var fut: Future[void]
+    {.cast(gcsafe).}:
+      fut = host.maintenancePass()
+    await fut
 
 # ---------------------------------------------------------------------------
 # Request resolver
@@ -473,6 +609,8 @@ proc resolveTenantRequest(h: TenantHost, httpMethod, hostHeader, path,
   of thTenant:
     if not tenantExists(h, hit.slug):
       return ResolvedRequest(outcome: roNotFound)
+    if isTenantSuspended(h, hit.slug):
+      return ResolvedRequest(outcome: roSuspended)
     var app: App
     try:
       app = getOrOpen(h, hit.slug)
@@ -524,7 +662,7 @@ proc testRequest*(host: TenantHost, httpMethod, url: string, body = "",
   except CatchableError:
     return resolverOutcomeResponse(roNotFound)
   case resolved.outcome
-  of roNotFound, roUnavailable, roTooMany:
+  of roNotFound, roUnavailable, roTooMany, roSuspended:
     result = resolverOutcomeResponse(resolved.outcome)
   of roRedirect:
     result = Response(headers: newHttpHeaders())
@@ -546,10 +684,11 @@ proc testRequest*(host: TenantHost, httpMethod, url: string, body = "",
 # Serving
 # ---------------------------------------------------------------------------
 
-proc serveTenants*(host: TenantHost, address: string) =
-  ## Serves all tenants on `address` until the process exits, like `serve()`.
-  ## One log-flush loop and one idle-sweep loop (every 30 s) run for the
-  ## whole host; each open tenant's cron jobs run while it stays open.
+proc startTenants*(host: TenantHost, address: string) =
+  ## Starts a host's background loops (log flush, idle sweep, maintenance)
+  ## and its HTTP listener, returning immediately (the caller runs the event
+  ## loop). Used by `serveTenants` and by the CLI when a control listener is
+  ## also started.
   let resolver = tenantResolver(host)
   let h = host
   proc flushLoop() {.async.} =
@@ -566,12 +705,22 @@ proc serveTenants*(host: TenantHost, address: string) =
         h.sweepIdle()
   asyncCheck flushLoop()
   asyncCheck sweepLoop()
+  if host.cfg.maintenanceIntervalSec > 0:
+    asyncCheck maintenanceLoop(h)
+  asyncCheck listenAndServeResolved(resolver, address)
+
+proc serveTenants*(host: TenantHost, address: string) =
+  ## Serves all tenants on `address` until the process exits, like `serve()`.
+  ## One log-flush loop and one idle-sweep loop (every 30 s) run for the
+  ## whole host; each open tenant's cron jobs run while it stays open.
   let base = "http://" & (if address.startsWith(":"): "127.0.0.1" & address else: address)
   if host.cfg.serve.showStartBanner:
     echo "Coronet multi-tenant server started at ", base
     echo "├─ Mode:      ", $host.cfg.mode,
       (if host.cfg.mode != tmPrefix: " (base domain \"" & host.cfg.baseDomain & "\")" else: "")
     echo "├─ Prefix:    ", normalizedPrefix(host.cfg)
-    echo "└─ Tenants:   ", host.cfg.rootDir, "/<slug>/ (max open: ", host.cfg.maxOpen, ")"
-  asyncCheck listenAndServeResolved(resolver, address)
+    echo "├─ Root:      ", host.cfg.rootDir
+    echo "├─ Tenants:   ", host.cfg.rootDir, "/<slug>/ (max open: ", host.cfg.maxOpen, ")"
+    echo "└─ Example:   ", tenantPublicUrl(host, "acme")
+  startTenants(host, address)
   runForever()

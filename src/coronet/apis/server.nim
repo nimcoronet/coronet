@@ -142,6 +142,7 @@ type
     roNotFound     ## PocketBase-shaped 404 JSON
     roUnavailable  ## 503 "Tenant temporarily unavailable."
     roTooMany      ## 503 "Too many active tenants, try again later."
+    roSuspended    ## 503 "Tenant suspended."
 
   ResolvedRequest* = object
     outcome*: ResolverOutcome
@@ -178,6 +179,9 @@ proc resolverOutcomeResponse*(outcome: ResolverOutcome): Response =
   of roTooMany:
     status = 503
     message = "Too many active tenants, try again later."
+  of roSuspended:
+    status = 503
+    message = "Tenant suspended."
   result.status = status
   result.headers["Content-Type"] = "application/json"
   result.body = $errorJson(status, message, nil)
@@ -251,7 +255,7 @@ proc handleHttpResolved(resolver: RequestResolver,
       res.body = ""
       res.written = true
       await writeResponseTo(req, r, res)
-    of roNotFound, roUnavailable, roTooMany:
+    of roNotFound, roUnavailable, roTooMany, roSuspended:
       let res = resolverOutcomeResponse(resolved.outcome)
       await writeResponseTo(req, r, res)
   finally:

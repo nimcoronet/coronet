@@ -6,11 +6,13 @@
 ##   coronet migrate [up|down [N]|history]
 ##   coronet version
 
-import std/[parseopt, strutils, os, json, tables]
+import std/[parseopt, strutils, os, json, tables, asyncdispatch]
 import core/[app, records, collections_db, migrations, types]
 import apis/base
 import apis/records_anonymous
 import tools/typegen
+import tenants
+import tenants_control
 
 const CoronetVersion* = "0.1.1"
 const NimbaseVersion* {.deprecated: "use CoronetVersion".} = CoronetVersion
@@ -26,6 +28,8 @@ Usage:
   coronet migrate [up|down N|history]    run/revert registered migrations
   coronet typegen --lang=ts|kotlin [--out=FILE] [--package=P] [--serializable]
                                          generate TypeScript/Kotlin types for the collections
+  coronet tenants serve|create|list|delete|migrate ...
+                                         manage multiple tenants (see: coronet tenants --help)
   coronet version                        print the version
 
 Flags:
@@ -90,6 +94,278 @@ proc migrateCmd(app: App, args: seq[string]) =
   else:
     fail("unknown migrate action " & action)
 
+# ---------------------------------------------------------------------------
+# Multi-tenant `tenants` command group
+# ---------------------------------------------------------------------------
+
+type
+  TenantsOptions* = object
+    command*: string
+    args*: seq[string]
+    cfg*: TenantHostConfig
+    controlAddr*: string
+    anonymousAuth*: seq[tuple[collection: string, retentionDays: int]]
+    superuserEmail*: string
+    superuserPassword*: string
+    yes*: bool
+    jsonOut*: bool
+
+proc tenantsUsage(): string = """Coronet tenants - multi-tenant server management
+
+Usage:
+  coronet tenants serve   --root=tenants --domain=localhost --mode=subdomain|prefix|both
+                          [--http=127.0.0.1:8090] [--publicUrl=https://{slug}.example.com]
+                          [--maxOpen=50] [--idleTimeout=600] [--queryTimeout=5000] [--cacheKb=8000]
+                          [--maintenance=3600] [--control=127.0.0.1:8099] [--anonymousAuth=users]
+                          [--dev] [--encryptionEnv=NAME] [--prefix=/t/]
+  coronet tenants create  <slug> [--root=..] [--publicUrl=..]
+                          [--superuser=email --password=pass]
+  coronet tenants list    [--root=..] [--json]
+  coronet tenants delete  <slug> --yes [--root=..]
+  coronet tenants migrate [--root=..]
+
+Control listener (--control=ADDR) requires CORONET_CONTROL_TOKEN in the environment.
+"""
+
+proc parseBoolOpt(name, val: string): bool =
+  if val.len == 0 or val == "true" or val == "1":
+    return true
+  if val == "false" or val == "0":
+    return false
+  raise newException(ValueError,
+    "--" & name & ": expected true or false (got \"" & val & "\")")
+
+proc parseIntOpt(name, val: string): int =
+  try:
+    result = parseInt(val)
+  except ValueError:
+    raise newException(ValueError, "--" & name & ": invalid integer \"" & val & "\"")
+
+proc parseTenantsCommand*(cfg: TenantHostConfig,
+                          cmdline: seq[string]): TenantsOptions =
+  ## Parses a `tenants` command line (with or without the leading `tenants`
+  ## positional). Raises `ValueError` on unknown flags/invalid values.
+  result.cfg = cfg
+  var positional: seq[string] = @[]
+  var help = false
+  var p = initOptParser(cmdline)
+  for kind, key, val in p.getopt():
+    case kind
+    of cmdArgument:
+      positional.add key
+    of cmdLongOption, cmdShortOption:
+      case key
+      of "root": result.cfg.rootDir = val
+      of "domain": result.cfg.baseDomain = val
+      of "prefix": result.cfg.prefix = val
+      of "mode":
+        case val
+        of "subdomain": result.cfg.mode = tmSubdomain
+        of "prefix": result.cfg.mode = tmPrefix
+        of "both": result.cfg.mode = tmBoth
+        else:
+          raise newException(ValueError,
+            "--mode: expected subdomain, prefix or both (got \"" & val & "\")")
+      of "http": result.cfg.serve.httpAddr = val
+      of "publicUrl": result.cfg.publicUrl = val
+      of "maxOpen": result.cfg.maxOpen = parseIntOpt("maxOpen", val)
+      of "idleTimeout": result.cfg.idleTimeoutSec = parseIntOpt("idleTimeout", val)
+      of "queryTimeout": result.cfg.queryTimeoutMs = parseIntOpt("queryTimeout", val)
+      of "cacheKb": result.cfg.sqliteCacheKb = parseIntOpt("cacheKb", val)
+      of "maintenance": result.cfg.maintenanceIntervalSec =
+        parseIntOpt("maintenance", val)
+      of "control": result.controlAddr = val
+      of "anonymousAuth":
+        try:
+          for entry in parseAnonymousAuthSpec(val):
+            result.anonymousAuth.add entry
+        except ValueError as e:
+          raise newException(ValueError, "--anonymousAuth: " & e.msg)
+      of "dev": result.cfg.isDev = parseBoolOpt("dev", val)
+      of "encryptionEnv": result.cfg.encryptionEnv = val
+      of "superuser": result.superuserEmail = val
+      of "password": result.superuserPassword = val
+      of "yes": result.yes = parseBoolOpt("yes", val)
+      of "json": result.jsonOut = parseBoolOpt("json", val)
+      of "h", "help": help = true
+      else:
+        raise newException(ValueError, "unknown flag --" & key)
+    of cmdEnd: discard
+  if help:
+    result.command = "help"
+    return
+  if positional.len > 0 and positional[0] == "tenants":
+    positional.delete(0)
+  if positional.len == 0:
+    result.command = ""
+    return
+  result.command = positional[0]
+  if positional.len > 1:
+    result.args = positional[1 .. ^1]
+
+proc exampleUrlFor(host: TenantHost): string =
+  tenantPublicUrl(host, "acme")
+
+proc tenantItemJson(host: TenantHost, info: TenantInfo): JsonNode =
+  result = newJObject()
+  result["slug"] = %info.slug
+  result["open"] = %info.isOpen
+  result["lastUsed"] = %info.lastUsed
+  result["url"] = %tenantPublicUrl(host, info.slug)
+  result["suspended"] = %info.suspended
+
+proc modeName(mode: TenantMode): string =
+  case mode
+  of tmSubdomain: "subdomain"
+  of tmPrefix: "prefix"
+  of tmBoth: "both"
+
+proc execTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
+                     cmdline: seq[string] = commandLineParams()): int =
+  ## Runs a `tenants` subcommand and returns the process exit code (0 on
+  ## success, 1 on errors). `serve` runs forever; the other commands return.
+  try:
+    let opts = parseTenantsCommand(cfg, cmdline)
+    case opts.command
+    of "help":
+      echo tenantsUsage()
+      return 0
+    of "":
+      raise newException(ValueError,
+        "missing tenants command\n\n" & tenantsUsage())
+    of "serve":
+      var controlToken = ""
+      if opts.controlAddr.len > 0:
+        controlToken = getEnv(ControlTokenEnv)
+        if controlToken.len == 0:
+          raise newException(ValueError,
+            "control plane requires the " & ControlTokenEnv &
+            " environment variable")
+      var hostCfg = opts.cfg
+      hostCfg.serve.showStartBanner = false
+      let userConfigure = configure
+      let anon = opts.anonymousAuth
+      let configureAll: TenantConfigure = proc (app: App) =
+        if not userConfigure.isNil:
+          userConfigure(app)
+        for entry in anon:
+          app.enableAnonymousAuth(entry.collection, entry.retentionDays)
+      let host = newTenantHost(hostCfg, configureAll)
+      let base = "http://" & (if hostCfg.serve.httpAddr.startsWith(":"):
+        "127.0.0.1" & hostCfg.serve.httpAddr else: hostCfg.serve.httpAddr)
+      echo "Coronet multi-tenant server started at ", base
+      if hostCfg.mode == tmPrefix:
+        echo "├─ Mode:      ", modeName(hostCfg.mode), " (prefix ",
+          normalizedPrefix(hostCfg), ")"
+      else:
+        echo "├─ Mode:      ", modeName(hostCfg.mode), " (domain ",
+          hostCfg.baseDomain, ")"
+      echo "├─ Root:      ", hostCfg.rootDir
+      echo "├─ Address:   ", hostCfg.serve.httpAddr
+      echo "├─ Control:   ",
+        (if opts.controlAddr.len > 0: opts.controlAddr else: "disabled")
+      echo "└─ Example:   ", exampleUrlFor(host)
+      startTenants(host, hostCfg.serve.httpAddr)
+      if opts.controlAddr.len > 0:
+        asyncCheck startControlPlane(host, opts.controlAddr, controlToken)
+      runForever()
+      return 0
+    of "create":
+      if opts.args.len < 1 or opts.args[0].len == 0:
+        raise newException(ValueError, "missing tenant slug")
+      let slug = opts.args[0]
+      if opts.superuserEmail.len > 0 and opts.superuserPassword.len == 0:
+        raise newException(ValueError, "missing --password for --superuser")
+      if opts.superuserPassword.len > 0 and opts.superuserEmail.len == 0:
+        raise newException(ValueError, "missing --superuser for --password")
+      let host = newTenantHost(opts.cfg, configure)
+      try:
+        let app = createTenant(host, slug)
+        if opts.superuserEmail.len > 0:
+          let col = app.findCollection(CollectionNameSuperusers)
+          let rec = newRecord(col)
+          rec.set("email", %opts.superuserEmail)
+          rec.setPassword(opts.superuserPassword)
+          try:
+            saveRecord(app, rec)
+          except ValidationError as e:
+            try:
+              deleteTenant(host, slug)
+            except CatchableError:
+              discard
+            raise newException(ValueError,
+              "failed to save superuser: " & $e.errors)
+        echo tenantPublicUrl(host, slug)
+        if opts.superuserEmail.len > 0:
+          echo "superuser created"
+        else:
+          echo installerUrlFor(host, slug)
+      finally:
+        host.closeAll()
+      return 0
+    of "list":
+      let host = newTenantHost(opts.cfg, configure)
+      let items = listTenants(host)
+      if opts.jsonOut:
+        var arr = newJArray()
+        for info in items:
+          let o = tenantItemJson(host, info)
+          arr.add o
+        let root = newJObject()
+        root["items"] = arr
+        echo $root
+      else:
+        for info in items:
+          let state =
+            if info.suspended: "suspended"
+            elif info.isOpen: "open"
+            else: "closed"
+          echo info.slug, "\t", state, "\t", tenantPublicUrl(host, info.slug)
+      host.closeAll()
+      return 0
+    of "delete":
+      if opts.args.len < 1 or opts.args[0].len == 0:
+        raise newException(ValueError, "missing tenant slug")
+      if not opts.yes:
+        raise newException(ValueError, "delete requires --yes")
+      let slug = opts.args[0]
+      let host = newTenantHost(opts.cfg, configure)
+      try:
+        deleteTenant(host, slug)
+      except ValueError as e:
+        raise newException(ValueError, e.msg)
+      echo "Deleted tenant \"", slug, "\"."
+      return 0
+    of "migrate":
+      let host = newTenantHost(opts.cfg, configure)
+      let res = migrateAllTenants(host)
+      for slug in res.ok:
+        echo "OK ", slug
+      var failures = 0
+      for item in res.failed:
+        inc failures
+        stderr.writeLine("Failed ", item.slug, ": ", item.error)
+      host.closeAll()
+      if failures > 0: return 1
+      return 0
+    else:
+      raise newException(ValueError,
+        "unknown tenants command " & opts.command & "\n\n" & tenantsUsage())
+  except ValueError as e:
+    stderr.writeLine("Error: ", e.msg)
+    return 1
+  except CatchableError as e:
+    stderr.writeLine("Error: ", e.msg)
+    return 1
+
+proc runTenantsCli*(cfg: TenantHostConfig, configure: TenantConfigure,
+                    cmdline: seq[string] = commandLineParams()) =
+  ## Multi-tenant CLI entry point mirroring `runCli`: library users call this
+  ## with their own TenantHostConfig and per-tenant `configure` hook.
+  let code = execTenantsCli(cfg, configure, cmdline)
+  if code != 0:
+    quit(code)
+
 proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
   ## Parses the command line and runs the requested command with `app`.
   ## Flags update app.config before bootstrap.
@@ -99,6 +375,9 @@ proc runCli*(app: App, cmdline: seq[string] = commandLineParams()) =
     if a.startsWith("-"): continue
     if a == "typegen":
       runTypegenCommand(app, cmdline[0 ..< i] & cmdline[i + 1 .. ^1])
+      return
+    if a == "tenants":
+      runTenantsCli(defaultTenantHostConfig(), nil, cmdline)
       return
     break
   var positional: seq[string]

@@ -148,10 +148,11 @@ proc parseAnonymousAuthSpec*(value: string): seq[tuple[collection: string,
 # ---------------------------------------------------------------------------
 # Cleanup cron
 
-proc runAnonymousCleanup(a: App) =
+proc runAnonymousCleanup*(a: App) =
   ## Deletes anonymous records whose `updated` is older than the configured
   ## retention days, through `deleteRecord` (cascades, files, hooks), at most
-  ## `AnonymousCleanupBatchSize` per collection per run.
+  ## `AnonymousCleanupBatchSize` per collection per run. Also called by the
+  ## closed-tenant maintenance loop.
   if a.isNil or a.db.isNil: return
   for key, days in a.anonymousAuth.pairs:
     if days <= 0: continue

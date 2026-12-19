@@ -1,6 +1,6 @@
 # Multi-tenancy
 
-Source: `src/coronet/tenants.nim`, `src/coronet/apis/server.nim` (resolver split), `src/coronet/apis/base.nim`, `src/coronet/apis/admin_ui.nim`, `src/coronet/core/types.nim` (`AppConfig.sqliteCacheKb`, `Request.basePath`), `src/coronet/core/app.nim`, `src/coronet/db/sqlite.nim`, tests: `tests/test_tenants.nim`, smoke: `tmp/nc/mt-core/smoke.sh`
+Source: `src/coronet/tenants.nim`, `src/coronet/tenants_control.nim`, `src/coronet/cli.nim`, `src/coronet/apis/server.nim` (resolver split), `src/coronet/apis/base.nim`, `src/coronet/apis/admin_ui.nim`, `src/coronet/core/types.nim` (`AppConfig.sqliteCacheKb`, `Request.basePath`), `src/coronet/core/app.nim`, `src/coronet/db/sqlite.nim`, tests: `tests/test_tenants.nim`, `tests/test_tenants_cli.nim`, `tests/test_tenants_control.nim`, smoke: `tmp/nc/mt-cli/smoke.sh`
 
 **This is a Coronet extension — it does not exist in PocketBase.** A single Coronet
 process can serve **many independent tenants**: every tenant is, to an SDK, a complete
@@ -9,9 +9,9 @@ realtime subscriptions and cron jobs. Each tenant's data lives in its own normal
 data directory (`rootDir/<slug>/`), so backups, file storage and the two SQLite databases
 (`data.db`, `auxiliary.db`) are per tenant.
 
-Multi-tenancy is **opt-in**: plain `coronet serve` (single-tenant) is unchanged, and
-nothing in this page applies unless you build a host yourself with the library API below.
-(The CLI flags and an operator control plane are a separate, later task.)
+Multi-tenancy is **opt-in**: plain `coronet serve` (single-tenant) is unchanged.
+Use the `coronet tenants ...` CLI command group, the operator control plane
+(optional separate listener) or the library API below.
 
 ## How a request finds its tenant
 
@@ -40,6 +40,9 @@ Edge cases:
   retried on a later request at most every 30 s.
 - When `maxOpen` tenants are open and all are pinned (see below):
   **503** `{"data":{},"message":"Too many active tenants, try again later.","status":503}`.
+- A **suspended** tenant (`.suspended` marker) answers **503**
+  `{"data":{},"message":"Tenant suspended.","status":503}` on all its public URLs
+  without opening it; this survives restarts until resumed.
 
 Under a prefix, the tenant sees the stripped path (`/api/health`) plus `request.basePath`
 (`/t/acme`), so server-side URL building stays correct:
@@ -71,6 +74,7 @@ cfg.sqliteCacheKb  = 8000                       # per-connection SQLite page cac
 cfg.isDev       = false
 cfg.encryptionEnv = ""                          # one encryption key shared by all tenants is fine
 cfg.serve       = defaultServeConfig()          # passed to registerApiRoutes for every tenant
+cfg.maintenanceIntervalSec = 3600               # closed-tenant maintenance; 0 disables it
 
 let host = newTenantHost(cfg, proc (app: App) =
   # runs for EVERY tenant app, right after newApp and before bootstrap:
@@ -101,18 +105,23 @@ Main procs:
 
 | Proc | Behaviour |
 |---|---|
-| `defaultTenantHostConfig()` | the defaults shown above (`rootDir "tenants"`, `baseDomain "localhost"`, `tmSubdomain`, `maxOpen 50`, `idleTimeoutSec 600`, `queryTimeoutMs 5000`, `sqliteCacheKb 8000`) |
+| `defaultTenantHostConfig()` | the defaults shown above (`rootDir "tenants"`, `baseDomain "localhost"`, `tmSubdomain`, `maxOpen 50`, `idleTimeoutSec 600`, `queryTimeoutMs 5000`, `sqliteCacheKb 8000`, `maintenanceIntervalSec 3600`) |
 | `newTenantHost(cfg, configure = nil)` | creates a host; `configure` runs per tenant open |
 | `isValidTenantSlug(slug)` | `^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`, and not reserved (`www`, `api`, `admin`, `control`, `t`, `_`) |
 | `createTenant(host, slug)` | creates and opens the tenant; sets `settings.meta.appURL` from `publicUrl` when non-empty and saves settings; `ValueError` on an invalid/existing slug |
 | `getOrOpen(host, slug)` | LRU-cached open; `TenantNotFoundError` / `TenantUnavailableError` / `TenantTooManyActiveError` |
 | `evict(host, slug)`, `closeAll(host)` | close one / all open tenants |
 | `deleteTenant(host, slug)` | evict, then remove the directory |
-| `listTenants(host)` | every tenant dir with open state and last use |
-| `tenantUrl(host, slug)` | `publicUrl` with `{slug}` substituted |
+| `listTenants(host)` | every tenant dir with open state, last use and suspended flag |
+| `tenantUrl(host, slug)` | `publicUrl` with `{slug}` substituted ("" when unset) |
+| `tenantPublicUrl(host, slug)` | `tenantUrl`, else the base derived from the serve address |
 | `installerUrlFor(host, slug)` | admin UI installer link for a tenant without a superuser (built from `publicUrl`, else from the serve address) |
+| `suspendTenant(host, slug)` / `resumeTenant(host, slug)` | persist/remove the `.suspended` marker; suspend also evicts the tenant |
+| `migrateAllTenants(host)` | open every tenant once (runs pending migrations), close those previously closed, return `(ok, failed)` |
+| `maintenancePass(host, nowUnix)` | one closed-tenant maintenance pass (awaitable; see below) |
 | `resolveTenant(host, hostHeader, path)` | pure subdomain/prefix mapping (for tests and custom servers) |
-| `serveTenants(host, address)` | HTTP loop + one log-flush loop (2 s) + one idle sweep (30 s) for the whole host; runs forever |
+| `startTenants(host, address)` | starts the background loops and the HTTP listener, returning immediately (for hosts that start extra listeners) |
+| `serveTenants(host, address)` | HTTP loop + one log-flush loop (2 s) + one idle sweep (30 s) + the maintenance loop for the whole host; runs forever |
 | `testRequest(host, method, url, ...)` | in-process request through the resolver (like `server.testRequest`), for tests |
 
 ### Slug rules
@@ -121,6 +130,137 @@ Lower-case letters, digits and `-`; 1–63 chars; must start and end with a lett
 `www`, `api`, `admin`, `control`, `t` and `_` are reserved so that subdomain/prefix URLs
 never collide with conventional host names. Invalid and reserved slugs answer the same 404
 as unknown ones.
+
+## CLI (`coronet tenants ...`)
+
+```
+coronet tenants serve   --root=tenants --domain=localhost --mode=subdomain|prefix|both
+                        [--http=127.0.0.1:8090] [--publicUrl=https://{slug}.example.com]
+                        [--maxOpen=50] [--idleTimeout=600] [--queryTimeout=5000] [--cacheKb=8000]
+                        [--maintenance=3600] [--control=127.0.0.1:8099] [--anonymousAuth=users]
+                        [--dev] [--encryptionEnv=NAME]
+coronet tenants create  <slug> [--root=..] [--publicUrl=..] [--superuser=email --password=pass]
+coronet tenants list    [--root=..] [--json]
+coronet tenants delete  <slug> --yes [--root=..]
+coronet tenants migrate [--root=..]
+```
+
+- `serve` starts the multi-tenant host. Flags map onto `TenantHostConfig` (`--root`,
+  `--domain`, `--mode`, `--http`, `--publicUrl`, `--maxOpen`, `--idleTimeout`,
+  `--queryTimeout`, `--cacheKb`, `--maintenance`, `--dev`, `--encryptionEnv`; `--prefix`
+  defaults to `/t/`). `--anonymousAuth` parses like `coronet serve`'s flag and calls
+  `enableAnonymousAuth` inside the per-tenant configure chain, so it applies to every
+  tenant. The start banner lists the mode, root, HTTP address, control address (or
+  `disabled`) and an example tenant URL (`publicUrl` with `acme`, else the address-derived
+  base).
+- `--control=ADDR` starts the separate [control plane](#control-plane) on that address.
+  It requires the `CORONET_CONTROL_TOKEN` environment variable; without it the process
+  refuses to start (exit 1).
+- `create <slug>` creates/bootstraps a tenant in `<root>/<slug>/` and prints its URL. With
+  `--superuser` + `--password` it creates that superuser and prints `superuser created`;
+  otherwise it creates an installer token and prints the installer URL. Invalid/existing
+  slugs, missing passwords or validation failures exit 1.
+- `list` prints `<slug>\t<open|closed|suspended>\t<url>` per tenant; `--json` prints
+  `{"items":[{slug,open,lastUsed,url,suspended}]}` (same shape as `GET /tenants`).
+- `delete <slug> --yes` evicts and deletes `<root>/<slug>/`; without `--yes` it refuses.
+- `migrate` opens every tenant once (pending migrations run during bootstrap), closes the
+  ones that were closed before, prints `OK <slug>` / `Failed <slug>: <error>` and exits 1
+  if any failed.
+- Library entry point mirroring `runCli`: `runTenantsCli*(cfg: TenantHostConfig,
+  configure: TenantConfigure, cmdline = commandLineParams())` (and `execTenantsCli`, which
+  returns the exit code instead of calling `quit`) so library users get the same commands
+  with their per-tenant hooks. Plain `app.runCli()` only adds a hint to the main help text
+  and delegates a leading `tenants` command to `runTenantsCli`; single-tenant commands are
+  unchanged.
+
+## Control plane
+
+`src/coronet/tenants_control.nim` serves an operator JSON API on its **own listener**
+(`coronet tenants serve --control=127.0.0.1:8099`), never on a tenant host or prefix.
+Every endpoint except `GET /health` requires `Authorization: Bearer <token>` where the
+token is read from `CORONET_CONTROL_TOKEN` and compared in constant time (`tools/security`
+`equal`). Missing/wrong tokens answer `401` in PocketBase's error shape
+`{data,message,status}`.
+
+```sh
+export CORONET_CONTROL_TOKEN=change-me
+coronet tenants serve --root=/var/lib/coronet/tenants --domain=example.com \
+  --mode=subdomain --http=127.0.0.1:8090 --control=127.0.0.1:8099 \
+  --publicUrl='https://{slug}.example.com'
+
+# no auth: liveness/counters
+curl -s http://127.0.0.1:8099/health
+# {"status":"ok","open":0,"total":0}
+
+# list tenants
+curl -s -H "Authorization: Bearer $CORONET_CONTROL_TOKEN" \
+  http://127.0.0.1:8099/tenants
+# {"items":[{"slug":"acme","open":true,"lastUsed":1767...,"url":"https://acme.example.com","suspended":false}]}
+
+# create a tenant (201). Omit superuserEmail/Password to get an installerUrl
+curl -s -X POST -H "Authorization: Bearer $CORONET_CONTROL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"slug":"acme","superuserEmail":"admin@acme.test","superuserPassword":"1234567890"}' \
+  http://127.0.0.1:8099/tenants
+# 201 {"slug":"acme","url":"https://acme.example.com"}
+# without superuser fields: {"slug":"acme","url":"...","installerUrl":".../_/#/pbinstall/..."}
+
+curl -s -H "Authorization: Bearer $CORONET_CONTROL_TOKEN" \
+  http://127.0.0.1:8099/tenants/acme        # one item, 404 if missing
+curl -s -X DELETE -H "Authorization: Bearer $CORONET_CONTROL_TOKEN" \
+  http://127.0.0.1:8099/tenants/acme        # 204 (evict + remove dir)
+
+curl -s -X POST -H "Authorization: Bearer $CORONET_CONTROL_TOKEN" \
+  http://127.0.0.1:8099/tenants/acme/suspend   # 204
+curl -s -X POST -H "Authorization: Bearer $CORONET_CONTROL_TOKEN" \
+  http://127.0.0.1:8099/tenants/acme/resume    # 204
+
+curl -s -X POST -H "Authorization: Bearer $CORONET_CONTROL_TOKEN" \
+  http://127.0.0.1:8099/migrate
+# {"ok":["acme","other"],"failed":[{"slug":"broken","error":"failed to open tenant ..."}]}
+```
+
+| Endpoint | Auth | Behaviour |
+|---|---|---|
+| `GET /health` | none | `{"status":"ok","open":N,"total":M}` (bootstrapped open tenants / tenant dirs) |
+| `GET /tenants` | Bearer | `{"items":[{slug,open,lastUsed,url,suspended}]}` sorted by slug |
+| `POST /tenants` | Bearer | body `{slug, superuserEmail?, superuserPassword?}` → `201 {slug, url, installerUrl?}`; `400` on invalid/existing slug, missing password/email pairing or superuser validation failure (rolls the new tenant back) |
+| `GET /tenants/{slug}` | Bearer | one item; `404` if invalid/missing |
+| `DELETE /tenants/{slug}` | Bearer | `204`, evicts and removes `rootDir/<slug>/`; `404` if missing |
+| `POST /tenants/{slug}/suspend` | Bearer | `204`, evicts and writes `rootDir/<slug>/.suspended`; public URLs then answer 503 |
+| `POST /tenants/{slug}/resume` | Bearer | `204`, removes the marker (idempotent); does not open the tenant |
+| `POST /migrate` | Bearer | opens every tenant once (runs pending migrations), closes previously closed ones; `{"ok":[slug...],"failed":[{slug,error}]}` |
+
+Errors use the same `{data,message,status}` JSON shape (unknown paths answer PocketBase's
+404 shape). A suspended tenant's public requests answer `503 {"data":{},"message":"Tenant suspended.","status":503}` immediately, without opening it, on both subdomain and prefix URLs. The marker is a file, so suspension survives restarts;
+`migrate` still opens suspended tenants (schema upgrades apply). The control listener must
+stay private (loopback/VPN) and must never be exposed through the public reverse proxy.
+
+## Closed-tenant maintenance
+
+Cron jobs only tick while a tenant is open, so `TenantHostConfig.maintenanceIntervalSec`
+(default `3600`, CLI `--maintenance=N`, `0` disables) runs a host-level maintenance loop
+(checking at most once a minute) for closed tenants. On each pass, one tenant at a time
+and only while fewer than `maxOpen` tenants are open:
+
+1. Every closed, non-suspended tenant whose last maintenance is older than the interval
+   (or that was never maintained) is opened once (`getOrOpen`). A suspended tenant is
+   skipped entirely.
+2. The system cleanup jobs run once: the same work as `__pbMFACleanup__`,
+   `__pbOTPCleanup__` (`cleanupExpiredMFA` / `cleanupExpiredOTP`), `__pbLogsCleanup__`
+   (`logsCleanup`) and `__coronetAnonymousCleanup__` (`runAnonymousCleanup`). If the
+   tenant's `settings.backups.cron` expression (`__pbAutoBackup__`) matched at least one
+   minute since the last maintenance, `runAutoBackup` runs too.
+3. The pass writes the current Unix seconds to `rootDir/<slug>/.maintenance` and evicts
+   the tenant. A missing marker counts as `0` (never maintained), so a new tenant's first
+   pass runs the cleanups and, if auto-backup is configured, one auto-backup.
+4. `await sleepAsync(0)` yields between tenants (requests are still handled between
+   tenants; each tenant's jobs run synchronously). Failed opens are logged to stderr and
+   skipped; the existing 30 s open backoff applies.
+
+Open tenants keep using their normal cron scheduler; the maintenance loop only touches
+closed tenants. `maintenancePass(host, nowUnix = -1)` is exported so tests and custom hosts
+can invoke a pass directly.
 
 ## Limits and resource use
 
@@ -180,8 +320,9 @@ per-tenant cases:
 - **Email**: SMTP settings and templates are per tenant, but all tenants share one
   background mail worker thread: one tenant's slow SMTP server delays every tenant's mail.
 - **Cron jobs** (auto-backups, OTP/MFA cleanup, log cleanup, DB optimize, DSL/anonymous
-  crons) run **only while the tenant is open**. A closed tenant's cleanup happens the next
-  time it opens. A host-level scheduler for closed tenants is planned (maintenance task).
+  crons) run **only while the tenant is open**. Closed-tenant maintenance (above) opens
+  closed non-suspended tenants on an interval to run the cleanup jobs and due auto-backups;
+  other crons (DB optimize, DSL crons) still wait for the next open.
 
 ## Restores
 

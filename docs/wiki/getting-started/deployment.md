@@ -182,6 +182,84 @@ Notes for the unit:
 - `nimble test`, Node and the UI toolchain are not needed on the production host; the embedded UI is
   part of the binary.
 
+## Multi-tenant deployment
+
+One Coronet process can serve many tenants as independent PocketBase-compatible apps; see
+[Multi-tenancy](../concepts/multi-tenancy.md) and [Command line](cli.md#tenants). Example unit
+command (HTTP on `127.0.0.1:8090`, control plane on a separate private loopback port):
+
+```sh
+CORONET_CONTROL_TOKEN=<long-random-token> \
+/opt/coronet/coronet tenants serve \
+  --root=/var/lib/coronet/tenants \
+  --domain=example.com --mode=subdomain \
+  --http=127.0.0.1:8090 --control=127.0.0.1:8099 \
+  --publicUrl='https://{slug}.example.com' \
+  --maxOpen=50 --maintenance=3600
+```
+
+- **Reverse proxy**: forward the original `Host` header unchanged (`Host: acme.example.com`),
+  otherwise the tenant resolver cannot tell tenants apart. Subdomain mode needs a wildcard
+  certificate for `*.example.com` (or on-demand TLS); prefix mode (`--mode=prefix`) uses
+  `/t/<slug>/...` on one hostname.
+- **Control listener stays private**: `--control=127.0.0.1:8099` is an operator API authenticated
+  with `Authorization: Bearer $CORONET_CONTROL_TOKEN` (except `GET /health`). Bind it to loopback
+  or a private network and never add a proxy route for it. Do not put the token in public config.
+
+### Caddy (wildcard subdomains)
+
+Caddy forwards the original `Host` by default. A wildcard certificate via DNS-01 (or an existing
+wildcard cert) avoids needing an on-demand TLS approval endpoint:
+
+```caddyfile
+*.example.com {
+    tls {
+        dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+    }
+    reverse_proxy 127.0.0.1:8090 {
+        # Host is preserved by default; keep SSE/file streams unbuffered
+        header_up Host {host}
+        flush_interval -1
+    }
+}
+```
+
+For **on-demand TLS** instead of DNS-01, add a global `on_demand_tls { ask ... }` block pointing at
+an endpoint you control that verifies the requested slug exists (do not expose the control token
+there). Without a wildcard certificate every tenant subdomain needs its own certificate and DNS
+record; on-demand TLS gets one only after that check.
+
+### nginx (regex subdomains)
+
+```nginx
+server {
+    listen 443 ssl;
+    # Captures the slug from the host (e.g. acme.example.com -> $slug = acme)
+    server_name ~^(?<slug>.+)\.example\.com$;
+
+    ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
+
+    client_max_body_size 256m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_http_version 1.1;
+        # Preserve the tenant subdomain as the Host header
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+For prefix mode use a normal `server_name example.com;` block and proxy `/` (including
+`/t/<slug>/`) to the same backend; the Host header is required as usual. Keep the control listener
+out of the proxy: never add `proxy_pass http://127.0.0.1:8099`.
+
 ## Backups and restore
 
 Backups are created through the superuser API (`POST /api/backups`, optional `{"name": "x.zip"}`;
