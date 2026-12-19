@@ -14,7 +14,7 @@ import tools/typegen
 import tenants
 import tenants_control
 
-const CoronetVersion* = "0.2.0"
+const CoronetVersion* = "0.3.0"
 const NimbaseVersion* {.deprecated: "use CoronetVersion".} = CoronetVersion
 const DefaultHooksPool* = 15
 

@@ -3,29 +3,24 @@
 All notable changes to Coronet. Versions follow `vX.Y.Z` git tags; Coronet is 0.x, so minor versions may still
 change library APIs (the PocketBase-compatible HTTP API stays compatible).
 
-## Unreleased
+## v0.3.0 (2026-12-19)
 
 ### Added
-- **JS hooks (`$http.send` is now async):** `$http.send(config)` returns a JS
-  `Promise` backed by `std/asynchttpclient` (default timeout 30 s, max 120 s,
-  configurable concurrency cap `JsvmConfig.httpMaxConcurrent` default 32;
-  excess calls queue up to 1024 then reject with a clear error).
-  `routerAdd` handlers and JS route middlewares may be `async` / return a
-  Promise and are awaited without blocking the event loop; rejected Promises
-  produce the same `ApiError` responses as thrown errors. Non-transactional
-  hooks (e.g. `onRecordAfter*Success`) and cron jobs run returned Promises
-  fire-and-forget with errors logged; `$http.sendSync(...)` remains the
-  blocking variant (default 10 s, max 120 s) for transactional hooks, which
-  log a one-time warning if they return a still-pending Promise.
-- **JavaScript hooks (`pb_hooks`):** PocketBase-style `pb_hooks/*.pb.js` hooks on vendored QuickJS-ng v0.18.0,
-  as an opt-in module (`coronet/jsvm`; only the `coronet` binary registers it, `import coronet` never compiles
-  QuickJS). One VM per `App` (closures and persistent globals work, `--hooksPool` ignored), synchronous hooks and
-  routes with `Middleware`, `Record`/`Collection` wrappers, `$app`, `$apis`, `$security`, `$os.getenv`,
-  blocking `$http.sendSync`, `cronAdd`/`cronRemove`, local CommonJS `require`, tagged/untagged `on*` hooks
-  (including model, backup, realtime and request hooks), PocketBase `ApiError` classes, timeout/memory limits,
-  hooks watcher restart, CLI flags `--hooksDir`, `--hooksWatch`, `--hooksPool`, `--hooksTimeout`, generated
-  `<dataDir>/types.d.ts`, and one isolated VM per tenant in multi-tenant mode. Missing PocketBase APIs and
-  differences are listed in `docs/wiki/library/js-hooks.md`.
+- **JavaScript hooks (`pb_hooks`):** PocketBase-style `pb_hooks/*.pb.js` files on vendored QuickJS-ng v0.18.0, as an
+  opt-in module (`coronet/jsvm`; only the `coronet` binary registers it, `import coronet` never compiles QuickJS).
+  - API: `routerAdd`/`routerUse` with middlewares, every `on*` hook (tagged or not, including model, backup, realtime
+    and request hooks), `Record`/`Collection` wrappers, `$app` queries, `$apis`, `$security`, `$os.getenv`,
+    `cronAdd`/`cronRemove`, local CommonJS `require`, PocketBase's `ApiError` classes, `e.request.url.query()`.
+  - **Async without blocking the server:** `$http.send` returns a Promise (timeout 30 s default, 120 s max; at most
+    32 concurrent requests, `JsvmConfig.httpMaxConcurrent`). `routerAdd` handlers and middlewares may be `async`;
+    other requests keep being served while they wait, and a rejected Promise gives the same error response as a
+    thrown error. Hooks that run after a save and cron jobs may start async work fire-and-forget (errors logged).
+    Hooks inside a save transaction cannot wait: use the blocking `$http.sendSync` there (10 s default).
+  - One VM per app (closures and globals persist; `--hooksPool` is accepted and ignored), script timeout and
+    memory limit, reload on file change (`--hooksWatch`), flags `--hooksDir` and `--hooksTimeout`, editor types
+    written to `<dataDir>/types.d.ts`, one isolated VM per tenant in multi-tenant mode.
+  - Differences from PocketBase's VM and the APIs not implemented yet are listed in
+    `docs/wiki/library/js-hooks.md`.
 - **Generic model hooks:** PocketBase's `onModelValidate`, `onModelCreate`, `onModelCreateExecute`,
   `onModelAfterCreateSuccess`, `onModelAfterCreateError`, and the Update/Delete counterparts (13 hooks total) on
   `App`. Each `ModelEvent` carries `{app, model: Model{kind, record, collection}, requestInfo}` (`ModelErrorEvent`
@@ -51,6 +46,11 @@ change library APIs (the PocketBase-compatible HTTP API stays compatible).
   `useLeftmostIP` the rightmost IP was returned. Header values are now stored one per line, unsplit, like Go's
   net/http (the framing headers excepted), and the trusted-proxy IP comes from the last header line like
   PocketBase. The in-process `testRequest` helper stores headers the same way so tests see what production sees.
+
+### Companion projects
+- Coronet JS/TS SDK on npm: `npm install @nimcoronet/sdk` (https://github.com/nimcoronet/js-sdk), extends the
+  official PocketBase JS SDK with anonymous auth, tenants, live queries, retries and more.
+- Coronet PHP SDK: https://github.com/nimcoronet/php-sdk
 
 ## v0.2.0 (2026-12-19)
 

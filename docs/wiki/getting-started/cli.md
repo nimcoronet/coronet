@@ -4,14 +4,14 @@ Source: `src/coronet/cli.nim`, `src/coronet/apis/base.nim`, `src/coronet/apis/se
 
 The `coronet` binary is a thin wrapper around the library: `src/coronet_main.nim` creates
 `newApp()` and calls `app.runCli()`. Library programs can call the same `runCli*(app, cmdline)` proc
-with a different default `AppConfig`. The version constant is `CoronetVersion* = "0.2.0"`.
+with a different default `AppConfig`. The version constant is `CoronetVersion* = "0.3.0"`.
 
 ## Usage
 
 `coronet help`, `coronet --help` and `coronet -h` print this text (exit code 0):
 
 ```
-Coronet v0.2.0 - PocketBase compatible backend in a single binary
+Coronet v0.3.0 - PocketBase compatible backend in a single binary
 
 Usage:
   coronet serve [flags]                  start the web server (default command)
@@ -57,7 +57,7 @@ is no `otp` action in the implementation: it answers `Error: unknown superuser a
   as the flag's value: `--dir /var/lib/coronet` sets `--dir` to the empty string and treats
   `/var/lib/coronet` as an extra positional argument (ignored by `serve`). Always attach values.
 - `-h`, `--h`, `--help` and `-v`, `--v`, `--version` are accepted as flags and handled during
-  parsing: they print the usage or `Coronet v0.2.0` and `quit(0)` immediately, even if a command
+  parsing: they print the usage or `Coronet v0.3.0` and `quit(0)` immediately, even if a command
   follows them.
 - `fail(msg)` writes `Error: <msg>` to stderr and exits with code 1. Unknown long/short options
   produce `Error: unknown flag --<key>` (for example `-d` is reported as `--d`); unknown commands
@@ -81,7 +81,7 @@ is no `otp` action in the implementation: it answers `Error: unknown superuser a
 | `--hooksPool=N` | non-negative integer | `15` | Accepted for PocketBase compatibility and **ignored** (Coronet runs one QuickJS VM per `App`). Invalid/negative values fail flag parsing. |
 | `--hooksTimeout=MS` | non-negative integer | `30000` | Per top-level JS invocation timeout in milliseconds; `0` disables the timeout. Coronet extension flag. Invalid/negative values fail flag parsing. |
 | `--h`, `--help`, `-h` | flag | — | Print usage and exit 0. |
-| `--v`, `--version`, `-v` | flag | — | Print `Coronet v0.2.0` and exit 0. |
+| `--v`, `--version`, `-v` | flag | — | Print `Coronet v0.3.0` and exit 0. |
 
 ## Commands
 
@@ -258,7 +258,7 @@ coronet tenants help
 
 ### `version` and `help`
 
-- `coronet version` prints `Coronet v0.2.0`. `--version`, `--v` and `-v` print the same and exit
+- `coronet version` prints `Coronet v0.3.0`. `--version`, `--v` and `-v` print the same and exit
   immediately during argument parsing.
 - `coronet help` prints the usage. `--help`, `--h` and `-h` print the usage and exit during argument
   parsing.

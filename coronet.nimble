@@ -1,5 +1,5 @@
 # Package
-version       = "0.2.0"
+version       = "0.3.0"
 author        = "Naman"
 description   = "Coronet: a PocketBase-compatible backend (SQLite + REST + realtime + admin UI) in a single binary, usable as a Nim library"
 license       = "MIT"

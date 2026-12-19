@@ -15,7 +15,7 @@ The repository's `config.nims` sets `--mm:orc`, `-d:ssl` and `--path:src`; TLS
 in from `src/coronet/vendor/sqlite/sqlite3.c`, so no system SQLite library is needed.
 
 Coronet is not in the nimble registry yet. From another project, depend on the git URL
-(`requires "https://github.com/nimcoronet/coronet#v0.2.0"`), use Atlas, or add the repository as
+(`requires "https://github.com/nimcoronet/coronet#v0.3.0"`), use Atlas, or add the repository as
 a git submodule and put its `src/` on the path; see the README's "Installing" section. The built
 dashboard is committed in `src/coronet/ui_dist/`, so it is embedded in library builds automatically.
 Inside the repository, compile a library program with `--path:src` (or build from

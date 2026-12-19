@@ -73,10 +73,10 @@ repository, choosing one of:
 - **Nimble from the git URL.** In your `.nimble` file:
 
   ```nim
-  requires "https://github.com/nimcoronet/coronet#v0.2.0"
+  requires "https://github.com/nimcoronet/coronet#v0.3.0"
   ```
 
-  or install it once with `nimble install "https://github.com/nimcoronet/coronet@#v0.2.0"`.
+  or install it once with `nimble install "https://github.com/nimcoronet/coronet@#v0.3.0"`.
 - **[Atlas](https://github.com/nim-lang/atlas)**: `atlas use https://github.com/nimcoronet/coronet`
   clones the repository into your workspace and puts its `src/` on the path.
 - **Git submodule**: `git submodule add https://github.com/nimcoronet/coronet deps/coronet`, then
