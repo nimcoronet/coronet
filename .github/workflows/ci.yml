@@ -155,3 +155,65 @@ jobs:
         run: nimble install -y --depsOnly
       - name: Check library install layout
         run: bash scripts/install-check.sh
+
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Cache Nim 2.4.2
+        id: cache-nim
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/nim-2.4.2
+          key: nim-2.4.2-linux_x64
+      - name: Install Nim 2.4.2
+        if: steps.cache-nim.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/.cache"
+          curl -fsSL https://nim-lang.org/download/nim-2.4.2-linux_x64.tar.xz -o /tmp/nim-2.4.2-linux_x64.tar.xz
+          tar -xJf /tmp/nim-2.4.2-linux_x64.tar.xz -C "$HOME/.cache"
+      - name: Add Nim to PATH
+        run: echo "$HOME/.cache/nim-2.4.2/bin" >> "$GITHUB_PATH"
+      - name: Cache nimble packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-${{ runner.os }}-${{ hashFiles('coronet.nimble') }}
+          restore-keys: nimble-${{ runner.os }}-
+      - name: Install Nim dependencies
+        run: nimble install -y --depsOnly
+      - name: Download Kotlin compiler 2.5.0
+        run: |
+          mkdir -p tmp/tools
+          curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip -o /tmp/kotlin-compiler-2.5.0.zip
+          unzip -q /tmp/kotlin-compiler-2.5.0.zip -d tmp/tools
+          test -x tmp/tools/kotlinc/bin/kotlinc
+      - name: Build Coronet
+        run: nim c -d:release --hints:off --warnings:off --nimcache:tmp/nc/kotlin/bin -o:tmp/coronet-kotlin src/coronet_main.nim
+      - name: Download reference PocketBase v0.43.1
+        run: |
+          curl -fsSL https://github.com/pocketbase/pocketbase/releases/download/v0.43.1/pocketbase_0.43.1_linux_amd64.zip -o /tmp/pocketbase.zip
+          mkdir -p tmp
+          unzip -o /tmp/pocketbase.zip -d tmp
+          mv tmp/pocketbase tmp/pocketbase-ref
+          chmod +x tmp/pocketbase-ref
+      - name: Run Kotlin client smoke test
+        env:
+          E2E_REF_BIN: ${{ github.workspace }}/tmp/pocketbase-ref
+        run: bash tests/kotlin/run.sh
+      - name: Upload Kotlin smoke logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotlin-smoke-logs
+          path: |
+            tmp/kotlin/ref-smoke.out
+            tmp/kotlin/co-smoke.out
+            tmp/kotlin/ref.log
+            tmp/kotlin/co.log
+          if-no-files-found: ignore
