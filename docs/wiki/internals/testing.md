@@ -49,6 +49,10 @@ Suite files by area:
 
 `test_dsl.nim` also compiles intentionally invalid DSL programs from `tests/dsl_errors/` and checks compiler error messages; `tests/dsl_migration_probe.nim` is a helper used by the DSL migration tests.
 
+### Real S3 test
+
+`tests/test_real_s3.nim` is an opt-in end-to-end test against a real S3-compatible bucket (for example Cloudflare R2). It runs only when all of `CORONET_TEST_S3_ENDPOINT`, `CORONET_TEST_S3_BUCKET`, `CORONET_TEST_S3_ACCESS_KEY` and `CORONET_TEST_S3_SECRET` are set; otherwise it prints `SKIP: real S3 env not set` and exits 0, so it is safe in `tests/run_all.sh` and CI. Optional `CORONET_TEST_S3_REGION` defaults to `auto` (what R2 expects; use the bucket's region for AWS S3) and `CORONET_TEST_S3_FORCE_PATH_STYLE` defaults to `true`. Credentials are never printed. The test configures a fresh app's `s3` and `backups.s3` settings through the settings API, checks `/api/settings/test/s3` for both filesystems, uploads/downloads text, PNG and ~6 MiB files (Range, 304, thumbnail, protected file with file token, space/unicode filename), verifies file replacement and record deletion remove bucket objects, and creates/downloads/deletes a backup. Because the bucket may be shared, all objects live under random collection/record namespaces or a random backup name; the test lists and deletes them at the end and fails if anything it created is left behind. To run it locally against `tests/fakes3.nim`, start a fake server with the same access/secret/region and point the env vars at its `http://127.0.0.1:<port>` endpoint with bucket `testbucket`.
+
 ## End-to-end differential harness
 
 Location: `tests/e2e/`. It is a separate Node.js ES-module package (`tests/e2e/package.json`, dependency `pocketbase` `^0.26.0` in the package manifest; `node_modules/` is git-ignored). Run from the repository root with Node:
